@@ -592,7 +592,7 @@ export function CompactChecklist({ items, parent = null }: { items: Item[]; pare
     && (item.condition_rule === "none" || data.dmsFiles.some(file => file.dms_item_id === item.id)));
   const slot = (item: Item) => {
     if (item.special_kind === "name_diversion") return <li key={item.id} className={cn(slotCls, "p-0")}><ul><NameDiversion item={item} view={view} rows={items.filter(child => child.parent_item_id === item.id)} /></ul></li>;
-    if (item.special_kind || item.payment_category || item.is_activation_payment || isManualTask(item))
+    if (item.special_kind === "test_schedule" || item.payment_category || item.is_activation_payment || isManualTask(item))
       return <li key={item.id} className={cn(slotCls, "overflow-hidden p-0")}><ul><ItemRow item={item} view={view} /></ul></li>;
     return <DocumentSlot key={item.id} item={item} />;
   };
