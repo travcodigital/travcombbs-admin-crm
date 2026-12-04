@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowUpRight, ChevronLeft, ChevronRight, RotateCcw } from "lucide-react";
 import { methodLabel } from "@/components/cockpit/context";
@@ -21,11 +21,10 @@ import {
 import { cn, formatDateIN, includesQuery } from "@/lib/utils";
 
 type Sheet = "s1" | "s2";
-type Sheet2View = "matrix" | "detailed";
 type StatusFilter = "all" | MasterStatus;
 type Filters = {
   search: string; country: string; university: string; intake: string; status: StatusFilter; date: string;
-  /** Sheet 2 only: focus one component ("" = all five). */
+  /** Sheet 2 only: the category pill bar ("" = all five, grouped). A view choice, so Reset keeps it. */
   component: "" | MasterCategory;
   page: number; size: number;
 };
@@ -65,52 +64,84 @@ function rowStatus(student: MasterStudent, cats: readonly MasterCategory[]): Mas
 const sheetCats = (sheet: Sheet, f: Filters): readonly MasterCategory[] =>
   sheet === "s1" ? SHEET1_CATEGORIES : f.component ? [f.component] : SHEET2_CATEGORIES;
 
-const isFiltered = (f: Filters) => Boolean(f.search || f.country || f.university || f.intake || f.status !== "all" || f.date || f.component);
+const isFiltered = (f: Filters) => Boolean(f.search || f.country || f.university || f.intake || f.status !== "all" || f.date);
 
-// ---------------------------------------------------------------- small UI atoms
-const TH = "h-8 whitespace-nowrap bg-slate-50/90 px-3 text-left align-middle text-[11px] font-semibold uppercase tracking-wider text-slate-500 backdrop-blur";
-const TD = "px-3 py-2.5 align-top";
-const DIV = "border-l border-slate-200/70";
+// ---------------------------------------------------------------- table vocabulary
+/** Row 1 — group band. Opaque so sticky headers never show rows scrolling underneath. */
+const BAND = "h-8 whitespace-nowrap border-b border-slate-200/80 bg-slate-100 px-3 text-left align-middle text-[11px] font-semibold uppercase tracking-wider text-slate-600";
+/** Row 2 — sub-column labels. */
+const SUB = "h-7 whitespace-nowrap border-b border-slate-200 bg-slate-50 px-3 text-left align-middle text-[10.5px] font-medium uppercase tracking-wider text-slate-400";
+/** Section divider between fee blocks. */
+const SEC = "border-l border-slate-200/90";
+const CELL = "h-[52px] whitespace-nowrap border-b border-slate-200/70 px-3 py-2.5 align-middle transition-colors group-hover:bg-slate-50/70";
+const MONEY = "text-right";
+/** Drawer table header. */
+const HTH = "h-8 whitespace-nowrap border-b border-slate-200/70 bg-slate-50 px-2.5 text-left align-middle text-[10.5px] font-medium uppercase tracking-wider text-slate-400";
 
 function Dot({ status }: { status: MasterStatus }) {
   return <span aria-hidden className={cn("inline-block size-1.5 shrink-0 rounded-full align-middle", status === "paid" ? "bg-emerald-500" : status === "partial" ? "bg-amber-500" : "bg-slate-300")} />;
 }
-function Muted({ children = "—", title }: { children?: ReactNode; title?: string }) {
-  return <span className="text-[12.5px] text-slate-400" title={title}>{children}</span>;
+function Dash() {
+  return <span className="text-[12.5px] text-slate-300">—</span>;
 }
-function TxnPill({ count, partial, onClick }: { count: number; partial: boolean; onClick: () => void }) {
-  return (
-    <button type="button" onClick={(e) => { e.stopPropagation(); onClick(); }} title="View every payment"
-      className={cn("inline-flex h-[18px] shrink-0 items-center rounded-full border px-1.5 text-[10.5px] font-semibold tabular-nums transition-colors",
-        partial ? "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-ink")}>
-      {partial ? `Partial · ${count}` : `${count} txns`}
-    </button>
-  );
-}
-/** Unpaid / excluded / waived / awaiting states, shared by every sheet; null when there is verified money to show. */
+
+/** Unpaid / excluded / waived / awaiting states; null when there is verified money to show. */
 type EmptyKind = "na" | "optional" | "waived" | "pending" | "awaiting";
 function emptyKind(cell: MasterCell): EmptyKind | null {
   if (!cell.applicable) return "na";
   if (!live(cell).length) return cell.notBilled ? "optional" : cell.status === "paid" ? "waived" : "pending";
   return verifiedCount(cell) ? null : "awaiting";
 }
-function EmptyCell({ kind, onOpen }: { kind: EmptyKind; onOpen: () => void }) {
-  if (kind === "na") return <Muted title="Not applicable for this student's university / layout">N/A</Muted>;
-  if (kind === "optional") return <Muted title="Optional for this student's layout — no amount set yet">Optional</Muted>;
-  if (kind === "waived") return <StatusBadge size="xs" tone="slate" label="Waived" dot={false} />;
-  if (kind === "pending") return <StatusBadge size="xs" tone="slate" label="Pending" />;
+/** Quiet text states (no pills) so real amounts carry the row. */
+function EmptyText({ kind, onOpen }: { kind: EmptyKind; onOpen: () => void }) {
+  if (kind === "na") return <span className="text-[12px] text-slate-300" title="Not applicable for this student's university / layout">N/A</span>;
+  if (kind === "optional") return <span className="text-[12px] text-slate-400" title="Optional for this student's layout — no amount set yet">Optional</span>;
+  if (kind === "waived") return <span className="text-[12px] font-medium text-slate-400">Waived</span>;
+  if (kind === "pending") return <span className="text-[12px] font-medium text-amber-600/80">Pending</span>;
   return (
-    <button type="button" onClick={onOpen} title="Logged, awaiting verification in the Finance queue">
-      <StatusBadge size="xs" tone="amber" label="Awaiting" />
+    <button type="button" onClick={onOpen} title="Logged, awaiting verification in the Finance queue"
+      className="text-[12px] font-medium text-amber-700 underline decoration-amber-300 decoration-dotted underline-offset-2 hover:text-amber-800">
+      Awaiting
     </button>
   );
+}
+
+/**
+ * The lead amount of a fee block, on one line: [×n] [amber dot when Partial] amount. Right-aligned so figures line up; clicking
+ * opens the payment history.
+ */
+function LeadAmount({ cell, text, onOpen }: { cell: MasterCell; text: string | null; onOpen: () => void }) {
+  const kind = emptyKind(cell);
+  if (kind) return <EmptyText kind={kind} onOpen={onOpen} />;
+  const n = live(cell).length;
+  const partial = cell.status === "partial";
+  return (
+    <button type="button" onClick={onOpen} title={`${statusTitle(cell)} · ${n} ${n === 1 ? "payment" : "payments"} — view history`}
+      className="group/amt inline-flex max-w-full items-center justify-end gap-1.5 whitespace-nowrap">
+      {n > 1 ? <span className="text-[10.5px] font-medium tabular-nums text-slate-400">×{n}</span> : null}
+      {partial ? <span aria-label="Partial" className="size-1.5 shrink-0 rounded-full bg-amber-500 ring-2 ring-amber-100" /> : null}
+      <span className="text-[13px] font-semibold tabular-nums text-ink decoration-accent/40 underline-offset-2 group-hover/amt:text-accent group-hover/amt:underline">
+        {text ?? "—"}
+      </span>
+    </button>
+  );
+}
+/** Secondary amount (INR beside USD): quiet, aligned, never a status. */
+function SideAmount({ cell, value }: { cell: MasterCell; value: number }) {
+  return emptyKind(cell) || value <= 0 ? <Dash /> : <span className="text-[12.5px] font-medium tabular-nums text-slate-600">{inr(value)}</span>;
+}
+function DateText({ p }: { p: MasterPayment | null }) {
+  return p ? <span className="text-[12.5px] tabular-nums text-slate-600">{formatDateIN(p.paid_on)}</span> : <Dash />;
+}
+function ModeText({ p }: { p: MasterPayment | null }) {
+  return p ? <span className="block truncate text-[12.5px] text-slate-600" title={howOf(p)}>{modeOf(p)}</span> : <Dash />;
 }
 
 function StudentCell({ s }: { s: MasterStudent }) {
   return (
     <div className="min-w-0">
-      <Link href={studentPaymentsHref(s.id)} className="block truncate text-[13px] font-semibold text-ink hover:text-accent" title={s.name}>{s.name}</Link>
-      <p className="mt-0.5 truncate text-[11px] tabular-nums text-slate-500" title={`${s.code} · ${s.university}`}>
+      <Link href={studentPaymentsHref(s.id)} className="block truncate text-[13px] font-semibold leading-5 text-ink hover:text-accent" title={s.name}>{s.name}</Link>
+      <p className="truncate text-[11px] leading-4 tabular-nums text-slate-500" title={`${s.code} · ${s.university}`}>
         {s.code} · {s.universityShort}{s.status === "refunded" ? <span className="text-rose-600"> · Refunded</span> : null}
       </p>
     </div>
@@ -121,7 +152,7 @@ function StudentCell({ s }: { s: MasterStudent }) {
 export function FinanceMaster({ data }: { data: FinanceMasterData }) {
   const [sheet, setSheet] = useState<Sheet>("s1");
   const [filters, setFilters] = useState<Record<Sheet, Filters>>({ s1: EMPTY, s2: EMPTY });
-  const [s2View, setS2View] = useState<Sheet2View>("matrix");
+  const [scrolledX, setScrolledX] = useState(false);
   const [history, setHistory] = useState<{ studentId: string; category: MasterCategory; open: boolean } | null>(null);
 
   const f = filters[sheet];
@@ -168,7 +199,7 @@ export function FinanceMaster({ data }: { data: FinanceMasterData }) {
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
           <h1 className="text-[22px] font-bold leading-tight tracking-[-0.025em] text-ink">Finance Master</h1>
-          <SegmentedControl items={SHEETS} value={sheet} onChange={setSheet} size="sm" ariaLabel="Sheet" />
+          <SegmentedControl items={SHEETS} value={sheet} onChange={(v) => { setSheet(v); setScrolledX(false); }} size="sm" ariaLabel="Sheet" />
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-slate-500">
           <span className="tabular-nums">
@@ -184,7 +215,7 @@ export function FinanceMaster({ data }: { data: FinanceMasterData }) {
         </div>
       </header>
 
-      {/* Filter toolbar (per sheet) */}
+      {/* Filter toolbar (per sheet, one row) */}
       <div className="flex flex-wrap items-center gap-2">
         <SearchInput value={f.search} onChange={(search) => set({ search })} placeholder="Search name or TRV ID" className="w-56" />
         <ToolbarSelect label="Country" value={f.country} onChange={(country) => set({ country, university: "" })}
@@ -197,30 +228,27 @@ export function FinanceMaster({ data }: { data: FinanceMasterData }) {
           options={[["paid", "Paid"], ["partial", "Partial"], ["pending", "Pending"]]} all="All statuses" />
         <IndianDateInput value={f.date} onChange={(date) => set({ date })} aria-label="Payment date"
           className="w-[138px]" inputClassName="h-8 text-[12.5px]" />
-        {sheet === "s2" ? (
-          <ToolbarSelect label="Component" value={f.component} onChange={(v) => set({ component: v as Filters["component"] })}
-            options={SHEET2_CATEGORIES.map((c) => [c, MASTER_LABELS[c]])} all="All components" />
-        ) : null}
         {isFiltered(f) ? (
-          <button type="button" onClick={() => setFilters((all) => ({ ...all, [sheet]: { ...EMPTY, size: all[sheet].size } }))}
+          <button type="button" onClick={() => setFilters((all) => ({ ...all, [sheet]: { ...EMPTY, size: all[sheet].size, component: all[sheet].component } }))}
             className={cn(buttonClasses("ghost", "xs"), "h-8 text-slate-600")}>
             <RotateCcw /> Reset filters
           </button>
         ) : null}
-        {sheet === "s2" ? (
-          <SegmentedControl className="ml-auto" size="sm" ariaLabel="View mode" value={s2View} onChange={setS2View}
-            items={[{ value: "matrix", label: "Matrix View" }, { value: "detailed", label: "Detailed Columns" }]} />
-        ) : null}
       </div>
 
       {/* Sheet */}
-      <section className="overflow-hidden rounded-xl border border-slate-200/70 bg-white shadow-card">
-        <div className="max-h-[calc(100dvh-14.5rem)] min-h-[260px] overflow-auto">
+      <section className="overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-card">
+        {sheet === "s2" ? (
+          <CategoryBar value={f.component} onChange={(component) => { set({ component }); setScrolledX(false); }} />
+        ) : null}
+        <div
+          data-scrolled={scrolledX}
+          onScroll={(e) => { const x = e.currentTarget.scrollLeft > 0; if (x !== scrolledX) setScrolledX(x); }}
+          className="group/scroll max-h-[calc(100dvh-15rem)] min-h-[260px] overflow-auto"
+        >
           {sheet === "s1"
             ? <SheetOne rows={visible} all={rows} onOpen={open} />
-            : s2View === "matrix"
-              ? <SheetTwoMatrix rows={visible} all={rows} cats={cats} onOpen={open} />
-              : <SheetTwoDetailed rows={visible} all={rows} cats={cats} onOpen={open} />}
+            : <SheetTwo rows={visible} all={rows} cats={cats} onOpen={open} />}
           {!rows.length ? (
             <p className="px-6 py-14 text-center text-[13px] text-slate-500">
               {data.students.length ? "No students match these filters." : "No students yet."}
@@ -254,6 +282,25 @@ function ToolbarSelect({ label, value, onChange, options, all, className }: {
   );
 }
 
+/** Sheet 2 category pill bar: All (5) = grouped table; one category = its four columns, full width. */
+function CategoryBar({ value, onChange }: { value: "" | MasterCategory; onChange: (v: "" | MasterCategory) => void }) {
+  const items: ["" | MasterCategory, string][] = [["", `All (${SHEET2_CATEGORIES.length})`], ...SHEET2_CATEGORIES.map((c) => [c, MASTER_LABELS[c]] as [MasterCategory, string])];
+  return (
+    <div role="tablist" aria-label="Second Instalment category" className="flex items-center gap-1 overflow-x-auto border-b border-slate-200/80 px-2 py-1.5">
+      {items.map(([key, label]) => {
+        const active = key === value;
+        return (
+          <button key={key || "all"} type="button" role="tab" aria-selected={active} onClick={() => onChange(key)}
+            className={cn("h-7 shrink-0 whitespace-nowrap rounded-md px-2.5 text-[12.5px] font-medium transition-colors",
+              active ? "bg-ink text-white shadow-sm" : "text-slate-500 hover:bg-slate-100 hover:text-ink")}>
+            {label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- footer totals (filtered rows, all pages; per category, never merged)
 function sumOf(rows: MasterStudent[], cat: MasterCategory) {
   return rows.reduce((t, s) => {
@@ -261,29 +308,34 @@ function sumOf(rows: MasterStudent[], cat: MasterCategory) {
     return { usd: (Math.round(t.usd * 100) + Math.round(c.receivedUsd * 100)) / 100, inr: (Math.round(t.inr * 100) + Math.round(c.receivedInr * 100)) / 100 };
   }, { usd: 0, inr: 0 });
 }
-const TF = "sticky bottom-0 z-10 border-t border-slate-200 bg-slate-50/95 px-3 py-2 align-top text-[12px] font-semibold tabular-nums text-ink backdrop-blur";
+const TF = "sticky bottom-0 z-10 whitespace-nowrap border-t border-slate-200 bg-slate-50 px-3 py-2 align-middle text-[12.5px] font-semibold tabular-nums text-ink";
+const TF_LABEL = "text-left text-[10.5px] font-medium uppercase tracking-wider text-slate-400";
 
-// ---------------------------------------------------------------- Sheet 1
+// ---------------------------------------------------------------- Sheet 1 · Admission Fee & First Instalment
 function SheetOne({ rows, all, onOpen }: { rows: MasterStudent[]; all: MasterStudent[]; onOpen: (id: string, c: MasterCategory) => void }) {
   if (!rows.length) return null;
   const apf = sumOf(all, "admission_fee");
   const first = sumOf(all, "first_instalment");
   return (
-    <table className="w-full min-w-[920px] table-fixed border-separate border-spacing-0 text-[13px]">
+    <table className="w-full min-w-[920px] table-fixed border-separate border-spacing-0">
       <colgroup>
-        <col className="w-[24%]" /><col className="w-[11%]" /><col className="w-[9.5%]" /><col className="w-[10%]" />
-        <col className="w-[11%]" /><col className="w-[11.5%]" /><col className="w-[9.5%]" /><col className="w-[10%]" />
+        <col className="w-[22%]" /><col className="w-[13%]" /><col className="w-[9.5%]" /><col className="w-[9.5%]" />
+        <col className="w-[12.5%]" /><col className="w-[12.5%]" /><col className="w-[9.5%]" /><col className="w-[11.5%]" />
       </colgroup>
       <thead>
         <tr>
-          <th className={cn(TH, "sticky top-0 z-20")} />
-          <th colSpan={3} className={cn(TH, DIV, "sticky top-0 z-20 text-slate-600")}>APF</th>
-          <th colSpan={4} className={cn(TH, DIV, "sticky top-0 z-20 text-slate-600")}>1st Instalment</th>
+          <th rowSpan={2} className={cn(BAND, "sticky top-0 z-20 h-15 border-b-slate-200")}>Student</th>
+          <th colSpan={3} className={cn(BAND, SEC, "sticky top-0 z-20")}>APF</th>
+          <th colSpan={4} className={cn(BAND, SEC, "sticky top-0 z-20")}>1st Instalment</th>
         </tr>
         <tr>
-          {["Name", "APF", "Date", "Mode", "1st Instalment", "INR", "Date", "Mode"].map((label, i) => (
-            <th key={i} className={cn(TH, "sticky top-8 z-20 border-b border-slate-200/70", (i === 1 || i === 4) && DIV)}>{label}</th>
-          ))}
+          <th className={cn(SUB, SEC, MONEY, "sticky top-8 z-20")}>Amount</th>
+          <th className={cn(SUB, "sticky top-8 z-20")}>Date</th>
+          <th className={cn(SUB, "sticky top-8 z-20")}>Mode</th>
+          <th className={cn(SUB, SEC, MONEY, "sticky top-8 z-20")}>USD</th>
+          <th className={cn(SUB, MONEY, "sticky top-8 z-20")}>INR</th>
+          <th className={cn(SUB, "sticky top-8 z-20")}>Date</th>
+          <th className={cn(SUB, "sticky top-8 z-20")}>Mode</th>
         </tr>
       </thead>
       <tbody>
@@ -292,163 +344,77 @@ function SheetOne({ rows, all, onOpen }: { rows: MasterStudent[]; all: MasterStu
           const b = s.cells.first_instalment;
           const la = latest(a);
           const lb = latest(b);
-          const ea = emptyKind(a);
-          const eb = emptyKind(b);
           return (
-            <tr key={s.id} className="group transition-colors hover:bg-slate-50/70">
-              <td className={cn(TD, "border-b border-slate-200/70")}><StudentCell s={s} /></td>
-              {/* APF */}
-              <td className={cn(TD, DIV, "border-b border-slate-200/70")}>
-                {ea ? <EmptyCell kind={ea} onOpen={() => onOpen(s.id, "admission_fee")} />
-                  : <AmountLine cell={a} onOpen={() => onOpen(s.id, "admission_fee")}>{inr(a.receivedInr)}</AmountLine>}
-              </td>
-              <td className={cn(TD, "border-b border-slate-200/70 tabular-nums")}>{la ? formatDateIN(la.paid_on) : <Muted />}</td>
-              <td className={cn(TD, "border-b border-slate-200/70")}>{la ? <span className="block truncate text-slate-700" title={howOf(la)}>{modeOf(la)}</span> : <Muted />}</td>
-              {/* 1st Instalment */}
-              <td className={cn(TD, DIV, "border-b border-slate-200/70")}>
-                {eb ? <EmptyCell kind={eb} onOpen={() => onOpen(s.id, "first_instalment")} />
-                  : <AmountLine cell={b} onOpen={() => onOpen(s.id, "first_instalment")}>{b.receivedUsd > 0 ? usd(b.receivedUsd) : "—"}</AmountLine>}
-              </td>
-              <td className={cn(TD, "border-b border-slate-200/70 tabular-nums text-slate-700")}>{!eb && b.receivedInr > 0 ? inr(b.receivedInr) : <Muted />}</td>
-              <td className={cn(TD, "border-b border-slate-200/70 tabular-nums")}>{lb ? formatDateIN(lb.paid_on) : <Muted />}</td>
-              <td className={cn(TD, "border-b border-slate-200/70")}>{lb ? <span className="block truncate text-slate-700" title={howOf(lb)}>{modeOf(lb)}</span> : <Muted />}</td>
+            <tr key={s.id} className="group">
+              <td className={CELL}><StudentCell s={s} /></td>
+              <td className={cn(CELL, SEC, MONEY)}><LeadAmount cell={a} text={inr(a.receivedInr)} onOpen={() => onOpen(s.id, "admission_fee")} /></td>
+              <td className={CELL}><DateText p={la} /></td>
+              <td className={CELL}><ModeText p={la} /></td>
+              <td className={cn(CELL, SEC, MONEY)}><LeadAmount cell={b} text={b.receivedUsd > 0 ? usd(b.receivedUsd) : null} onOpen={() => onOpen(s.id, "first_instalment")} /></td>
+              <td className={cn(CELL, MONEY)}><SideAmount cell={b} value={b.receivedInr} /></td>
+              <td className={CELL}><DateText p={lb} /></td>
+              <td className={CELL}><ModeText p={lb} /></td>
             </tr>
           );
         })}
       </tbody>
       <tfoot>
         <tr>
-          <td className={cn(TF, "text-[11px] uppercase tracking-wider text-slate-500")}>Filtered total</td>
-          <td className={cn(TF, DIV)} colSpan={3}>{inr(apf.inr)}</td>
-          <td className={cn(TF, DIV)}>{usd(first.usd)}</td>
-          <td className={TF} colSpan={3}>{inr(first.inr)}</td>
+          <td className={cn(TF, TF_LABEL)}>Filtered total</td>
+          <td className={cn(TF, SEC, MONEY)}>{inr(apf.inr)}</td>
+          <td className={TF} colSpan={2} />
+          <td className={cn(TF, SEC, MONEY)}>{usd(first.usd)}</td>
+          <td className={cn(TF, MONEY)}>{inr(first.inr)}</td>
+          <td className={TF} colSpan={2} />
         </tr>
       </tfoot>
     </table>
   );
 }
 
-/** Verified amount (opens the history) + status dot + multi-payment pill. */
-function AmountLine({ cell, onOpen, children }: { cell: MasterCell; onOpen: () => void; children: ReactNode }) {
-  const n = live(cell).length;
-  return (
-    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-      <button type="button" onClick={onOpen} title={statusTitle(cell)}
-        className="inline-flex items-center gap-1.5 font-semibold tabular-nums text-ink hover:text-accent">
-        <Dot status={cell.status} />{children}
-      </button>
-      {n > 1 || cell.status === "partial" ? <TxnPill count={n} partial={cell.status === "partial"} onClick={onOpen} /> : null}
-    </div>
-  );
-}
+// ---------------------------------------------------------------- Sheet 2 · Second Instalment (USD | INR | Date | Mode per category)
+/** Alternating band tint so each category reads as its own block (opaque: these headers are sticky). */
+const BAND_TINT = ["bg-slate-100", "bg-[#e8edf3]"];
+/** Sticky Student column: hairline + soft shadow appear once the sheet scrolls sideways. */
+const STICKY_SHADOW = "shadow-[inset_-1px_0_0_rgb(226_232_240)] group-data-[scrolled=true]/scroll:shadow-[inset_-1px_0_0_rgb(203_213_225),6px_0_10px_-6px_rgb(15_23_42/0.14)]";
 
-// ---------------------------------------------------------------- Sheet 2 · Matrix
-function SheetTwoMatrix({ rows, all, cats, onOpen }: { rows: MasterStudent[]; all: MasterStudent[]; cats: readonly MasterCategory[]; onOpen: (id: string, c: MasterCategory) => void }) {
+function SheetTwo({ rows, all, cats, onOpen }: { rows: MasterStudent[]; all: MasterStudent[]; cats: readonly MasterCategory[]; onOpen: (id: string, c: MasterCategory) => void }) {
   if (!rows.length) return null;
+  const grouped = cats.length > 1;
   return (
-    <table className="w-full min-w-[880px] table-fixed border-separate border-spacing-0 text-[13px]">
-      <colgroup><col className="w-[210px]" />{cats.map((c) => <col key={c} />)}</colgroup>
+    <table className={cn("border-separate border-spacing-0", grouped ? "w-max min-w-full" : "w-full table-fixed")}>
+      <colgroup>
+        <col className={grouped ? "w-[232px] min-w-[232px]" : "w-[30%]"} />
+        {cats.flatMap((c) => grouped
+          ? [<col key={`${c}u`} className="w-[104px]" />, <col key={`${c}i`} className="w-[116px]" />, <col key={`${c}d`} className="w-[100px]" />, <col key={`${c}m`} className="w-[112px]" />]
+          : [<col key={`${c}u`} className="w-[17%]" />, <col key={`${c}i`} className="w-[19%]" />, <col key={`${c}d`} className="w-[15%]" />, <col key={`${c}m`} />])}
+      </colgroup>
       <thead>
         <tr>
-          <th className={cn(TH, "sticky left-0 top-0 z-30 border-b border-slate-200/70 bg-slate-50")}>Student</th>
-          {cats.map((c) => <th key={c} className={cn(TH, DIV, "sticky top-0 z-20 border-b border-slate-200/70")}>{MASTER_LABELS[c]}</th>)}
+          <th rowSpan={2} className={cn(BAND, "sticky left-0 top-0 z-40 h-15 border-b-slate-200", grouped && STICKY_SHADOW)}>Student</th>
+          {cats.map((c, i) => <th key={c} colSpan={4} className={cn(BAND, SEC, BAND_TINT[i % 2], "sticky top-0 z-20")}>{MASTER_LABELS[c]}</th>)}
+        </tr>
+        <tr>
+          {cats.flatMap((c) => [
+            <th key={`${c}u`} className={cn(SUB, SEC, MONEY, "sticky top-8 z-20")}>USD</th>,
+            <th key={`${c}i`} className={cn(SUB, MONEY, "sticky top-8 z-20")}>INR</th>,
+            <th key={`${c}d`} className={cn(SUB, "sticky top-8 z-20")}>Date</th>,
+            <th key={`${c}m`} className={cn(SUB, "sticky top-8 z-20")}>Mode</th>,
+          ])}
         </tr>
       </thead>
       <tbody>
         {rows.map((s) => (
           <tr key={s.id} className="group">
-            <td className={cn(TD, "sticky left-0 z-10 border-b border-slate-200/70 bg-white transition-colors group-hover:bg-slate-50")}><StudentCell s={s} /></td>
-            {cats.map((c) => (
-              <td key={c} className={cn(TD, DIV, "border-b border-slate-200/70 transition-colors group-hover:bg-slate-50/70")}>
-                <MatrixCell cell={s.cells[c]} onOpen={() => onOpen(s.id, c)} />
-              </td>
-            ))}
-          </tr>
-        ))}
-      </tbody>
-      <tfoot>
-        <tr>
-          <td className={cn(TF, "left-0 z-20 text-[11px] uppercase tracking-wider text-slate-500")}>Filtered total</td>
-          {cats.map((c) => { const t = sumOf(all, c); return (
-            <td key={c} className={cn(TF, DIV)}>
-              <span className="block">{usd(t.usd)}</span>
-              <span className="block font-medium text-slate-500">{inr(t.inr)}</span>
-            </td>
-          ); })}
-        </tr>
-      </tfoot>
-    </table>
-  );
-}
-
-function MatrixCell({ cell, onOpen }: { cell: MasterCell; onOpen: () => void }) {
-  const kind = emptyKind(cell);
-  if (kind) return <EmptyCell kind={kind} onOpen={onOpen} />;
-  const n = live(cell).length;
-  const last = latest(cell)!;
-  return (
-    <div className="min-w-0">
-      <button type="button" onClick={onOpen} title={statusTitle(cell)}
-        className="flex w-full flex-wrap items-center gap-x-1.5 text-left text-[12.5px] font-semibold tabular-nums text-ink hover:text-accent">
-        <Dot status={cell.status} />
-        {cell.receivedUsd > 0 ? <span>{usd(cell.receivedUsd)}</span> : null}
-        {cell.receivedInr > 0 ? <span className="font-medium text-slate-500">{inr(cell.receivedInr)}</span> : null}
-      </button>
-      <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11.5px] tabular-nums text-slate-500">
-        <span className="min-w-0 truncate" title={`${formatDateIN(last.paid_on)} · ${howOf(last)}`}>{formatDateIN(last.paid_on)} · {modeOf(last)}</span>
-        {n > 1 || cell.status === "partial" ? <TxnPill count={n} partial={cell.status === "partial"} onClick={onOpen} /> : null}
-      </div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------- Sheet 2 · Detailed columns (USD | INR | Date | Mode per component)
-function SheetTwoDetailed({ rows, all, cats, onOpen }: { rows: MasterStudent[]; all: MasterStudent[]; cats: readonly MasterCategory[]; onOpen: (id: string, c: MasterCategory) => void }) {
-  if (!rows.length) return null;
-  const SUB = ["USD", "INR", "Date", "Mode"];
-  return (
-    <table className="w-max min-w-full border-separate border-spacing-0 text-[13px]">
-      <thead>
-        <tr>
-          <th rowSpan={2} className={cn(TH, "sticky left-0 top-0 z-30 h-16 w-[210px] min-w-[210px] border-b border-slate-200/70 bg-slate-50")}>Student</th>
-          {cats.map((c) => <th key={c} colSpan={4} className={cn(TH, DIV, "sticky top-0 z-20 text-slate-600")}>{MASTER_LABELS[c]}</th>)}
-        </tr>
-        <tr>
-          {cats.flatMap((c) => SUB.map((label, i) => (
-            <th key={`${c}-${label}`} className={cn(TH, "sticky top-8 z-20 border-b border-slate-200/70", i === 0 && DIV)}>{label}</th>
-          )))}
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((s) => (
-          <tr key={s.id} className="group">
-            <td className={cn(TD, "sticky left-0 z-10 w-[210px] min-w-[210px] max-w-[210px] border-b border-slate-200/70 bg-white transition-colors group-hover:bg-slate-50")}><StudentCell s={s} /></td>
+            <td className={cn(CELL, "sticky left-0 z-10 bg-white group-hover:bg-slate-50", grouped && STICKY_SHADOW, grouped && "max-w-[232px]")}><StudentCell s={s} /></td>
             {cats.flatMap((c) => {
               const cell = s.cells[c];
-              const kind = emptyKind(cell);
               const last = latest(cell);
-              const n = live(cell).length;
-              const td = (i: number, extra?: string) => cn(TD, "whitespace-nowrap border-b border-slate-200/70 transition-colors group-hover:bg-slate-50/70", i === 0 && DIV, extra);
-              if (kind) {
-                return [
-                  <td key={`${c}-0`} className={td(0)}><EmptyCell kind={kind} onOpen={() => onOpen(s.id, c)} /></td>,
-                  <td key={`${c}-1`} className={td(1)}><Muted /></td>,
-                  <td key={`${c}-2`} className={td(2)}>{last ? <span className="tabular-nums">{formatDateIN(last.paid_on)}</span> : <Muted />}</td>,
-                  <td key={`${c}-3`} className={td(3)}>{last ? modeOf(last) : <Muted />}</td>,
-                ];
-              }
               return [
-                <td key={`${c}-0`} className={td(0, "min-w-[104px]")}>
-                  <div className="flex items-center gap-1.5">
-                    <button type="button" onClick={() => onOpen(s.id, c)} title={statusTitle(cell)} className="inline-flex items-center gap-1.5 font-semibold tabular-nums text-ink hover:text-accent">
-                      <Dot status={cell.status} />{cell.receivedUsd > 0 ? usd(cell.receivedUsd) : "—"}
-                    </button>
-                    {n > 1 || cell.status === "partial" ? <TxnPill count={n} partial={cell.status === "partial"} onClick={() => onOpen(s.id, c)} /> : null}
-                  </div>
-                </td>,
-                <td key={`${c}-1`} className={td(1, "tabular-nums text-slate-700")}>{cell.receivedInr > 0 ? inr(cell.receivedInr) : <Muted />}</td>,
-                <td key={`${c}-2`} className={td(2, "tabular-nums")}>{last ? formatDateIN(last.paid_on) : <Muted />}</td>,
-                <td key={`${c}-3`} className={td(3, "max-w-[140px] truncate text-slate-700")}><span title={last ? howOf(last) : undefined}>{last ? modeOf(last) : "—"}</span></td>,
+                <td key={`${c}u`} className={cn(CELL, SEC, MONEY)}><LeadAmount cell={cell} text={cell.receivedUsd > 0 ? usd(cell.receivedUsd) : null} onOpen={() => onOpen(s.id, c)} /></td>,
+                <td key={`${c}i`} className={cn(CELL, MONEY)}><SideAmount cell={cell} value={cell.receivedInr} /></td>,
+                <td key={`${c}d`} className={CELL}><DateText p={last} /></td>,
+                <td key={`${c}m`} className={cn(CELL, "max-w-[140px]")}><ModeText p={last} /></td>,
               ];
             })}
           </tr>
@@ -456,12 +422,11 @@ function SheetTwoDetailed({ rows, all, cats, onOpen }: { rows: MasterStudent[]; 
       </tbody>
       <tfoot>
         <tr>
-          <td className={cn(TF, "left-0 z-20 text-[11px] uppercase tracking-wider text-slate-500")}>Filtered total</td>
+          <td className={cn(TF, TF_LABEL, "left-0 z-30", grouped && STICKY_SHADOW)}>Filtered total</td>
           {cats.flatMap((c) => { const t = sumOf(all, c); return [
-            <td key={`${c}-0`} className={cn(TF, DIV)}>{usd(t.usd)}</td>,
-            <td key={`${c}-1`} className={TF}>{inr(t.inr)}</td>,
-            <td key={`${c}-2`} className={TF} />,
-            <td key={`${c}-3`} className={TF} />,
+            <td key={`${c}u`} className={cn(TF, SEC, MONEY)}>{usd(t.usd)}</td>,
+            <td key={`${c}i`} className={cn(TF, MONEY)}>{inr(t.inr)}</td>,
+            <td key={`${c}d`} className={TF} colSpan={2} />,
           ]; })}
         </tr>
       </tfoot>
@@ -522,7 +487,7 @@ function PaymentHistory({ open, student, category, onClose }: {
               ["Outstanding", money(cell, cell.outstanding)],
             ].map(([label, value]) => (
               <div key={label} className="min-w-0 px-3 py-2">
-                <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">{label}</dt>
+                <dt className="text-[10.5px] font-medium uppercase tracking-wider text-slate-400">{label}</dt>
                 <dd className="mt-0.5 truncate text-[13px] font-semibold tabular-nums text-ink">{value}</dd>
               </div>
             ))}
@@ -535,14 +500,14 @@ function PaymentHistory({ open, student, category, onClose }: {
             <div className="overflow-x-auto rounded-lg border border-slate-200/70">
               <table className="w-full border-separate border-spacing-0 text-[12.5px]">
                 <thead>
-                  <tr>{["#", "USD", "INR", "Date", "Mode", "Reference #"].map((h) => <th key={h} className={cn(TH, "border-b border-slate-200/70 px-2.5")}>{h}</th>)}</tr>
+                  <tr>{["#", "USD", "INR", "Date", "Mode", "Reference #"].map((h) => <th key={h} className={cn(HTH, (h === "USD" || h === "INR") && "text-right")}>{h}</th>)}</tr>
                 </thead>
                 <tbody>
                   {cell.payments.map((p, i) => (
                     <tr key={p.id} className={cn(p.status === "rejected" && "opacity-55")}>
                       <td className="border-b border-slate-200/70 px-2.5 py-2 align-top tabular-nums text-slate-500">{i + 1}</td>
-                      <td className="border-b border-slate-200/70 px-2.5 py-2 align-top font-semibold tabular-nums text-ink">{p.amount_usd ? usd(p.amount_usd) : <Muted />}</td>
-                      <td className="border-b border-slate-200/70 px-2.5 py-2 align-top tabular-nums text-slate-700">{p.amount_inr ? inr(p.amount_inr) : <Muted />}</td>
+                      <td className="whitespace-nowrap border-b border-slate-200/70 px-2.5 py-2 text-right align-top font-semibold tabular-nums text-ink">{p.amount_usd ? usd(p.amount_usd) : <Dash />}</td>
+                      <td className="whitespace-nowrap border-b border-slate-200/70 px-2.5 py-2 text-right align-top tabular-nums text-slate-700">{p.amount_inr ? inr(p.amount_inr) : <Dash />}</td>
                       <td className="whitespace-nowrap border-b border-slate-200/70 px-2.5 py-2 align-top tabular-nums">{formatDateIN(p.paid_on)}</td>
                       <td className="border-b border-slate-200/70 px-2.5 py-2 align-top text-slate-700">
                         {howOf(p)}
