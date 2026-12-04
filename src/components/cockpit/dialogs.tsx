@@ -13,19 +13,22 @@ import {
   updateInterviewStatusAction,
   updateStudentAction,
 } from "@/app/actions/workflow";
-import { academicYearOptions, COURSES, intakeOptions, PASSPORT_STATUSES, type PassportStatusKey } from "@/lib/schemas/student";
+import { academicYearOptions, COURSES, intakeOptions, normalizePassportStatus, PASSPORT_STATUSES, type PassportStatusKey } from "@/lib/schemas/student";
 import { ACCEPT_ATTR, formatBytes, safeFileName, uploadToBucket, validateFile } from "@/lib/uploads";
 import { Button } from "@/components/ui/button";
 import { CurrencyDisplay, formatCurrency } from "@/components/ui/currency-display";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
+import { IndianDateInput } from "@/components/ui/indian-date-input";
 import { Modal } from "@/components/ui/modal";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { SlideOverDrawer } from "@/components/ui/slide-over-drawer";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { cn, dayKey, formatDate, formatTime } from "@/lib/utils";
+import { cn, dayKey, formatDate, formatTime, isoToIndian } from "@/lib/utils";
 import { INTERVIEW_KIND_LABEL } from "@/components/dashboard/shared";
 import { FormCard, LocationFields, MinorBadge, NeetToggle, ParentContactFields } from "@/components/students/student-fields";
 import { PAYMENT_METHODS, useCockpit } from "./context";
+import { ForexCalcButton } from "@/components/forex/in-place-forex-modal";
+import { MoneyInput } from "./payment-fields";
 
 const Spinner = () => <LoaderCircle className="animate-spin" />;
 
@@ -104,20 +107,19 @@ export function EditStudentDrawer({ open, onClose }: { open: boolean; onClose: (
     gender: s.gender ?? "",
     dateOfBirth: s.date_of_birth ?? "",
     phone: s.phone ?? "",
-    alternatePhone: s.alternate_phone ?? "",
+    // Alternative Number replaces the Guardian field; older records fall back to the legacy guardian phone.
+    alternatePhone: s.alternate_phone ?? s.guardian_phone ?? "",
     fatherName: s.father_name ?? "",
     fatherPhone: s.father_phone ?? "",
     motherName: s.mother_name ?? "",
     motherPhone: s.mother_phone ?? "",
-    guardianName: s.guardian_name ?? "",
-    guardianPhone: s.guardian_phone ?? "",
     email: s.email ?? "",
     nationality: s.nationality,
     residentialCountry: s.residential_country ?? (s.state ? "India" : ""),
     residentialState: s.residential_state ?? s.state ?? "",
     residentialCity: s.residential_city ?? s.city ?? "",
     passportNumber: s.passport_number ?? "",
-    passportStatus: s.passport_status ?? "",
+    passportStatus: normalizePassportStatus(s.passport_status) ?? "",
     aadhaarNumber: s.aadhaar_number ? formatAadhaar(s.aadhaar_number) : "",
     fatherPassportNo: s.father_passport_no ?? "",
     motherPassportNo: s.mother_passport_no ?? "",
@@ -213,7 +215,7 @@ export function EditStudentDrawer({ open, onClose }: { open: boolean; onClose: (
               hint={<label className="inline-flex items-center gap-2 font-medium text-ink-2">
                 <input type="checkbox" checked={minorOverride} onChange={(e) => setMinorOverride(e.target.checked)} className="accent-blue-600" /> Mark as Minor
               </label>}>
-              <Input id="edit-dateOfBirth" type="date" max={data.today} value={form.dateOfBirth} onChange={(e) => set("dateOfBirth", e.target.value)} />
+              <IndianDateInput id="edit-dateOfBirth" max={data.today} value={form.dateOfBirth} onChange={(v) => set("dateOfBirth", v)} invalid={Boolean(errors.dateOfBirth)} />
             </Field>
           </div>
           <div className="border-t border-slate-100 pt-4">
@@ -225,13 +227,12 @@ export function EditStudentDrawer({ open, onClose }: { open: boolean; onClose: (
         </FormCard>
 
         <FormCard icon={<Phone />} tone="amber" title="Contact Details">
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2">
             {text("phone", "Mobile number", { type: "tel", className: "figure" })}
-            {text("alternatePhone", "Alternative mobile", { type: "tel", className: "figure" })}
             {text("email", "Email", { type: "email" })}
           </div>
           <div className="border-t border-slate-100 pt-4">
-            <p className="mb-3 text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-4">Parents&apos; contact</p>
+            <p className="mb-3 text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-4">Parents&apos; contact &amp; alternative number</p>
             <ParentContactFields idPrefix="edit" value={form} errors={errors} onChange={(k, v) => set(k, v)} />
           </div>
         </FormCard>
@@ -241,7 +242,7 @@ export function EditStudentDrawer({ open, onClose }: { open: boolean; onClose: (
             {text("passportNumber", "Passport no.", { className: "figure uppercase" })}
             <Field label="Passport status" htmlFor="edit-pstatus">
               <Select id="edit-pstatus" value={form.passportStatus} onChange={(e) => set("passportStatus", e.target.value)}>
-                <option value="">Not recorded</option>
+                <option value="" disabled>Select passport status</option>
                 {(Object.keys(PASSPORT_STATUSES) as PassportStatusKey[]).map((k) => <option key={k} value={k}>{PASSPORT_STATUSES[k]}</option>)}
               </Select>
             </Field>
@@ -460,12 +461,14 @@ export function PaymentEntryDrawer({ fee, open, today, pendingSum, onClose, pick
               <CurrencyDisplay amount={pendingSum} currency={fee.currency} /> already logged and awaiting verification.
             </p>
           ) : null}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label={`Amount (${fee.currency})`} htmlFor="pay-amount" required>
-              <Input id="pay-amount" type="number" inputMode="decimal" min="0" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} className="figure" />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label={`Amount (${fee.currency})`} htmlFor="pay-amount" required
+              aside={<ForexCalcButton amount={fee.currency === "USD" ? amount : undefined} applyUsd={fee.currency === "USD"}
+                onApply={(r) => { const next = fee.currency === "USD" ? r.usd : fee.currency === "INR" ? r.inr : null; if (next !== null) setAmount(String(next)); }} />}>
+              <MoneyInput id="pay-amount" currency={fee.currency} value={amount} onChange={setAmount} />
             </Field>
             <Field label="Paid on" htmlFor="pay-date" required>
-              <Input id="pay-date" type="date" max={today} value={paidOn} onChange={(e) => setPaidOn(e.target.value)} />
+              <IndianDateInput id="pay-date" max={today} value={paidOn} onChange={setPaidOn} />
             </Field>
           </div>
           <div className="space-y-1.5">
@@ -544,7 +547,7 @@ export function InterviewManageModal({ interview, onClose }: { interview: Studen
           ? await rescheduleInterviewAction({ interviewId: interview.id, scheduledAt: `${date}T${time}:00+05:30`, note })
           : await updateInterviewStatusAction({ interviewId: interview.id, status: action, note });
       if (res.ok) {
-        toast.success(action === "rescheduled" ? `Rescheduled to ${date} ${time} IST` : `Marked ${action.replace("_", " ")}`);
+        toast.success(action === "rescheduled" ? `Rescheduled to ${isoToIndian(date) ?? date} ${time} IST` : `Marked ${action.replace("_", " ")}`);
         setNote("");
         onClose();
       } else toast.error(res.error.message);
@@ -586,7 +589,7 @@ export function InterviewManageModal({ interview, onClose }: { interview: Studen
               {action === "rescheduled" ? (
                 <div className="grid grid-cols-2 gap-3">
                   <Field label="New date" htmlFor="rs-date">
-                    <Input id="rs-date" type="date" min={data.today} value={date} onChange={(e) => setDate(e.target.value)} />
+                    <IndianDateInput id="rs-date" min={data.today} value={date} onChange={setDate} />
                   </Field>
                   <Field label="Time (IST)" htmlFor="rs-time">
                     <Input id="rs-time" type="time" value={time} onChange={(e) => setTime(e.target.value)} />

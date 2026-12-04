@@ -10,6 +10,7 @@ import { academicYearOptions, COURSES, intakeOptions, onboardStudentInput, PASSP
 import type { NeetQualification } from "@/types/database";
 import { CurrencyDisplay } from "@/components/ui/currency-display";
 import { Field, Input, Select } from "@/components/ui/form";
+import { IndianDateInput } from "@/components/ui/indian-date-input";
 import { Modal } from "@/components/ui/modal";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { cn } from "@/lib/utils";
@@ -27,7 +28,6 @@ type Form = {
   dateOfBirth: string;
   minorOverride: boolean;
   phone: string;
-  alternatePhone: string;
   email: string;
   nationality: string;
   residence: Residence;
@@ -67,8 +67,6 @@ export function AddStudentModal({ open, onClose, options, today, defaultUniversi
     fatherPhone: "",
     motherName: "",
     motherPhone: "",
-    guardianName: "",
-    guardianPhone: "",
     email: "",
     nationality: "Indian",
     residence: { country: "India", state: "", city: "" },
@@ -257,7 +255,7 @@ export function AddStudentModal({ open, onClose, options, today, defaultUniversi
                 <input type="checkbox" checked={form.minorOverride} onChange={(e) => set("minorOverride", e.target.checked)} className="mt-0.5 shrink-0 accent-blue-600" />
                 <span><span className="font-medium text-ink-2">Mark as Minor</span> · adds minor-only visa documents</span>
               </label>}>
-              <Input id="en-dob" type="date" max={today} value={form.dateOfBirth} onChange={(e) => set("dateOfBirth", e.target.value)} {...inv("dateOfBirth")} />
+              <IndianDateInput id="en-dob" max={today} value={form.dateOfBirth} onChange={(v) => set("dateOfBirth", v)} invalid={Boolean(errors.dateOfBirth)} />
             </Field>
           </div>
           <div className="border-t border-slate-100 pt-4">
@@ -270,19 +268,16 @@ export function AddStudentModal({ open, onClose, options, today, defaultUniversi
 
         {/* 3 · Contact details */}
         <FormCard icon={<Phone />} tone="amber" title="Contact Details" description="Student numbers and parents' contacts">
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Mobile number" htmlFor="en-phone" required error={errors.phone}>
               <Input id="en-phone" type="tel" inputMode="tel" value={form.phone} onChange={(e) => set("phone", e.target.value)} placeholder="+91 98765 43210" className="figure" {...inv("phone")} />
-            </Field>
-            <Field label="Alternative mobile" htmlFor="en-altphone" error={errors.alternatePhone}>
-              <Input id="en-altphone" type="tel" inputMode="tel" value={form.alternatePhone} onChange={(e) => set("alternatePhone", e.target.value)} className="figure" {...inv("alternatePhone")} />
             </Field>
             <Field label="Email" htmlFor="en-email" error={errors.email}>
               <Input id="en-email" type="email" value={form.email} onChange={(e) => set("email", e.target.value)} placeholder="student@email.com" {...inv("email")} />
             </Field>
           </div>
           <div className="border-t border-slate-100 pt-4">
-            <p className="mb-3 text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-4">Parents&apos; contact · optional</p>
+            <p className="mb-3 text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-4">Parents&apos; contact &amp; alternative number · optional</p>
             <ParentContactFields idPrefix="en" value={form} errors={errors} onChange={(k, v) => set(k, v)} />
           </div>
         </FormCard>
@@ -298,7 +293,7 @@ export function AddStudentModal({ open, onClose, options, today, defaultUniversi
               </Field>
               <Field label="Passport status" htmlFor="en-pstatus" error={errors.passportStatus}>
                 <Select id="en-pstatus" value={form.passportStatus} onChange={(e) => set("passportStatus", e.target.value as Form["passportStatus"])} className="bg-white">
-                  <option value="">Not recorded</option>
+                  <option value="" disabled>Select passport status</option>
                   {(Object.keys(PASSPORT_STATUSES) as PassportStatusKey[]).map((k) => <option key={k} value={k}>{PASSPORT_STATUSES[k]}</option>)}
                 </Select>
               </Field>

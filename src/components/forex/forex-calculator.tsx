@@ -9,7 +9,10 @@ import { SearchSelect, type SearchOption } from "@/components/ui/search-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import {
+  FIXED_FEES_INR,
   PINNED_CURRENCIES,
+  PROCESSING_FEE_INR,
+  SWIFT_FEE_INR,
   currencyName,
   currencySymbol,
   formatMoney,
@@ -30,13 +33,9 @@ type FetchState = {
   error: ForexErrorResponse["error"] | null;
 };
 
-/** Fixed, non-editable charges added to every remittance (INR). */
-const PROCESSING_FEE_INR = 250;
-const SWIFT_FEE_INR = 1530;
-const FIXED_FEES_INR = PROCESSING_FEE_INR + SWIFT_FEE_INR;
 
 const istStamp = (iso: string | null | undefined) => (iso ? `${formatDateTime(iso)} IST` : "—");
-/** "5:35 PM" for today's quotes, "03 Dec, 05:35 pm" for older ones (daily reference), always IST. */
+/** "5:35 PM" for today's quotes, "03/12/2026, 05:35 PM" for older ones (daily reference), always IST. */
 const updatedLabel = (iso: string) => (dayKey(iso) === dayKey(new Date()) ? formatTime(iso) : formatShortDateTime(iso));
 
 export function ForexCalculator() {

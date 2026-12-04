@@ -2,7 +2,8 @@ import "server-only";
 
 import { createClient } from "@/lib/supabase/server";
 import { indexSteps, isCountedStep, isStepLayout, liveSteps, taskOrder, type AdmissionStage, type NumberedStep } from "@/lib/dms";
-import type { NeetQualification, PassportStatus, StudentOverviewRow, StudentStatus, TestScheduleStatus } from "@/types/database";
+import { isPassportBlocking, normalizePassportStatus, type PassportStatusKey } from "@/lib/schemas/student";
+import type { NeetQualification, StudentOverviewRow, StudentStatus, TestScheduleStatus } from "@/types/database";
 
 export type RosterStageState = "completed" | "in_progress" | "locked";
 export type VisaState = "not_started" | "preparing" | "awaiting" | "approved";
@@ -45,7 +46,14 @@ export type RosterStudent = {
   visa: VisaState;
   test: { status: TestScheduleStatus; at: string | null };
   fees: { settled: number; total: number; state: "paid" | "partial" | "pending"; pendingLabels: string[] };
-  passportStatus: PassportStatus | null;
+  /** 037: normalised Passport Status (legacy "pending" = no_passport); null = not recorded. */
+  passportStatus: PassportStatusKey | null;
+  /**
+   * Display-only rule for the master sheet STAGE column and Stage filter: once the Admission Fee is verified
+   * (activated), No Passport / Renewal Required show "No Passport" instead of the workflow stage. The workflow
+   * itself (student_dms_steps / items, checklists, history) is never changed by this flag.
+   */
+  passportBlocked: boolean;
   hasAadhaar: boolean;
   docsRejected: number;
 };
@@ -224,7 +232,8 @@ export async function loadRoster(overview: StudentOverviewRow[]): Promise<{ erro
         state: categories.length > 0 && settled === categories.length ? "paid" : verifiedAny || settled > 0 ? "partial" : "pending",
         pendingLabels: categories.filter((_, k) => !settledFlags[k]).map((c) => c.display_name),
       },
-      passportStatus: st?.passport_status ?? null,
+      passportStatus: normalizePassportStatus(st?.passport_status),
+      passportBlocked: activated && isPassportBlocking(st?.passport_status),
       hasAadhaar: Boolean(st?.aadhaar_number),
       docsRejected: o.docs_rejected,
     };

@@ -13,6 +13,7 @@ import { openStoredFile } from "./file-actions";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Textarea } from "@/components/ui/form";
+import { IndianDateInput } from "@/components/ui/indian-date-input";
 import { StatusBadge, type BadgeTone } from "@/components/ui/status-badge";
 import { bento, ProgressBar } from "@/components/cockpit/primitives";
 import { Modal } from "@/components/ui/modal";
@@ -205,7 +206,7 @@ function TestScheduleEditor({ item, view }: { item: Item; view: ViewOpts }) {
           </button>;
         })}
       </div>
-      <input type="date" aria-label="Test date (IST)" className={cn(fieldCls, "figure")} value={date} disabled={disabled} onChange={e => setDate(e.target.value)} />
+      <IndianDateInput aria-label="Test date (IST)" className="w-40" inputClassName={cn(fieldCls, "figure h-8 w-full border-0 pr-9")} value={date} disabled={disabled} onChange={setDate} />
       <input type="time" aria-label="Test time (IST)" className={cn(fieldCls, "figure")} value={time} disabled={disabled} onChange={e => setTime(e.target.value)} />
       <span className="text-[11.5px] text-ink-4">IST</span>
       {dirty && <>

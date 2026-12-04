@@ -8,9 +8,14 @@ import { CopyableChip } from "@/components/ui/copyable-chip";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { departureStage } from "@/lib/dms";
 import type { FlightTicket } from "@/lib/travel-docs";
+import { normalizePassportStatus, PASSPORT_STATUSES, type PassportStatusKey } from "@/lib/schemas/student";
 import { cn } from "@/lib/utils";
 import { useCockpit } from "./context";
 import { DocActionBar, FlightBoardingPass, TravelDocAttention, TravelDocUploadBar, useTravelDoc } from "./travel-doc-ocr";
+
+const PASSPORT_BADGE_TONE: Record<PassportStatusKey, "rose" | "blue" | "emerald" | "amber"> = {
+  no_passport: "rose", applied: "blue", active: "emerald", renewal_required: "amber",
+};
 
 /** Travel tab: one boarding-pass style Travel & Flight card (ticket OCR + Travel Profile) · departure stage checklist. */
 export function TravelTab() {
@@ -40,13 +45,14 @@ function TravelFlightCard() {
   const doc = useTravelDoc("flight_ticket", data.flightTicket);
   const { student: s, overview: o } = data;
   const ticket = doc.record as FlightTicket | null;
+  const passportStatus = normalizePassportStatus(s.passport_status);
 
   const profile: { label: string; value: ReactNode; title?: string | null }[] = [
     { label: "Destination", value: o.country_name },
     { label: "University", value: o.university_name, title: o.university_name },
     { label: "Intake", value: s.intake },
     { label: "Passport No.", value: s.passport_number ? <CopyableChip value={s.passport_number} label="Passport" className="h-6 rounded-full" /> : null },
-    { label: "Passport Status", value: <StatusBadge size="xs" dot={false} tone={s.passport_updated ? "emerald" : "amber"} label={s.passport_updated ? "Updated" : "Not updated"} /> },
+    { label: "Passport Status", value: passportStatus ? <StatusBadge size="xs" dot={false} tone={PASSPORT_BADGE_TONE[passportStatus]} label={PASSPORT_STATUSES[passportStatus]} /> : null },
     { label: "Nationality", value: s.nationality },
   ];
 

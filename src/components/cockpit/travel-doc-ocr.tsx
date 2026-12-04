@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { CopyableChip } from "@/components/ui/copyable-chip";
 import { Field, Input, Select } from "@/components/ui/form";
+import { IndianDateInput, IndianDateTimeInput } from "@/components/ui/indian-date-input";
 import { Modal } from "@/components/ui/modal";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { openStoredFile } from "@/components/dms/file-actions";
@@ -831,9 +832,13 @@ function EditDialog({ open, onClose, docType, record, onSaved }: {
                   <option value="">Not specified</option>
                   {VISA_ENTRIES.map((v) => <option key={v} value={v}>{v}</option>)}
                 </Select>
+              ) : d.kind === "date" ? (
+                <IndianDateInput id={id} value={values[d.key]} onChange={set} />
+              ) : d.kind === "datetime" ? (
+                <IndianDateTimeInput id={id} value={values[d.key]} onChange={set} />
               ) : (
                 <Input id={id} value={values[d.key]} placeholder={d.placeholder} maxLength={d.key.endsWith("airport_code") ? 3 : 300}
-                  type={d.kind === "datetime" ? "datetime-local" : d.kind === "date" ? "date" : "text"}
+                  type="text"
                   className={cn(d.kind === "code" && "figure uppercase")}
                   onChange={(e) => set(d.kind === "code" ? e.target.value.toUpperCase() : e.target.value)} />
               )}
@@ -870,9 +875,11 @@ function LegsEditor({ formId, legs, multi, onChange, onAdd, onRemove, disabled }
     const id = `${formId}-leg${i}-${key}`;
     return (
       <Field key={key} label={LEG_LABEL[key]} htmlFor={id}>
-        <Input id={id} value={legs[i][key]} placeholder={placeholder} maxLength={key.endsWith("airport_code") ? 3 : 300}
-          type={isLegTime(key) ? "datetime-local" : "text"} className={cn(isLegCode(key) && "figure uppercase")}
-          onChange={(e) => onChange(i, key, e.target.value)} />
+        {isLegTime(key) ? <IndianDateTimeInput id={id} value={legs[i][key]} onChange={(v) => onChange(i, key, v)} /> : (
+          <Input id={id} value={legs[i][key]} placeholder={placeholder} maxLength={key.endsWith("airport_code") ? 3 : 300}
+            type="text" className={cn(isLegCode(key) && "figure uppercase")}
+            onChange={(e) => onChange(i, key, e.target.value)} />
+        )}
       </Field>
     );
   };

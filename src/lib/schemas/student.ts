@@ -23,12 +23,41 @@ export const residentialStates = [
 
 /** Course dropdown (021). Existing free-text values stay valid on edit. */
 export const COURSES = ["MBBS", "Dentistry", "Nursing", "Physiotherapy", "Allied Health", "Others Course"] as const;
-export const PASSPORT_STATUSES = { pending: "Pending", applied: "Applied", renewal_required: "Renewal Required" } as const;
+/** 037: the only Passport Status options offered anywhere in the CRM (in this order). */
+export const PASSPORT_STATUSES = { no_passport: "No Passport", applied: "Applied", active: "Active", renewal_required: "Renewal Required" } as const;
 export const NEET_OPTIONS = {
   MD: { label: "MD", caption: "NEET Qualified" },
   DMD: { label: "DMD", caption: "Not NEET Qualified" },
 } as const;
 export type PassportStatusKey = keyof typeof PASSPORT_STATUSES;
+const PASSPORT_KEYS = Object.keys(PASSPORT_STATUSES) as [PassportStatusKey, ...PassportStatusKey[]];
+
+/**
+ * Normalises any stored / legacy passport value to one of the four options (null = not recorded):
+ * pending · not updated → No Passport, valid → Active, expiring soon · expired → Renewal Required.
+ */
+export function normalizePassportStatus(value: string | null | undefined): PassportStatusKey | null {
+  const v = value?.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (!v) return null;
+  if (v in PASSPORT_STATUSES) return v as PassportStatusKey;
+  if (v === "pending" || v === "not_updated" || v === "none" || v === "no") return "no_passport";
+  if (v === "valid" || v === "updated") return "active";
+  if (v === "expiring_soon" || v === "expired" || v === "renewal") return "renewal_required";
+  return null;
+}
+/** No Passport / Renewal Required block the master-sheet stage once the Admission Fee is verified (display only). */
+export const isPassportBlocking = (value: string | null | undefined) => {
+  const k = normalizePassportStatus(value);
+  return k === "no_passport" || k === "renewal_required";
+};
+export const PASSPORT_TONE: Record<PassportStatusKey, string> = {
+  no_passport: "bg-rose-50 text-rose-700",
+  applied: "bg-blue-50 text-blue-700",
+  active: "bg-emerald-50 text-emerald-700",
+  renewal_required: "bg-amber-50 text-amber-700",
+};
+/** Accepts legacy values on input and always hands one of the four keys to the engine. */
+const passportStatus = z.preprocess((v) => (typeof v === "string" ? normalizePassportStatus(v) ?? v : v), z.enum(PASSPORT_KEYS, { error: "Select a passport status." }));
 
 const passportNo = z.string().trim().toUpperCase().regex(/^[A-Z0-9]{6,12}$/, "Passport numbers are 6–12 letters/digits.");
 /** Aadhaar: 12 digits; spaces/dashes are stripped. */
@@ -60,7 +89,7 @@ export const onboardStudentInput = z.object({
   residentialCity: optional(place),
   minorOverride: z.boolean().default(false),
   passportNumber: optional(passportNo),
-  passportStatus: optional(z.enum(["pending", "applied", "renewal_required"])),
+  passportStatus: optional(passportStatus),
   aadhaarNumber: optional(aadhaar),
   fatherPassportNo: optional(passportNo),
   motherPassportNo: optional(passportNo),
@@ -105,7 +134,7 @@ export const updateStudentInput = z.object({
   residentialState: optional(place).nullable(),
   residentialCity: optional(place).nullable(),
   passportNumber: optional(passportNo).nullable(),
-  passportStatus: optional(z.enum(["pending", "applied", "renewal_required"])).nullable(),
+  passportStatus: optional(passportStatus).nullable(),
   aadhaarNumber: optional(aadhaar).nullable(),
   fatherPassportNo: optional(passportNo).nullable(),
   motherPassportNo: optional(passportNo).nullable(),

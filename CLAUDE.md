@@ -5,7 +5,7 @@ Internal CRM tracking MBBS students (Georgia, Russia) from admission fee → int
 **UI/UX quality is priority #1. Workflow guardrail correctness is non-negotiable.**
 
 > **No RBAC / No Role Restrictions:** Every authenticated user has full access to all CRM features, including deleting students, managing payments/documents, and editing settings. Never add role-based or ownership-based access checks; require authentication (`auth.uid() IS NOT NULL`) only.
-Full details (migrations 001–036, UI standard, per-feature rules): `docs/reference.md` — read the relevant section on demand, don't preload.
+Full details (migrations 001–037, UI standard, per-feature rules): `docs/reference.md` — read the relevant section on demand, don't preload.
 
 ## Stack
 Next.js 16.4 App Router (Turbopack), React 19, strict TS, Tailwind v4 (tokens in `src/app/globals.css` `@theme`), Supabase (Postgres/Auth/Storage via `@supabase/ssr`), zod v4, lucide-react, sonner, cmdk, `cn()` (clsx+tailwind-merge).
@@ -30,7 +30,9 @@ Next.js 16.4 App Router (Turbopack), React 19, strict TS, Tailwind v4 (tokens in
 - Payments: six categories, confirmed on save from the Payments tab; Finance-queue actions are open to every authenticated user (026).
 - 032: layouts (`dms_layouts`, `dms_layout_stages.stage_kind`, `payment_layout_categories`) separate countries — Georgia `georgia_v2` (22/21 steps), Russia `russia_v1` (5 stages / 11 steps, mixed INR/USD Second Instalment). Use `isStepLayout`/`visaStages`/`departureStage`/`paymentPlan`; never hardcode a layout or stage number.
 - 025: per-university exceptions (`universities.excluded_doc_codes` / `excluded_payment_categories`, snapshotted onto `students`) — never clone the workflow. DTMU/TSMU/TMA skip EQE Application (EQE Document applies to all, 032) + Second Instalment; TSMU Admission Fee ₹75,000 (always read the fee, never hardcode). Georgia order via `display_order`. `delete_student_permanently` (any authenticated user; TRV-code confirm dialog stays) returns storage paths; `deleteStudentAction` purges them after commit.
-- Storage is private; use 60-second signed URLs. Dates render in Asia/Kolkata via `src/lib/utils.ts`.
+- Storage is private; use 60-second signed URLs. Dates render in Asia/Kolkata via `src/lib/utils.ts` as DD/MM/YYYY (`formatDateIN` / `formatDateTimeIN`); date fields use `IndianDateInput` (Monday-first, emits ISO). Never use native `type="date"` inputs or month-name formats.
+- 037: Passport Status = No Passport · Applied · Active · Renewal Required (`normalizePassportStatus` for legacy values). After activation, No Passport / Renewal Required show "No Passport" in the /students STAGE column + Stage filter (display only; never touch the workflow). Guardian field is now Alternative Number (`alternate_phone`; read-fallback `guardian_phone`).
+- Payment loggers: USD | INR side by side + `ForexCalcButton` (in-place calculator; writes amounts only). Russia (country RU) shows the live Remaining breakdown; Georgia payment logic unchanged.
 
 ## Conventions
 - Next 16: don't use `PageProps`/`LayoutProps` globals; type `params`/`searchParams` as Promises. Read `node_modules/next/dist/docs/` first.

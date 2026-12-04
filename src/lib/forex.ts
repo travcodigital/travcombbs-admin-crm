@@ -39,6 +39,11 @@ export type ForexPairResponse = {
 export type ForexPairSource = "Yahoo Finance (Live FX)" | "ExchangeRate-API (Daily Reference)";
 export type ForexErrorResponse = { error: { code: string; message: string } };
 
+/** Fixed charges added to a remittance (INR): shared by the Forex Calculator page and the in-place payment calculator. */
+export const PROCESSING_FEE_INR = 250;
+export const SWIFT_FEE_INR = 1530;
+export const FIXED_FEES_INR = PROCESSING_FEE_INR + SWIFT_FEE_INR;
+
 /** CRM-relevant currencies pinned to the top of the pickers. */
 export const PINNED_CURRENCIES = ["USD", "INR", "GEL", "RUB", "EUR", "GBP", "AED"] as const;
 

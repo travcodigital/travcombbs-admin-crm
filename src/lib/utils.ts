@@ -30,15 +30,63 @@ export function daysSince(iso: string | null | undefined, now: Date = new Date()
 
 export const APP_TIME_ZONE = "Asia/Kolkata";
 
-const dateFmt = new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: APP_TIME_ZONE });
-const dateTimeFmt = new Intl.DateTimeFormat("en-IN", {
+// Indian display format (DD/MM/YYYY, 12-hour clock) in IST. Built from parts so SSR and CSR always agree.
+const dateTimePartsFmt = new Intl.DateTimeFormat("en-GB", {
   day: "2-digit",
-  month: "short",
+  month: "2-digit",
   year: "numeric",
   hour: "2-digit",
   minute: "2-digit",
+  hour12: true,
   timeZone: APP_TIME_ZONE,
 });
+const ISO_DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function istParts(iso: string | Date) {
+  const p = Object.fromEntries(dateTimePartsFmt.formatToParts(typeof iso === "string" ? new Date(iso) : iso).map((x) => [x.type, x.value]));
+  const hour = p.hour === "00" ? "12" : p.hour;
+  return { day: p.day, month: p.month, year: p.year, hour, minute: p.minute, period: String(p.dayPeriod ?? "").toUpperCase() };
+}
+
+/**
+ * "04/12/2026" (DD/MM/YYYY). A plain calendar date ("2026-12-04") is reordered as-is (no time-zone shift);
+ * a timestamp is shown as its IST calendar day. Storage stays ISO; this is display only.
+ */
+export function formatDateIN(value: string | Date | null | undefined) {
+  if (!value) return "—";
+  if (typeof value === "string") {
+    const m = ISO_DAY.exec(value);
+    if (m) return `${m[3]}/${m[2]}/${m[1]}`;
+    if (Number.isNaN(new Date(value).getTime())) return value;
+  }
+  const p = istParts(value);
+  return `${p.day}/${p.month}/${p.year}`;
+}
+
+/** "04/12/2026, 05:30 PM" in IST. */
+export function formatDateTimeIN(value: string | Date | null | undefined) {
+  if (!value) return "—";
+  if (typeof value === "string" && Number.isNaN(new Date(value).getTime())) return value;
+  const p = istParts(value);
+  return `${p.day}/${p.month}/${p.year}, ${p.hour}:${p.minute} ${p.period}`.trim();
+}
+
+/** "2026-12-04" → "04/12/2026"; null when the value is not a complete ISO day. */
+export function isoToIndian(iso: string | null | undefined) {
+  const m = iso ? ISO_DAY.exec(iso.slice(0, 10)) : null;
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : null;
+}
+
+/** "04/12/2026" → "2026-12-04"; null unless it is a real calendar day. */
+export function indianToIso(text: string) {
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(text.trim());
+  if (!m) return null;
+  const [d, mo, y] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  if (y < 1900 || dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
+  return `${m[3]}-${m[2]}-${m[1]}`;
+}
+
 const timeFmt = new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: APP_TIME_ZONE });
 const dayKeyFmt = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: APP_TIME_ZONE });
 
@@ -81,20 +129,12 @@ export function includesQuery(query: string, ...fields: (string | null | undefin
   return fields.some((f) => f?.toLowerCase().includes(q));
 }
 
-export function formatDate(iso: string | null | undefined) {
-  return iso ? dateFmt.format(new Date(iso)) : "—";
-}
-export function formatDateTime(iso: string | null | undefined) {
-  return iso ? dateTimeFmt.format(new Date(iso)) : "—";
-}
-
-const shortDateTimeFmt = new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: true, timeZone: APP_TIME_ZONE });
-/** "05 Dec, 11:00 AM" in IST (built from parts so SSR and CSR agree). */
-export function formatShortDateTime(iso: string | null | undefined) {
-  if (!iso) return "—";
-  const p = Object.fromEntries(shortDateTimeFmt.formatToParts(new Date(iso)).map((x) => [x.type, x.value]));
-  return `${p.day} ${p.month}, ${p.hour}:${p.minute} ${String(p.dayPeriod ?? "").toUpperCase()}`.trim();
-}
+/** DD/MM/YYYY everywhere in the CRM (alias kept so every existing call site follows the Indian format). */
+export const formatDate = formatDateIN;
+/** DD/MM/YYYY, hh:mm AM/PM in IST. */
+export const formatDateTime = formatDateTimeIN;
+/** Same Indian date-time format; kept for existing callers. */
+export const formatShortDateTime = formatDateTimeIN;
 
 export function humanize(value: string) {
   return value.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());

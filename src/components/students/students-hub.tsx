@@ -23,14 +23,41 @@ const KPIS: { key: Kpi; label: string; test: (s: RosterStudent) => boolean; Icon
   { key: "visa", label: "Visa Approved", test: isVisaApproved, Icon: ShieldCheck, icon: "bg-emerald-100 text-emerald-600", tint: "bg-emerald-50/70" },
 ];
 
-/** Two lines only: stage, then the exact current step (derived in loadRoster from the already-fetched stage items). */
-function stageLines(s: RosterStudent): [string, string | null] {
-  if (s.status === "on_hold" || s.status === "withdrawn") return [s.status === "on_hold" ? "On Hold" : "Withdrawn", null];
-  if (s.allStagesComplete || s.status === "completed") return ["Completed", null];
-  if (!s.activated) return ["Pending Activation", "Verify Admission Fee"];
-  if (s.currentStage) return [`${stageLabel(s.currentStage.number)} · ${s.currentStage.shortName}`, s.currentStage.stepName ?? "Stage Complete"];
-  return ["Not started", null];
+type StageView = {
+  /** Stable filter key (the Stage dropdown value). */
+  key: string;
+  label: string;
+  sub: string | null;
+  pill: "amber" | "rose" | null;
+  /** Dropdown order: Pending Activation, No Passport, workflow stages by number, then the rest. */
+  order: number;
+  title?: string;
+};
+
+/**
+ * The STAGE column (two lines: stage, then the exact current step) and the Stage filter share this one view.
+ * Display priority: On Hold / Withdrawn → Completed → Pending Activation (Admission Fee not verified) →
+ * No Passport (activated + passport No Passport / Renewal Required; display only, the workflow is untouched)
+ * → the actual workflow stage and step. Updating the passport to Applied / Active shows the stage again.
+ */
+function stageView(s: RosterStudent): StageView {
+  if (s.status === "on_hold") return { key: "on_hold", label: "On Hold", sub: null, pill: null, order: 900 };
+  if (s.status === "withdrawn") return { key: "withdrawn", label: "Withdrawn", sub: null, pill: null, order: 910 };
+  if (s.allStagesComplete || s.status === "completed") return { key: "completed", label: "Completed", sub: null, pill: null, order: 800 };
+  if (!s.activated) return { key: "pending_activation", label: "Pending Activation", sub: "Verify Admission Fee", pill: "amber", order: 0 };
+  const workflow = s.currentStage ? `${stageLabel(s.currentStage.number)} · ${s.currentStage.shortName}` : "Not started";
+  if (s.passportBlocked) {
+    return { key: "no_passport", label: "No Passport", sub: s.passportStatus === "renewal_required" ? "Renewal Required" : "Passport not available", pill: "rose", order: 1,
+      title: `Passport ${s.passportStatus === "renewal_required" ? "renewal required" : "not available"} · workflow kept at ${workflow}${s.currentStage?.stepName ? ` · ${s.currentStage.stepName}` : ""}` };
+  }
+  if (s.currentStage) return { key: `stage:${s.currentStage.number}:${s.currentStage.shortName}`, label: workflow, sub: s.currentStage.stepName ?? "Stage Complete", pill: null, order: 10 + s.currentStage.number };
+  return { key: "not_started", label: "Not started", sub: null, pill: null, order: 700 };
 }
+
+const PILL = {
+  amber: "bg-amber-50 text-amber-700 ring-amber-200/70",
+  rose: "bg-rose-50 text-rose-700 ring-rose-200/70",
+} as const;
 
 export function StudentsHub({
   countries,
@@ -45,7 +72,7 @@ export function StudentsHub({
   students: RosterStudent[];
   options: OnboardingOptions;
   today: string;
-  initial: { q: string; country: string; university: string; kpi: string };
+  initial: { q: string; country: string; university: string; kpi: string; stage?: string };
 }) {
   const router = useRouter();
   const [enrolling, setEnrolling] = useState(false);
@@ -58,26 +85,45 @@ export function StudentsHub({
   const [uni, setUni] = useState(initUni);
   const [kpi, setKpi] = useState<Kpi>(KPIS.some((x) => x.key === initial.kpi) ? (initial.kpi as Kpi) : "all");
   const [q, setQ] = useState(initial.q);
+  const [stage, setStage] = useState(initial.stage || "all");
 
   const uniById = useMemo(() => new Map(universities.map((u) => [u.id, u])), [universities]);
   const uniChoices = activeUnis.filter((u) => country === "all" || u.countryId === country);
   const kpiCounts = useMemo(() => Object.fromEntries(KPIS.map((k) => [k.key, students.filter(k.test).length])) as Record<Kpi, number>, [students]);
+  const views = useMemo(() => new Map(students.map((s) => [s.id, stageView(s)])), [students]);
+
+  const inPlace = useMemo(() => students.filter((s) => {
+    const u = uniById.get(s.universityId);
+    return (country === "all" || u?.countryId === country) && (uni === "all" || s.universityId === uni);
+  }), [students, uniById, country, uni]);
+
+  // Stage options: the effective stages present for the chosen country / university (with counts). The selected
+  // stage stays listed even when another filter leaves it empty, so no filter is ever silently reset.
+  const stageOptions = useMemo(() => {
+    const byKey = new Map<string, { view: StageView; count: number }>();
+    for (const s of inPlace) {
+      const v = views.get(s.id)!;
+      const hit = byKey.get(v.key);
+      if (hit) hit.count++; else byKey.set(v.key, { view: v, count: 1 });
+    }
+    if (stage !== "all" && !byKey.has(stage)) {
+      const v = students.map((s) => views.get(s.id)!).find((x) => x.key === stage);
+      if (v) byKey.set(stage, { view: v, count: 0 });
+    }
+    return [...byKey.values()].sort((a, b) => a.view.order - b.view.order || a.view.label.localeCompare(b.view.label));
+  }, [inPlace, views, students, stage]);
 
   const rows = useMemo(() => {
     const kpiTest = KPIS.find((k) => k.key === kpi)!.test;
-    return students.filter((s) => {
-      const u = uniById.get(s.universityId);
-      return (
-        (country === "all" || u?.countryId === country) &&
-        (uni === "all" || s.universityId === uni) &&
-        kpiTest(s) &&
-        includesQuery(q, s.fullName, s.studentCode, s.passportNumber, s.phone, s.email, s.externalPartnerId)
-      );
-    });
-  }, [students, uniById, country, uni, kpi, q]);
+    return inPlace.filter((s) => (
+      (stage === "all" || views.get(s.id)?.key === stage) &&
+      kpiTest(s) &&
+      includesQuery(q, s.fullName, s.studentCode, s.passportNumber, s.phone, s.email, s.externalPartnerId)
+    ));
+  }, [inPlace, views, stage, kpi, q]);
 
-  const filtered = country !== "all" || uni !== "all" || kpi !== "all" || Boolean(q.trim());
-  const reset = () => { setCountry("all"); setUni("all"); setKpi("all"); setQ(""); };
+  const filtered = country !== "all" || uni !== "all" || stage !== "all" || kpi !== "all" || Boolean(q.trim());
+  const reset = () => { setCountry("all"); setUni("all"); setStage("all"); setKpi("all"); setQ(""); };
 
   return (
     <div className="space-y-2.5">
@@ -106,25 +152,30 @@ export function StudentsHub({
         })}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <label className={cn("flex h-9 w-64 items-center gap-2 overflow-hidden rounded-xl border border-slate-200/80 bg-white px-3 transition-shadow focus-within:ring-2 focus-within:ring-blue-500/20")}>
+      <div className="flex flex-wrap items-center justify-between gap-2.5 lg:flex-nowrap">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 lg:flex-nowrap">
+          <label className={cn("flex h-9 w-52 shrink-0 items-center gap-2 overflow-hidden rounded-xl border border-slate-200/80 bg-white px-3 transition-shadow focus-within:ring-2 focus-within:ring-blue-500/20")}>
             <Search className="size-4 shrink-0 text-slate-400" />
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search..." aria-label="Search students by name, TRV ID, phone, passport"
               title="Name, TRV ID, phone, passport, email or partner ID"
               className="min-w-0 flex-1 bg-transparent text-[13px] text-slate-700 outline-none placeholder:text-slate-400" />
             {q ? <button type="button" onClick={() => setQ("")} aria-label="Clear search" className="grid size-5 shrink-0 place-items-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700"><X className="size-3.5" /></button> : null}
           </label>
-          <select value={country} onChange={(e) => { setCountry(e.target.value); setUni("all"); }} aria-label="Country" className={SELECT}>
+          <select value={country} onChange={(e) => { setCountry(e.target.value); setUni("all"); }} aria-label="Country" className={cn(SELECT, "min-w-0 max-w-[9.5rem]")}>
             <option value="all">All Countries</option>
             {activeCountries.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
-          <select value={uni} onChange={(e) => setUni(e.target.value)} aria-label="University" className={cn(SELECT, "max-w-[16rem]")}>
+          <select value={uni} onChange={(e) => setUni(e.target.value)} aria-label="University" className={cn(SELECT, "min-w-0 max-w-[11rem]")}>
             <option value="all">All Universities</option>
             {uniChoices.map((u) => <option key={u.id} value={u.id}>{u.shortName}</option>)}
           </select>
+          <select value={stage} onChange={(e) => setStage(e.target.value)} aria-label="Stage" title="Filter by the stage shown in the Stage column"
+            className={cn(SELECT, "min-w-0 max-w-[12.5rem]", stage !== "all" && "border-blue-300 bg-blue-50/40 text-blue-800")}>
+            <option value="all">All Stages</option>
+            {stageOptions.map(({ view, count }) => <option key={view.key} value={view.key}>{view.label} ({count})</option>)}
+          </select>
         </div>
-        <p className="text-[12.5px] text-slate-500">
+        <p className="shrink-0 whitespace-nowrap text-[12.5px] text-slate-500">
           Showing <span className="tabular font-medium text-slate-700">{rows.length}</span> {rows.length === 1 ? "student" : "students"}
           {filtered ? <button type="button" onClick={reset} className="ml-2 font-medium text-blue-600 hover:text-blue-700">Reset filters</button> : null}
         </p>
@@ -153,7 +204,7 @@ export function StudentsHub({
               <tbody className="divide-y divide-slate-100">
                 {rows.map((s) => {
                   const u = uniById.get(s.universityId);
-                  const [stage, step] = stageLines(s);
+                  const view = views.get(s.id)!;
                   const dash = <span className="text-slate-300">—</span>;
                   const na = s.nextAction;
                   const done = s.status === "completed" || s.allStagesComplete;
@@ -174,10 +225,10 @@ export function StudentsHub({
                       <td className={cell}><p className={plain} title={s.course ?? undefined}>{s.course ?? dash}</p></td>
                       <td className={cell}><p className={plain} title={s.intake ?? undefined}>{s.intakeShort ?? dash}</p></td>
                       <td className={cell}>
-                        {stage === "Pending Activation"
-                          ? <span className="inline-flex max-w-full items-center rounded-md bg-amber-50 px-2 py-0.5 text-[12px] font-medium text-amber-700 ring-1 ring-amber-200/70"><span className="truncate">{stage}</span></span>
-                          : <p className="truncate text-[13px] font-medium text-slate-900" title={stage}>{stage}</p>}
-                        {step ? <p className="truncate text-[12px] text-slate-500" title={step}>{step}</p> : null}
+                        {view.pill
+                          ? <span title={view.title ?? view.label} className={cn("inline-flex max-w-full items-center rounded-md px-2 py-0.5 text-[12px] font-medium ring-1", PILL[view.pill])}><span className="truncate">{view.label}</span></span>
+                          : <p className="truncate text-[13px] font-medium text-slate-900" title={view.label}>{view.label}</p>}
+                        {view.sub ? <p className="truncate text-[12px] text-slate-500" title={view.title ?? view.sub}>{view.sub}</p> : null}
                       </td>
                       <td className="min-w-0 py-3.5 pl-2.5 pr-4">
                         {na ? (

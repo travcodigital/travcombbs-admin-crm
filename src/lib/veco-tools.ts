@@ -9,7 +9,7 @@ import {
   type DmsLayout, type FeeBalance, type Item, type PaymentCategoryKey, type PaymentLayoutEntry,
 } from "@/lib/dms";
 import { flightSegments, formatPlainDate, placeLabel, splitLocalDateTime, visaValidity } from "@/lib/travel-docs";
-import { PASSPORT_STATUSES } from "@/lib/schemas/student";
+import { normalizePassportStatus, PASSPORT_STATUSES } from "@/lib/schemas/student";
 import { dayKey, formatDateTime, humanize, shiftDays } from "@/lib/utils";
 import type { StudentOverviewRow, StudentStatus } from "@/types/database";
 
@@ -320,12 +320,12 @@ async function studentOverview(crm: Crm, args: z.infer<typeof StudentArgs>) {
       country: o.country_name, university: `${o.university_name} (${o.university_short_name})`,
       course: rec(o.course), intake: rec(o.intake), academic_year: rec(o.academic_year),
       date_of_birth: o.date_of_birth ? formatPlainDate(o.date_of_birth) : NOT_RECORDED, gender: o.gender ? humanize(o.gender) : NOT_RECORDED,
-      nationality: rec(o.nationality), phone: rec(o.phone), alternate_phone: rec(s.alternate_phone), email: rec(o.email),
+      nationality: rec(o.nationality), phone: rec(o.phone), alternate_phone: rec(s.alternate_phone ?? s.guardian_phone), email: rec(o.email),
       residence: [s.residential_city, s.residential_state, s.residential_country].filter(Boolean).join(", ") || NOT_RECORDED,
       assigned_executive: rec(o.assigned_executive_name), external_partner_id: rec(o.external_partner_id),
       enrolled_on: formatDateTime(o.created_at),
       neet: s.neet_qualification === "MD" ? "MD · NEET qualified" : "DMD · not NEET qualified",
-      passport: { number: rec(o.passport_number), status: s.passport_status ? PASSPORT_STATUSES[s.passport_status] : NOT_RECORDED },
+      passport: { number: rec(o.passport_number), status: normalizePassportStatus(s.passport_status) ? PASSPORT_STATUSES[normalizePassportStatus(s.passport_status)!] : NOT_RECORDED },
       aadhaar_on_file: Boolean(s.aadhaar_number),
       test_schedule: { status: humanize(s.test_schedule_status), scheduled_at_ist: s.test_schedule_at ? formatDateTime(s.test_schedule_at) : NOT_RECORDED },
     },

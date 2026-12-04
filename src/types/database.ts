@@ -214,7 +214,8 @@ export type StudentRow = {
   mother_name: string | null;
   mother_phone: string | null;
 } & Timestamps;
-export type PassportStatus = "pending" | "applied" | "renewal_required";
+/** 037: no_passport | applied | active | renewal_required ("pending" = legacy, shown as No Passport). */
+export type PassportStatus = "no_passport" | "applied" | "active" | "renewal_required" | "pending";
 export type NeetQualification = "MD" | "DMD";
 
 export type StudentStageRow = {

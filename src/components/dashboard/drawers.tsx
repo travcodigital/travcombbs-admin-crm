@@ -14,10 +14,11 @@ import {
 } from "@/app/actions/workflow";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
+import { IndianDateInput } from "@/components/ui/indian-date-input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { SlideOverDrawer } from "@/components/ui/slide-over-drawer";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { formatDate, formatDateTime, formatTime, humanize } from "@/lib/utils";
+import { formatDate, formatDateTime, formatTime, humanize, isoToIndian } from "@/lib/utils";
 import { INTERVIEW_KIND_LABEL, INTERVIEW_MODE_LABEL, StudentCell, TagBadge, docSummary } from "./shared";
 
 function DetailList({ rows }: { rows: [string, ReactNode][] }) {
@@ -252,7 +253,7 @@ export function ScheduleInterviewDrawer({
       });
       if (res.ok) {
         const s = eligible.find((x) => x.id === studentId);
-        toast.success(`${INTERVIEW_KIND_LABEL[kind]} scheduled`, { description: `${s?.student_code ?? ""} · ${date} ${time} IST` });
+        toast.success(`${INTERVIEW_KIND_LABEL[kind]} scheduled`, { description: `${s?.student_code ?? ""} · ${isoToIndian(date) ?? date} ${time} IST` });
         if (!fixedStudentId) setStudentId("");
         setLocation("");
         setNotes("");
@@ -302,7 +303,7 @@ export function ScheduleInterviewDrawer({
         </div>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Date" htmlFor="iv-date" required>
-            <Input id="iv-date" type="date" value={date} min={today} onChange={(e) => setDate(e.target.value)} />
+            <IndianDateInput id="iv-date" value={date} min={today} onChange={setDate} />
           </Field>
           <Field label="Time (IST)" htmlFor="iv-time" required>
             <Input id="iv-time" type="time" value={time} onChange={(e) => setTime(e.target.value)} />

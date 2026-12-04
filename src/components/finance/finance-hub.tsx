@@ -9,7 +9,8 @@ import { methodLabel, PAYMENT_METHODS } from "@/components/cockpit/context";
 import { PaymentEntryDrawer } from "@/components/cockpit/dialogs";
 import { Button } from "@/components/ui/button";
 import { formatCurrency } from "@/components/ui/currency-display";
-import { Field, Input, Select } from "@/components/ui/form";
+import { Field, Select } from "@/components/ui/form";
+import { IndianDateInput } from "@/components/ui/indian-date-input";
 import { SearchInput } from "@/components/ui/search-input";
 import { SegmentedControl, UnderlineTabs } from "@/components/ui/segmented-control";
 import { availableToLog, isDueNow, type FinanceFee, type FinanceSnapshot } from "@/lib/finance";
@@ -226,11 +227,11 @@ export function FinanceHub({ snapshot }: { snapshot: FinanceSnapshot }) {
           onChange={value => { setCurrency(value); if (value !== "all") setChartCurrency(value); setChartMonth(""); setHead(""); }} />
       </div>
       <div className="grid grid-cols-2 gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1.4fr)]">
-        <Field label="From" htmlFor="finance-from"><Input type="date" id="finance-from" value={from} onChange={event => {
-          setCustom({ from: event.target.value, to }); setPreset("custom"); setChartMonth(""); setDay("");
+        <Field label="From" htmlFor="finance-from"><IndianDateInput id="finance-from" value={from} onChange={value => {
+          setCustom({ from: value, to }); setPreset("custom"); setChartMonth(""); setDay("");
         }} /></Field>
-        <Field label="To" htmlFor="finance-to"><Input type="date" id="finance-to" value={to} onChange={event => {
-          setCustom({ from, to: event.target.value }); setPreset("custom"); setChartMonth(""); setDay("");
+        <Field label="To" htmlFor="finance-to"><IndianDateInput id="finance-to" value={to} onChange={value => {
+          setCustom({ from, to: value }); setPreset("custom"); setChartMonth(""); setDay("");
         }} /></Field>
         <Field label="Country" htmlFor="finance-country"><Select id="finance-country" value={country} onChange={event => {
           setCountry(event.target.value); setUniversity(""); setHead(""); setChartMonth("");

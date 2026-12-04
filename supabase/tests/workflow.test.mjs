@@ -2474,3 +2474,44 @@ ok('036: flight tickets ignore start_date and keep their fields', ignored.pnr===
 await as('exec','select delete_student_permanently($1)',[s036]);
 }
 
+
+// ---------------------------------------------------------------- 037 Passport Status options
+{
+const sql037 = readSql(laterMigrations.find(name => name.startsWith('037')));
+const mk037 = async (name, status) => {
+  const id = (await as('exec',"insert into students(first_name,university_id,state) values($1,$2,'Goa') returning id",[name, uni]))[0].id;
+  // Legacy rows (e.g. 'pending') predate 037, so they are seeded directly like the data a live database already holds.
+  if (status) await db.query('update students set passport_status=$2 where id=$1',[id, status]);
+  return id;
+};
+const pend037 = await mk037('Pending 037', 'pending');
+const appl037 = await mk037('Applied 037', 'applied');
+const renew037 = await mk037('Renewal 037', 'renewal_required');
+const none037 = await mk037('None 037', null);
+const snapshot037 = async () => JSON.stringify((await db.query(`select
+  (select count(*)::int from activity_logs) logs,
+  (select jsonb_agg(to_jsonb(s) - 'passport_status' - 'updated_at' order by s.id) from students s) students,
+  (select jsonb_agg(to_jsonb(i) order by i.id) from student_dms_items i) items,
+  (select jsonb_agg(to_jsonb(t) order by to_jsonb(t)::text) from student_dms_steps t) steps,
+  (select jsonb_agg(to_jsonb(p) order by to_jsonb(p)::text) from payment_transactions p) payments`)).rows[0]);
+const before037 = await snapshot037();
+await db.exec(sql037);
+console.log('applied 037');
+const status037 = async id => (await db.query('select passport_status s from students where id=$1',[id])).rows[0].s;
+ok('037: legacy pending becomes no_passport', await status037(pend037) === 'no_passport');
+ok('037: applied / renewal_required / not recorded are kept', await status037(appl037) === 'applied' && await status037(renew037) === 'renewal_required' && await status037(none037) === null);
+const after037 = await snapshot037();
+ok('037: zero data loss (no workflow, DMS, payment, profile or activity row changes)', before037 === after037);
+await db.exec(sql037);
+ok('037 is idempotent (second run changes nothing)', after037 === await snapshot037());
+ok('037: the students audit trigger is enabled again after the backfill',
+  (await db.query("select bool_and(tgenabled <> 'D') e from pg_trigger where tgrelid='public.students'::regclass and not tgisinternal")).rows[0].e === true);
+for (const v of ['no_passport','applied','active','renewal_required']) {
+  await as('exec','update students set passport_status=$2 where id=$1',[none037, v]);
+  ok(`037: staff can save passport status ${v}`, await status037(none037) === v);
+}
+const upd037 = await as('exec',"select details from activity_logs where student_id=$1 and action='student.updated' order by id desc limit 1",[none037]);
+ok('037: passport status edits stay audited', upd037[0]?.details.fields.includes('passport_status'));
+await expectErr('037: an unknown passport status is still rejected','exec',"update students set passport_status='valid' where id=$1",[none037],'check constraint');
+for (const id of [pend037, appl037, renew037, none037]) await as('exec','select delete_student_permanently($1)',[id]);
+}

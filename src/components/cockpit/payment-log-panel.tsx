@@ -7,12 +7,16 @@ import { logStudentPaymentAction, updateStudentPaymentAction } from "@/app/actio
 import { Button } from "@/components/ui/button";
 import { CurrencyDisplay, formatCurrency } from "@/components/ui/currency-display";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
+import { IndianDateTimeInput } from "@/components/ui/indian-date-input";
 import { SlideOverDrawer } from "@/components/ui/slide-over-drawer";
 import { categoryChannels, channelSummary, PAYMENT_CHANNELS, type PaymentCategoryKey, type PaymentChannel, type PaymentRecord } from "@/lib/dms";
 import type { PaymentMethod } from "@/types/database";
 import { cn } from "@/lib/utils";
 import { PAYMENT_METHODS, useCockpit } from "./context";
 import { categoryByKey, istInputToIso, istLocalInput, summarizeCategory } from "./payment-model";
+import { ForexCalcButton } from "@/components/forex/in-place-forex-modal";
+import { MoneyInput, RemainingBreakdown, UsdInrRow } from "./payment-fields";
+import { categoryLabel } from "@/lib/dms";
 
 const decimal = (value: string, places: number) => new RegExp(`^\\d+(?:\\.\\d{1,${places}})?$`).test(value.trim());
 
@@ -82,6 +86,9 @@ export function PaymentLogPanel({ categoryKey, payment, onClose }: {
   }, [openKey]);
 
   const close = () => { if (!pending) onClose(); };
+  const russia = data.countryCode?.toUpperCase() === "RU";
+  // Live ledger amount of this entry in the component's currency (mirrors submit()).
+  const ledgerPreview = summary?.currency === "USD" ? Number(amount) || 0 : isUsd ? Number(amountInr) || 0 : Number(amount) || 0;
 
   const submit = () => {
     if (!category || !summary) return;
@@ -160,14 +167,15 @@ export function PaymentLogPanel({ categoryKey, payment, onClose }: {
 
           {isUsd ? (
             <div className="space-y-3 rounded-xl border border-line p-3.5">
-              <div className="grid grid-cols-2 gap-3">
+              <UsdInrRow>
                 <Field label="Amount (USD)" htmlFor="pay-usd" required>
-                  <Input id="pay-usd" inputMode="decimal" className="figure" value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus />
+                  <MoneyInput id="pay-usd" currency="USD" value={amount} onChange={setAmount} autoFocus />
                 </Field>
-                <Field label="Amount (INR)" htmlFor="pay-inr-manual" required hint="Enter the INR actually paid">
-                  <Input id="pay-inr-manual" inputMode="decimal" autoComplete="off" className="figure" placeholder="0.00" value={amountInr} onChange={(e) => setAmountInr(e.target.value)} />
+                <Field label="Amount (INR)" htmlFor="pay-inr-manual" required hint="INR actually paid"
+                  aside={<ForexCalcButton amount={amount} onApply={(r) => { if (r.usd !== null) setAmount(String(r.usd)); setAmountInr(String(r.inr)); }} />}>
+                  <MoneyInput id="pay-inr-manual" currency="INR" value={amountInr} onChange={setAmountInr} />
                 </Field>
-              </div>
+              </UsdInrRow>
               <div role="radiogroup" aria-label="Paid in" className="grid grid-cols-2 gap-1 rounded-lg bg-subtle p-1">
                 {(["USD", "INR"] as const).map((c) => (
                   <button key={c} type="button" role="radio" aria-checked={paidCurrency === c} onClick={() => setPaidCurrency(c)}
@@ -178,14 +186,23 @@ export function PaymentLogPanel({ categoryKey, payment, onClose }: {
               </div>
             </div>
           ) : (
-            <Field label="Amount (INR)" htmlFor="pay-inr" required hint="Admission Fee is collected in INR.">
-              <Input id="pay-inr" inputMode="decimal" className="figure" value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus />
+            <Field label="Amount (INR)" htmlFor="pay-inr" required hint={category.key === "admission_fee" ? "Admission Fee is collected in INR." : undefined}
+              aside={<ForexCalcButton applyUsd={false} onApply={(r) => setAmount(String(r.inr))} />}>
+              <MoneyInput id="pay-inr" currency="INR" value={amount} onChange={setAmount} autoFocus />
             </Field>
           )}
+          {russia ? (
+            <RemainingBreakdown rows={[{
+              label: categoryLabel(category), currency: summary.currency, applicable: summary.expected,
+              // Editing: this record's current amount is not "previous" — it is the amount being received.
+              previous: Math.max(0, Math.round((summary.confirmed + summary.logged - (editing && payment && payment.status !== "rejected" ? payment.ledger_amount : 0)) * 100) / 100),
+              receiving: Number.isFinite(ledgerPreview) ? Math.max(0, ledgerPreview) : 0,
+            }]} />
+          ) : null}
 
           <div className="grid grid-cols-2 gap-3">
             <Field label="Paid at (IST)" htmlFor="pay-at" required hint="Actual date and time of the payment">
-              <Input id="pay-at" type="datetime-local" value={paidAt} max={maxPaidAt} onChange={(e) => setPaidAt(e.target.value)} />
+              <IndianDateTimeInput id="pay-at" value={paidAt} max={maxPaidAt} onChange={setPaidAt} />
             </Field>
             <Field label="Payment method" htmlFor="pay-method" required>
               <Select id="pay-method" value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>

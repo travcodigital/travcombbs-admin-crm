@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { markRefundAction, restoreRefundAction } from "@/app/actions/workflow";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
+import { IndianDateInput } from "@/components/ui/indian-date-input";
 import { SlideOverDrawer } from "@/components/ui/slide-over-drawer";
 import { Modal } from "@/components/ui/modal";
 import { formatCurrency } from "@/components/ui/currency-display";
@@ -70,7 +71,7 @@ export function RefundDrawer({ onClose }: { onClose: () => void }) {
         <Field label="Currency" htmlFor="refund-currency"><Select id="refund-currency" value={currency} onChange={e => {
           const next = e.target.value as RefundCurrency; setCurrency(next); setAmount(String(total(next) || ""));
         }}>{currencies.map(c => <option key={c}>{c}</option>)}</Select></Field>
-        <Field label="Refund date" htmlFor="refund-date" required><Input id="refund-date" name="date" type="date" defaultValue={data.today} required /></Field>
+        <Field label="Refund date" htmlFor="refund-date" required><IndianDateInput id="refund-date" name="date" defaultValue={data.today} required /></Field>
         <Field label="Refund method" htmlFor="refund-method"><Select id="refund-method" name="method">{methods.map(m => <option key={m}>{m}</option>)}</Select></Field>
       </div>
       <Field label="Reference / UTR no." htmlFor="reference"><Input id="reference" name="reference" maxLength={150}/></Field>

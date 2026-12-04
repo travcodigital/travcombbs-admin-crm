@@ -11,7 +11,7 @@ import { ageOn, cn, formatDate } from "@/lib/utils";
 import { useCockpit } from "./context";
 import { PrimaryCta } from "./hero";
 import { NextStepArt } from "./hero-illustration";
-import { PASSPORT_STATUSES } from "@/lib/schemas/student";
+import { normalizePassportStatus, PASSPORT_STATUSES, PASSPORT_TONE } from "@/lib/schemas/student";
 
 const CARD = "rounded-2xl bg-white shadow-[0_6px_28px_rgba(15,23,42,0.05)] ring-1 ring-slate-900/[0.04]";
 const BLOCK = "grid grid-cols-2 gap-x-5 gap-y-3 rounded-2xl bg-slate-50/75 p-3.5 ring-1 ring-slate-900/[0.04] sm:grid-cols-4";
@@ -50,12 +50,17 @@ export function OverviewTab() {
   const nextStage = next ? stages.find((st) => st.stage_number === next.stage_number) : undefined;
   const totals = stepTotals(data.dmsSteps);
   const nextUnit = next && stepItems(data.dmsItems, next.step_item_id).some((i) => !i.is_folder && i.requires_upload && !i.is_activation_payment) ? "docs" : "tasks";
+  const passportStatus = normalizePassportStatus(s.passport_status);
+  // Alternative Number replaced the Guardian field: older records show their guardian phone here (never lost).
+  const altNumber = s.alternate_phone ?? s.guardian_phone;
+  const legacyGuardianName = s.guardian_name && s.guardian_phone && s.guardian_phone === altNumber ? s.guardian_name : null;
   const cityState = [s.residential_city ?? s.city, s.residential_state ?? s.state].filter(Boolean).join(", ");
   const age = s.date_of_birth && s.date_of_birth <= data.today ? ageOn(s.date_of_birth, data.today) : null;
   const parents = [
     { relation: "Father", name: s.father_name, phone: s.father_phone, passport: s.father_passport_no },
     { relation: "Mother", name: s.mother_name, phone: s.mother_phone, passport: s.mother_passport_no },
-    { relation: "Guardian", name: s.guardian_name, phone: s.guardian_phone, passport: null },
+    // Legacy only: a guardian phone that differs from the Alternative Number stays visible (read-only).
+    ...((s.guardian_phone && s.guardian_phone !== altNumber) || (s.guardian_name && !s.guardian_phone) ? [{ relation: "Guardian", name: s.guardian_name, phone: s.guardian_phone, passport: null }] : []),
   ].filter((p) => p.name || p.phone || p.passport);
 
   // Visa documents: counted steps of the layout's visa stages (Georgia 04–05, Russia 03); minor-only items are N/A
@@ -110,7 +115,12 @@ export function OverviewTab() {
             </> : null}
           </Field>
           <Field label="Mobile Number">{phoneChip(s.phone, "Mobile number")}</Field>
-          <Field label="Alternative Mobile">{phoneChip(s.alternate_phone, "Alternative mobile")}</Field>
+          <Field label="Alternative Number">
+            {altNumber ? <span className="flex min-w-0 flex-col items-start gap-0.5">
+              {phoneChip(altNumber, "Alternative number")}
+              {legacyGuardianName ? <span className="truncate text-[11.5px] font-normal text-ink-3" title="Saved earlier as the guardian contact">{legacyGuardianName}</span> : null}
+            </span> : null}
+          </Field>
           <Field label="Nationality">{s.nationality || null}</Field>
           <Field label="Country">{s.residential_country || null}</Field>
         </dl>
@@ -126,8 +136,7 @@ export function OverviewTab() {
             </div>
           </Field>
           <Field label="Passport Status">
-            {s.passport_status ? <span className={cn("inline-flex h-[22px] w-fit items-center rounded-full px-2 text-[11.5px] font-semibold",
-              s.passport_status === "applied" ? "bg-blue-50 text-blue-700" : s.passport_status === "renewal_required" ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-700")}>{PASSPORT_STATUSES[s.passport_status]}</span> : null}
+            {passportStatus ? <span className={cn("inline-flex h-[22px] w-fit items-center rounded-full px-2 text-[11.5px] font-semibold", PASSPORT_TONE[passportStatus])}>{PASSPORT_STATUSES[passportStatus]}</span> : null}
           </Field>
           <Field label="Aadhaar Details">{s.aadhaar_number ? <span className="figure text-sm text-ink">•••• •••• {s.aadhaar_number.slice(-4)}</span> : null}</Field>
           <Field label="City & State"><span className="break-words">{cityState || null}</span></Field>

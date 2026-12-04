@@ -73,16 +73,19 @@ export function MinorBadge({ dob, today, override }: { dob: string; today: strin
   );
 }
 
-// ---------------------------------------------------------------- Parents' contact (027)
-export type ParentContactKey = "fatherName" | "fatherPhone" | "motherName" | "motherPhone" | "guardianName" | "guardianPhone";
+// ---------------------------------------------------------------- Parents' contact (027) + Alternative Number
+/**
+ * The former Guardian row is the student's Alternative Number (students.alternate_phone) — the only alternative
+ * contact field. Legacy guardian_name / guardian_phone values are never written or cleared from here.
+ */
+export type ParentContactKey = "fatherName" | "fatherPhone" | "motherName" | "motherPhone" | "alternatePhone";
 export type ParentContacts = Record<ParentContactKey, string>;
 const PARENT_ROWS = [
   { relation: "Father", name: "fatherName", phone: "fatherPhone" },
   { relation: "Mother", name: "motherName", phone: "motherPhone" },
-  { relation: "Guardian", name: "guardianName", phone: "guardianPhone" },
 ] as const;
 
-/** One row per relation: relation tag · name · phone. Errors sit under the offending input. */
+/** One row per relation (tag · name · phone), then the Alternative Number. Errors sit under the offending input. */
 export function ParentContactFields({ idPrefix, value, onChange, errors = {} }: {
   idPrefix: string;
   value: ParentContacts;
@@ -108,6 +111,15 @@ export function ParentContactFields({ idPrefix, value, onChange, errors = {} }: 
           ))}
         </div>
       ))}
+      <div className="grid grid-cols-1 items-start gap-2 sm:grid-cols-[76px_minmax(0,1fr)_minmax(0,1fr)] sm:gap-3">
+        <label htmlFor={`${idPrefix}-alternatePhone`} className="inline-flex h-9 items-center text-[12.5px] font-semibold leading-4 text-ink-2">Alternative Number</label>
+        <div className="min-w-0 space-y-1 sm:col-span-2">
+          <Input id={`${idPrefix}-alternatePhone`} type="tel" inputMode="tel" value={value.alternatePhone} placeholder="+91 98765 43210"
+            aria-invalid={Boolean(errors.alternatePhone) || undefined} className="figure"
+            onChange={(e) => onChange("alternatePhone", e.target.value)} />
+          {errors.alternatePhone ? <p className="text-[12px] text-rose-600">{errors.alternatePhone}</p> : null}
+        </div>
+      </div>
     </div>
   );
 }

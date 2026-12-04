@@ -73,16 +73,15 @@ export const VISA_FIELDS: FieldDef<keyof VisaFields>[] = [
   { key: "issuing_authority", label: "Issuing authority", kind: "text", placeholder: "Embassy of Georgia, New Delhi", wide: true },
 ];
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const LOCAL_DT = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/;
 
-/** "2027-02-10T04:15:00" → { date: "10 Feb 2027", time: "04:15" } — printed as on the ticket (no time-zone shift). */
+/** "2027-02-10T04:15:00" → { date: "10/02/2027", time: "04:15" } — printed as on the ticket (no time-zone shift). */
 export function splitLocalDateTime(value: string | null | undefined) {
   const m = value ? LOCAL_DT.exec(value) : null;
   if (!m) return null;
-  return { date: `${m[3]} ${MONTHS[Number(m[2]) - 1] ?? m[2]} ${m[1]}`, time: m[4] ? `${m[4]}:${m[5]}` : null };
+  return { date: `${m[3]}/${m[2]}/${m[1]}`, time: m[4] ? `${m[4]}:${m[5]}` : null };
 }
-/** "2027-01-05" → "05 Jan 2027" (calendar date, no time-zone shift). */
+/** "2027-01-05" → "05/01/2027" (calendar date, no time-zone shift). */
 export function formatPlainDate(value: string | null | undefined) {
   return splitLocalDateTime(value)?.date ?? null;
 }

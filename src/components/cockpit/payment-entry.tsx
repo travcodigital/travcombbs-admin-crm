@@ -9,6 +9,7 @@ import { sendFile } from "@/components/dms/workspace";
 import { Button } from "@/components/ui/button";
 import { formatCurrency } from "@/components/ui/currency-display";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
+import { IndianDateInput, IndianDateTimeInput } from "@/components/ui/indian-date-input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { SlideOverDrawer } from "@/components/ui/slide-over-drawer";
 import { categoryChannels, categoryLabel, channelSummary, groupByKey, PAYMENT_CHANNELS, PAYMENT_FILE_ROLES, type Item, type PaymentCategory, type PaymentCategoryKey, type PaymentChannel, type PaymentFileRole, type PaymentGroupKey } from "@/lib/dms";
@@ -18,6 +19,8 @@ import { cn } from "@/lib/utils";
 import { PAYMENT_METHODS, useCockpit } from "./context";
 import { ReviseFee } from "./fee-editor";
 import { categoryByKey, categoryStatus, istInputToIso, istLocalInput, summarizeCategory, type CategorySummary } from "./payment-model";
+import { ForexCalcButton } from "@/components/forex/in-place-forex-modal";
+import { MoneyInput, RemainingBreakdown, UsdInrRow, type BreakdownRow } from "./payment-fields";
 
 const money = (value: string) => /^\d+(?:\.\d{1,2})?$/.test(value.trim());
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -105,15 +108,13 @@ function DrawerFooter({ rows, error, label, pending, disabled, onSubmit }: {
 
 const sectionLabel = "text-[12.5px] font-medium text-ink";
 
-function AmountInput({ id, currency, value, onChange, placeholder, readOnly }: { id: string; currency: string; value: string; onChange?: (v: string) => void; placeholder?: string; readOnly?: boolean }) {
-  return (
-    <label className={cn("flex h-10 items-center gap-2 rounded-xl px-3 ring-1 focus-within:ring-2 focus-within:ring-blue-500", readOnly ? "bg-slate-50 ring-slate-900/[0.06]" : "bg-white ring-slate-900/[0.12]")}>
-      <span className="text-[12px] font-semibold text-ink-4">{currency}</span>
-      <input id={id} inputMode="decimal" autoComplete="off" readOnly={readOnly} placeholder={placeholder} value={value} onChange={(e) => onChange?.(e.target.value)}
-        className="figure tabular-nums h-full min-w-0 flex-1 bg-transparent text-[14px] font-semibold text-ink outline-none placeholder:font-normal placeholder:text-ink-4" />
-    </label>
-  );
-}
+const AmountInput = MoneyInput;
+/** 032: Russian universities get the live Applicable → Previously Paid → Receiving → Remaining breakdown. */
+const isRussia = (countryCode: string | null) => countryCode?.toUpperCase() === "RU";
+const breakdownRow = (s: CategorySummary, receiving: number): BreakdownRow => ({
+  label: categoryLabel(s.category), currency: s.currency, applicable: s.expected,
+  previous: (cents(s.confirmed) + cents(s.logged)) / 100, receiving: Math.max(0, receiving),
+});
 
 // ---------------------------------------------------------------- Admission Fee
 export function AdmissionPaymentDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -209,7 +210,8 @@ export function AdmissionPaymentDrawer({ open, onClose }: { open: boolean; onClo
         </div>
         {canRevise && admissionSummary ? <ReviseFee summaries={[admissionSummary]} /> : null}
 
-        <Field label="Amount Received (INR)" htmlFor="af-amount" required hint={type === "full" ? "Full Payment collects the full remaining payable" : `Up to ${formatCurrency(Math.max(payable, 0), "INR")}`}>
+        <Field label="Amount Received (INR)" htmlFor="af-amount" required hint={type === "full" ? "Full Payment collects the full remaining payable" : `Up to ${formatCurrency(Math.max(payable, 0), "INR")}`}
+          aside={type === "upfront" ? <ForexCalcButton applyUsd={false} onApply={(r) => setAmount(String(r.inr))} /> : undefined}>
           <AmountInput id="af-amount" currency="INR" value={type === "full" ? String(Math.max(payable, 0)) : amount} readOnly={type === "full"} onChange={setAmount} />
         </Field>
         {after > 0 ? <p className="rounded-xl bg-amber-50 px-3.5 py-2.5 text-[12.5px] font-medium text-amber-800">Outstanding balance must be cleared before departure (Stage 06).</p> : null}
@@ -220,7 +222,7 @@ export function AdmissionPaymentDrawer({ open, onClose }: { open: boolean; onClo
           </Select>
         </Field>
         <Field label="Payment Date & Time (IST)" htmlFor="af-at" required>
-          <Input id="af-at" type="datetime-local" value={paidAt} max={maxPaidAt} onChange={(e) => setPaidAt(e.target.value)} />
+          <IndianDateTimeInput id="af-at" value={paidAt} max={maxPaidAt} onChange={setPaidAt} />
         </Field>
         <FileSlot role="payment_proof" file={proof} onChange={setProof} />
         <FileSlot role="swift_receipt" file={swift} onChange={setSwift} />
@@ -261,11 +263,11 @@ function MethodBlock({ idp, allowed, method, setChannel, categoryNames }: {
 function DateBlock({ idp, wsfx, paidAt, maxPaidAt, setPaidAt }: { idp: string; wsfx: boolean; paidAt: string; maxPaidAt: string; setPaidAt: (v: string) => void }) {
   return wsfx ? (
     <Field label="Payment Date" htmlFor={`${idp}-date`} required hint="Auto-filled with today">
-      <Input id={`${idp}-date`} type="date" value={paidAt.slice(0, 10)} max={maxPaidAt.slice(0, 10)} onChange={(e) => setPaidAt(`${e.target.value}T12:00`)} />
+      <IndianDateInput id={`${idp}-date`} value={paidAt.slice(0, 10)} max={maxPaidAt.slice(0, 10)} onChange={(v) => setPaidAt(v ? `${v}T12:00` : "")} />
     </Field>
   ) : (
     <Field label="Payment Date & Time (IST)" htmlFor={`${idp}-at`} required hint="Auto-filled with now">
-      <Input id={`${idp}-at`} type="datetime-local" value={paidAt} max={maxPaidAt} onChange={(e) => setPaidAt(e.target.value)} />
+      <IndianDateTimeInput id={`${idp}-at`} value={paidAt} max={maxPaidAt} onChange={setPaidAt} />
     </Field>
   );
 }
@@ -333,6 +335,7 @@ export function CategoryPaymentDrawer({ categoryKey, onClose }: { categoryKey: E
   const inr = inrFee ? value : Number(amountInr);
   const wsfx = channel === "wsfx";
   const active = data.student.status === "active";
+  const russia = isRussia(data.countryCode);
   // WSFX records the payment date (time taken from now for today); Link Payment records date and time.
   const paidIso = () => {
     if (!wsfx) return istInputToIso(paidAt);
@@ -379,14 +382,23 @@ export function CategoryPaymentDrawer({ categoryKey, onClose }: { categoryKey: E
           ]} />
       }>
       <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); submit(); }}>
-        <Field label={`Payment Amount (${summary.currency})`} htmlFor="fi-amount" required hint={`Open: ${formatCurrency(summary.loggable, summary.currency)}`}>
-          <AmountInput id="fi-amount" currency={summary.currency} value={amount} onChange={setAmountEdit} />
-        </Field>
-        {inrFee ? null : (
-          <Field label="Payment Amount (INR)" htmlFor="fi-inr" required hint="Enter the INR actually paid">
-            <AmountInput id="fi-inr" currency="INR" placeholder="0.00" value={amountInr} onChange={setAmountInr} />
+        {inrFee ? (
+          <Field label="Payment Amount (INR)" htmlFor="fi-amount" required hint={`Open: ${formatCurrency(summary.loggable, summary.currency)}`}
+            aside={<ForexCalcButton applyUsd={false} onApply={(r) => setAmountEdit(String(r.inr))} />}>
+            <AmountInput id="fi-amount" currency="INR" value={amount} onChange={setAmountEdit} />
           </Field>
+        ) : (
+          <UsdInrRow>
+            <Field label={`Amount (${summary.currency})`} htmlFor="fi-amount" required hint={`Open: ${formatCurrency(summary.loggable, summary.currency)}`}>
+              <AmountInput id="fi-amount" currency={summary.currency} value={amount} onChange={setAmountEdit} />
+            </Field>
+            <Field label="Amount (INR)" htmlFor="fi-inr" required hint="INR actually paid"
+              aside={<ForexCalcButton amount={amount} applyUsd={summary.currency === "USD"} onApply={(r) => { if (r.usd !== null) setAmountEdit(String(r.usd)); setAmountInr(String(r.inr)); }} />}>
+              <AmountInput id="fi-inr" currency="INR" value={amountInr} onChange={setAmountInr} />
+            </Field>
+          </UsdInrRow>
         )}
+        {russia ? <RemainingBreakdown rows={[breakdownRow(summary, money(amount) ? value : 0)]} /> : null}
         {active ? <ReviseFee summaries={[summary]} /> : null}
         <MethodBlock idp="fi" allowed={channels} method={channels.includes(channel) ? channel : channels[0] ?? null} setChannel={setChannel} categoryNames={category.display_name} />
         <DateBlock idp="fi" wsfx={wsfx} paidAt={paidAt} maxPaidAt={maxPaidAt} setPaidAt={setPaidAt} />
@@ -509,6 +521,7 @@ export function GroupPaymentDrawer({ group, preselect, onClose }: { group: Payme
   const choosable = summaries.filter(selectable);
   const selected = choosable.filter((s) => picked[s.category.key]);
   const active = data.student.status === "active";
+  const russia = isRussia(data.countryCode);
   // Open balance in the component's currency; an unset optional component is open for the amount typed for it.
   const openOf = (s: CategorySummary) => s.unset ? (money(optional[s.category.key] ?? "") ? Number(optional[s.category.key]) : 0) : s.loggable;
   const usdSel = selected.filter((s) => s.currency === "USD");
@@ -526,6 +539,10 @@ export function GroupPaymentDrawer({ group, preselect, onClose }: { group: Payme
   const inrForUsdOk = money(inrForUsd) && Number(inrForUsd) > 0;
   const allocUsd = usdSel.length && usdOk && inrForUsdOk && cents(Number(usdText)) <= cents(openUsd) ? allocateUsd(usdSel, Number(usdText), Number(inrForUsd), openOf) : [];
   const allocInr = inrSel.length && inrOk && cents(Number(inrText)) <= cents(openInr) ? allocateInr(inrSel, Number(inrText), openOf) : [];
+  const receiving = [
+    ...(usdSel.length && usdOk ? fill(usdSel, Number(usdText), openOf) : []),
+    ...(inrSel.length && inrOk ? fill(inrSel, Number(inrText), openOf) : []),
+  ];
   const combinedInr = round2((inrSel.length && inrOk ? Number(inrText) : 0) + (usdSel.length && inrForUsdOk ? Number(inrForUsd) : 0));
   const paidIso = () => {
     if (!wsfx) return istInputToIso(paidAt);
@@ -611,21 +628,28 @@ export function GroupPaymentDrawer({ group, preselect, onClose }: { group: Payme
 
         {inrSel.length ? (
           <Field label="INR Components Amount (INR)" htmlFor="gp-inr-components" required
+            aside={<ForexCalcButton applyUsd={false} onApply={(r) => setInrEdit(String(r.inr))} />}
             hint={`${inrSel.map((s) => categoryLabel(s.category)).join(" + ")} · open ${formatCurrency(openInr, "INR")}${inrEdit !== null && cents(Number(inrText)) !== cents(openInr) ? " · partial" : ""}`}>
             <AmountInput id="gp-inr-components" currency="INR" value={inrText} onChange={setInrEdit} />
           </Field>
         ) : null}
         {usdSel.length ? (
-          <>
-            <Field label={inrSel.length ? "USD Components Amount (USD)" : "Combined Payment Amount (USD)"} htmlFor="gp-usd" required
+          <UsdInrRow>
+            <Field label={inrSel.length ? "USD Components (USD)" : "Combined Amount (USD)"} htmlFor="gp-usd" required
               hint={`${usdSel.map((s) => categoryLabel(s.category)).join(" + ")} · open ${formatCurrency(openUsd, "USD")}${usdEdit !== null && cents(Number(usdText)) !== cents(openUsd) ? " · partial" : ""}`}>
               <AmountInput id="gp-usd" currency="USD" value={usdText} onChange={setUsdEdit} />
             </Field>
-            <Field label={inrSel.length ? "INR Paid for USD Components" : "Combined Payment Amount (INR)"} htmlFor="gp-inr" required hint="Enter the total INR actually paid">
-              <AmountInput id="gp-inr" currency="INR" placeholder="0.00" value={inrForUsd} onChange={setInrForUsd} />
+            <Field label={inrSel.length ? "INR Paid for USD" : "Combined Amount (INR)"} htmlFor="gp-inr" required hint="Total INR actually paid"
+              aside={<ForexCalcButton amount={usdText} onApply={(r) => { if (r.usd !== null) setUsdEdit(String(r.usd)); setInrForUsd(String(r.inr)); }} />}>
+              <AmountInput id="gp-inr" currency="INR" value={inrForUsd} onChange={setInrForUsd} />
             </Field>
-          </>
+          </UsdInrRow>
         ) : null}
+        {russia && selected.length ? <RemainingBreakdown rows={selected.map((s) => {
+          // Live split of what is typed so far, in each component's own currency (same fill order as the save).
+          const part = receiving.find((p) => p.s === s);
+          return breakdownRow(s.unset ? { ...s, expected: openOf(s) } : s, part ? part.c / 100 : 0);
+        })} /> : null}
         {!selected.length ? <p className="text-[12px] text-ink-3">Select a component to enter amounts.</p> : null}
         {splitNote ? <p className="tabular-nums -mt-2 text-[11.5px] leading-4 text-ink-3">Split: {splitNote}</p> : null}
         {active ? <ReviseFee summaries={selected.filter((s) => !s.unset)} /> : null}

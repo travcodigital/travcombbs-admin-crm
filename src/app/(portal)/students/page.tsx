@@ -29,7 +29,7 @@ export default async function StudentsPage({ searchParams }: { searchParams: Pro
       students={roster.rows}
       options={options.data}
       today={dayKey(new Date())}
-      initial={{ q: one("q"), country: one("country"), university: one("university"), kpi: one("kpi") }}
+      initial={{ q: one("q"), country: one("country"), university: one("university"), kpi: one("kpi"), stage: one("stage") }}
     />
   );
 }
