@@ -4,9 +4,17 @@ export type ForexRatesResponse = {
   base: string;
   rates: Record<string, number>;
   provider: "ExchangeRate-API";
+  /** Same as `provider`; the upstream that produced these rates. */
+  source: "ExchangeRate-API";
   rateType: "Indicative Mid-Market Reference Rate";
   providerUpdatedAt: string | null;
+  /** ISO time the rates were last updated upstream (falls back to fetchedAt when the provider gives none). */
+  updatedAt: string;
+  /** ISO time this server last fetched from the upstream provider. */
   fetchedAt: string;
+  /** true = served from the server cache (at most cacheTtlSeconds old); false = fetched upstream on this request. */
+  cached: boolean;
+  cacheTtlSeconds: number;
 };
 /** Single-pair quote: live from Yahoo Finance, or ExchangeRate-API's daily reference as a fallback. */
 export type ForexPairResponse = {
@@ -15,11 +23,20 @@ export type ForexPairResponse = {
   rate: number;
   /** true = minute-level live quote; false = daily reference fallback. */
   live: boolean;
-  provider: "Yahoo Finance (Live FX)" | "ExchangeRate-API (Daily Reference)";
+  provider: ForexPairSource;
+  /** Same as `provider`; the upstream that produced this quote. */
+  source: ForexPairSource;
   rateType: "Live Mid-Market Reference Rate" | "Indicative Mid-Market Reference Rate";
   providerUpdatedAt: string | null;
+  /** ISO time of the quote upstream (falls back to fetchedAt when the provider gives none). */
+  updatedAt: string;
+  /** ISO time this server last fetched from the upstream provider. */
   fetchedAt: string;
+  /** true = served from the server cache (at most cacheTtlSeconds old); false = fetched upstream on this request. */
+  cached: boolean;
+  cacheTtlSeconds: number;
 };
+export type ForexPairSource = "Yahoo Finance (Live FX)" | "ExchangeRate-API (Daily Reference)";
 export type ForexErrorResponse = { error: { code: string; message: string } };
 
 /** CRM-relevant currencies pinned to the top of the pickers. */

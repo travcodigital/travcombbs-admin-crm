@@ -2,10 +2,14 @@ import { createClient } from "@/lib/supabase/server";
 import type { ForexErrorResponse, ForexPairResponse, ForexRatesResponse } from "@/lib/forex";
 
 /**
- * Forex rates, fetched server-side (keys never reach the browser; nothing is cached; never hardcoded).
+ * Forex rates, fetched server-side (keys never reach the browser; never hardcoded).
  *   GET /api/forex/rates?base=USD              → full daily reference map from ExchangeRate-API (currency list)
  *   GET /api/forex/rates?base=USD&target=INR   → live minute-level pair quote from Yahoo Finance,
  *                                                falling back to ExchangeRate-API's daily reference rate
+ *   …&refresh=1                                → bypass the server cache and hit the upstream providers now
+ *
+ * Upstream responses are held in a small in-process cache for SERVER_CACHE_TTL_MS. It is a hard expiry (never
+ * stale-while-revalidate), so a cached quote is at most that old; every payload carries `updatedAt` + `source`.
  */
 export const dynamic = "force-dynamic";
 
@@ -19,6 +23,30 @@ const YAHOO_HOSTS = ["query1.finance.yahoo.com", "query2.finance.yahoo.com"];
 const MAX_LIVE_DEVIATION = 0.05;
 
 const NO_STORE = { "Cache-Control": "no-store" };
+
+/** How long an upstream answer is reused before the providers are asked again (5 minutes). */
+const SERVER_CACHE_TTL_MS = 5 * 60_000;
+
+type CacheEntry<T> = { value: T; fetchedAt: number };
+const upstreamCache = new Map<string, CacheEntry<unknown>>();
+
+/**
+ * Serve `key` from the cache while it is younger than the TTL, else load it from upstream. `fresh` skips the
+ * read (the refresh button). Failures (thrown errors, null) are never stored.
+ */
+async function cachedUpstream<T>(key: string, fresh: boolean, load: () => Promise<T>) {
+  const now = Date.now();
+  const hit = upstreamCache.get(key) as CacheEntry<T> | undefined;
+  if (!fresh && hit && now - hit.fetchedAt < SERVER_CACHE_TTL_MS) return { ...hit, cached: true };
+  const value = await load();
+  if (value !== null && value !== undefined) {
+    for (const [k, e] of upstreamCache) if (now - e.fetchedAt >= SERVER_CACHE_TTL_MS) upstreamCache.delete(k);
+    upstreamCache.set(key, { value, fetchedAt: now });
+  }
+  return { value, fetchedAt: now, cached: false };
+}
+
+const iso = (ms: number) => new Date(ms).toISOString();
 
 function fail(status: number, code: string, message: string) {
   return Response.json({ error: { code, message } } satisfies ForexErrorResponse, { status, headers: NO_STORE });
@@ -150,18 +178,23 @@ export async function GET(request: Request) {
   const base = (params.get("base") ?? "USD").trim().toUpperCase();
   const targetParam = params.get("target");
   const target = targetParam?.trim().toUpperCase() ?? null;
+  const fresh = params.get("refresh") === "1";
   if (!/^[A-Z]{3}$/.test(base)) return fail(400, "INVALID_CURRENCY", "Base currency must be a 3-letter ISO 4217 code.");
   if (target !== null && !/^[A-Z]{3}$/.test(target)) return fail(400, "INVALID_CURRENCY", "Target currency must be a 3-letter ISO 4217 code.");
 
   // Full map (currency list) mode.
   if (target === null) {
     try {
-      const er = await fetchExchangeRateApi(base);
+      const { value: er, fetchedAt, cached } = await cachedUpstream(`er:${base}`, fresh, () => fetchExchangeRateApi(base));
       const payload: ForexRatesResponse = {
         ...er,
         provider: "ExchangeRate-API",
+        source: "ExchangeRate-API",
         rateType: "Indicative Mid-Market Reference Rate",
-        fetchedAt: new Date().toISOString(),
+        updatedAt: er.providerUpdatedAt ?? iso(fetchedAt),
+        fetchedAt: iso(fetchedAt),
+        cached,
+        cacheTtlSeconds: SERVER_CACHE_TTL_MS / 1000,
       };
       return Response.json(payload, { headers: NO_STORE });
     } catch (e) {
@@ -175,8 +208,8 @@ export async function GET(request: Request) {
     const now = new Date().toISOString();
     const payload: ForexPairResponse = {
       base, target, rate: 1, live: true,
-      provider: "Yahoo Finance (Live FX)", rateType: "Live Mid-Market Reference Rate",
-      providerUpdatedAt: now, fetchedAt: now,
+      provider: "Yahoo Finance (Live FX)", source: "Yahoo Finance (Live FX)", rateType: "Live Mid-Market Reference Rate",
+      providerUpdatedAt: now, updatedAt: now, fetchedAt: now, cached: false, cacheTtlSeconds: SERVER_CACHE_TTL_MS / 1000,
     };
     return Response.json(payload, { headers: NO_STORE });
   }
@@ -184,20 +217,22 @@ export async function GET(request: Request) {
   // Live pair quote, with automatic daily-reference fallback. The daily reference is fetched in parallel and
   // doubles as a sanity check: Yahoo mis-scales some thin crosses (INRGEL=X is ~100× off), so a live quote
   // that disagrees with it by more than MAX_LIVE_DEVIATION is discarded rather than shown.
-  const [live, reference] = await Promise.all([
-    liveYahooRate(base, target),
-    fetchExchangeRateApi(base).then(
-      (er) => ({ er, error: null }),
-      (error: unknown) => ({ er: null, error }),
+  const [liveEntry, reference] = await Promise.all([
+    cachedUpstream(`yahoo:${base}:${target}`, fresh, () => liveYahooRate(base, target)),
+    cachedUpstream(`er:${base}`, fresh, () => fetchExchangeRateApi(base)).then(
+      (entry) => ({ er: entry.value, fetchedAt: entry.fetchedAt, cached: entry.cached, error: null }),
+      (error: unknown) => ({ er: null, fetchedAt: 0, cached: false, error }),
     ),
   ]);
+  const live = liveEntry.value;
   const refRate = reference.er?.rates[target];
   const plausible = live && (refRate === undefined || Math.abs(live.rate / refRate - 1) <= MAX_LIVE_DEVIATION);
   if (live && plausible) {
     const payload: ForexPairResponse = {
       base, target, rate: live.rate, live: true,
-      provider: "Yahoo Finance (Live FX)", rateType: "Live Mid-Market Reference Rate",
-      providerUpdatedAt: live.updatedAt, fetchedAt: new Date().toISOString(),
+      provider: "Yahoo Finance (Live FX)", source: "Yahoo Finance (Live FX)", rateType: "Live Mid-Market Reference Rate",
+      providerUpdatedAt: live.updatedAt, updatedAt: live.updatedAt, fetchedAt: iso(liveEntry.fetchedAt),
+      cached: liveEntry.cached, cacheTtlSeconds: SERVER_CACHE_TTL_MS / 1000,
     };
     return Response.json(payload, { headers: NO_STORE });
   }
@@ -209,8 +244,10 @@ export async function GET(request: Request) {
   if (refRate === undefined) return fail(404, "PAIR_UNAVAILABLE", `${base} → ${target} isn't available from any rate provider right now.`);
   const payload: ForexPairResponse = {
     base, target, rate: refRate, live: false,
-    provider: "ExchangeRate-API (Daily Reference)", rateType: "Indicative Mid-Market Reference Rate",
-    providerUpdatedAt: reference.er.providerUpdatedAt, fetchedAt: new Date().toISOString(),
+    provider: "ExchangeRate-API (Daily Reference)", source: "ExchangeRate-API (Daily Reference)",
+    rateType: "Indicative Mid-Market Reference Rate",
+    providerUpdatedAt: reference.er.providerUpdatedAt, updatedAt: reference.er.providerUpdatedAt ?? iso(reference.fetchedAt),
+    fetchedAt: iso(reference.fetchedAt), cached: reference.cached, cacheTtlSeconds: SERVER_CACHE_TTL_MS / 1000,
   };
   return Response.json(payload, { headers: NO_STORE });
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ArrowLeftRight, Check, Copy, Info, Lock, RefreshCw, TrendingUp } from "lucide-react";
+import { AlertTriangle, ArrowLeftRight, Check, Copy, Info, Lock, PencilLine, RefreshCw, RotateCcw, TrendingUp } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Field, inputClass } from "@/components/ui/form";
@@ -19,7 +19,7 @@ import {
   type ForexPairResponse,
   type ForexRatesResponse,
 } from "@/lib/forex";
-import { cn, formatDateTime } from "@/lib/utils";
+import { cn, dayKey, formatDateTime, formatShortDateTime, formatTime } from "@/lib/utils";
 
 /** Re-fetch when the tab regains focus after this long idle (quotes are minute-level). */
 const IDLE_REFRESH_MS = 60_000;
@@ -36,6 +36,8 @@ const SWIFT_FEE_INR = 1530;
 const FIXED_FEES_INR = PROCESSING_FEE_INR + SWIFT_FEE_INR;
 
 const istStamp = (iso: string | null | undefined) => (iso ? `${formatDateTime(iso)} IST` : "—");
+/** "5:35 PM" for today's quotes, "03 Dec, 05:35 pm" for older ones (daily reference), always IST. */
+const updatedLabel = (iso: string) => (dayKey(iso) === dayKey(new Date()) ? formatTime(iso) : formatShortDateTime(iso));
 
 export function ForexCalculator() {
   const [amountInput, setAmountInput] = useState("1000");
@@ -47,7 +49,12 @@ export function ForexCalculator() {
   const [state, setState] = useState<FetchState>({ key: "", data: null, error: null });
   const [knownCodes, setKnownCodes] = useState<string[]>([]);
   const [copied, setCopied] = useState(false);
+  /** Custom bank/RBI rate typed by staff; null = use the live market rate. Cleared when the pair changes. */
+  const [overrideInput, setOverrideInput] = useState<string | null>(null);
+  const overrideRef = useRef<HTMLInputElement>(null);
   const lastFetchedAt = useRef(0);
+  /** Last nonce whose fetch completed: a newer nonce means a manual refresh, which must bypass the server cache. */
+  const completedNonce = useRef(0);
 
   const requestKey = `${from}:${to}:${nonce}`;
   const loading = state.key !== requestKey;
@@ -80,12 +87,15 @@ export function ForexCalculator() {
   useEffect(() => {
     const ctrl = new AbortController();
     const key = `${from}:${to}:${nonce}`;
+    const force = nonce !== completedNonce.current;
     (async () => {
       try {
         const qs = new URLSearchParams({ base: from, target: to });
+        if (force) qs.set("refresh", "1");
         const res = await fetch(`/api/forex/rates?${qs}`, { cache: "no-store", signal: ctrl.signal });
         const body = (await res.json().catch(() => null)) as ForexPairResponse | ForexErrorResponse | null;
         if (ctrl.signal.aborted) return;
+        completedNonce.current = nonce;
         if (!res.ok || !body || "error" in body) {
           const error = body && "error" in body ? body.error : { code: "HTTP_" + res.status, message: "Live rates are unavailable right now." };
           setState({ key, data: null, error });
@@ -95,6 +105,7 @@ export function ForexCalculator() {
         setState({ key, data: body, error: null });
       } catch {
         if (ctrl.signal.aborted) return;
+        completedNonce.current = nonce;
         setState({ key, data: null, error: { code: "NETWORK", message: "Could not reach the rates service. Check your connection." } });
       }
     })();
@@ -125,7 +136,12 @@ export function ForexCalculator() {
 
   // Only a quote for the selected pair is ever used; a previous pair's rate is never shown as current.
   const data = state.data && state.data.base === from && state.data.target === to && !state.error ? state.data : null;
-  const marketRate = data ? data.rate : undefined;
+  const liveRate = data ? data.rate : undefined;
+  // A staff-entered rate replaces the live one for this calculation only (never saved anywhere).
+  const overridden = overrideInput !== null;
+  const overrideValue = overridden ? parseDecimal(overrideInput) : null;
+  const overrideInvalid = overridden && (overrideValue === null || overrideValue <= 0);
+  const marketRate = overridden ? (overrideInvalid ? undefined : overrideValue!) : liveRate;
 
   const amount = parseDecimal(amountInput);
   const amountInvalid = amountInput.trim() !== "" && (amount === null || amount < 0);
@@ -141,10 +157,19 @@ export function ForexCalculator() {
   const finalPayable = converted !== undefined ? (toInr ? converted + FIXED_FEES_INR : converted) : undefined;
   const feesNote = `+ ${formatMoney(FIXED_FEES_INR, "INR")} fixed fees (${formatMoney(PROCESSING_FEE_INR, "INR")} Processing + ${formatMoney(SWIFT_FEE_INR, "INR")} SWIFT)`;
 
-  const swap = () => {
-    setFrom(to);
-    setTo(from);
+  const changePair = (nextFrom: string, nextTo: string) => {
+    if (nextFrom === from && nextTo === to) return;
+    setOverrideInput(null); // a custom rate belongs to one pair
+    setFrom(nextFrom);
+    setTo(nextTo);
   };
+  const swap = () => changePair(to, from);
+
+  const startOverride = () => {
+    setOverrideInput(liveRate !== undefined ? String(Number(liveRate.toFixed(4))) : "");
+    requestAnimationFrame(() => overrideRef.current?.select());
+  };
+  const resetToLive = () => setOverrideInput(null);
 
   const copy = async () => {
     if (finalPayable === undefined) return;
@@ -205,7 +230,7 @@ export function ForexCalculator() {
 
           <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
             <Field label="From" htmlFor="fx-from">
-              <SearchSelect id="fx-from" value={from} options={options} onChange={setFrom} placeholder="Currency" emptyText="No currency matches" />
+              <SearchSelect id="fx-from" value={from} options={options} onChange={(v) => changePair(v, to)} placeholder="Currency" emptyText="No currency matches" />
             </Field>
             <button
               type="button"
@@ -217,32 +242,80 @@ export function ForexCalculator() {
               <ArrowLeftRight className="size-4 transition-transform duration-300 group-hover:rotate-180" />
             </button>
             <Field label="To" htmlFor="fx-to">
-              <SearchSelect id="fx-to" value={to} options={options} onChange={setTo} placeholder="Currency" emptyText="No currency matches" />
+              <SearchSelect id="fx-to" value={to} options={options} onChange={(v) => changePair(from, v)} placeholder="Currency" emptyText="No currency matches" />
             </Field>
           </div>
         </div>
 
-        {/* Live market rate line */}
-        <div className="mt-4 flex min-h-6 flex-wrap items-center gap-2 text-[13px] text-ink-3">
-          <TrendingUp className="size-4 text-emerald-600" />
-          <span>Market rate</span>
-          {marketRate !== undefined ? (
+        {/* Market rate line: live quote with freshness, or a locked custom rate */}
+        <div className="mt-4 flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1.5 text-[13px] text-ink-3">
+          <TrendingUp className={cn("size-4", overridden ? "text-blue-600" : "text-emerald-600")} />
+          <label htmlFor={overridden ? "fx-rate-override" : undefined}>Market rate</label>
+          {overridden ? (
             <>
-              <span className="figure font-medium text-ink">1 {from} = {formatRate(marketRate, to)}</span>
-              {data?.live ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
-                  <span className="size-1.5 animate-pulse rounded-full bg-emerald-500" /> Live
-                </span>
-              ) : data ? (
-                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 ring-1 ring-amber-200" title="Live quote unavailable for this pair; showing the provider's daily reference rate.">
-                  Daily reference
-                </span>
-              ) : null}
+              <span className="figure font-medium text-ink">1 {from} =</span>
+              <div className="relative">
+                <span className="figure pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[12.5px] text-ink-3">{currencySymbol(to)}</span>
+                <input
+                  ref={overrideRef}
+                  id="fx-rate-override"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  value={overrideInput}
+                  onChange={(e) => setOverrideInput(e.target.value)}
+                  onKeyDown={(e) => e.key === "Escape" && resetToLive()}
+                  aria-invalid={overrideInvalid || undefined}
+                  aria-label={`Custom rate, ${to} per 1 ${from}`}
+                  placeholder="0.0000"
+                  className={cn(inputClass, "figure h-8 w-32 text-[13px] font-medium", currencySymbol(to).length > 1 ? "pl-10" : "pl-6")}
+                />
+              </div>
+              <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700 ring-1 ring-blue-200" title="Custom rate locked for this calculation; live updates are ignored until you reset.">
+                <Lock className="size-2.5" /> Custom rate
+              </span>
+              <button type="button" onClick={resetToLive} className="inline-flex items-center gap-1 text-[12.5px] font-medium text-blue-600 hover:text-blue-700 hover:underline">
+                <RotateCcw className="size-3.5" />
+                Reset to live{liveRate !== undefined ? <span className="figure font-normal text-ink-3">({formatRate(liveRate, to)})</span> : null}
+              </button>
+              {overrideInvalid ? <span className="w-full pl-6 text-[12px] text-rose-600">Enter a rate greater than zero.</span> : null}
             </>
-          ) : loading && !errorMessage ? (
-            <Skeleton className="h-4 w-32" />
           ) : (
-            <span className="text-ink-4">—</span>
+            <>
+              {liveRate !== undefined && data ? (
+                <>
+                  <span className="figure font-medium text-ink">1 {from} = {formatRate(liveRate, to)}</span>
+                  {data.live ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                      <span className="size-1.5 animate-pulse rounded-full bg-emerald-500" /> Live
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 ring-1 ring-amber-200" title="Live quote unavailable for this pair; showing the provider's daily reference rate.">
+                      Daily reference
+                    </span>
+                  )}
+                  <span className="figure text-[12px] text-ink-4" title={`Rate updated ${istStamp(data.updatedAt)} · fetched ${istStamp(data.fetchedAt)} from ${data.source}`}>
+                    Updated {updatedLabel(data.updatedAt)}
+                  </span>
+                </>
+              ) : loading && !errorMessage ? (
+                <Skeleton className="h-4 w-32" />
+              ) : (
+                <span className="text-ink-4">—</span>
+              )}
+              <button
+                type="button"
+                onClick={refresh}
+                disabled={loading}
+                aria-label="Refresh market rate"
+                title="Fetch a fresh rate now"
+                className="grid size-6 place-items-center rounded-md text-ink-4 transition-colors hover:bg-slate-100 hover:text-ink-2 disabled:opacity-60"
+              >
+                <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
+              </button>
+              <button type="button" onClick={startOverride} className="ml-auto inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12.5px] font-medium text-blue-600 transition-colors hover:bg-blue-50 hover:text-blue-700">
+                <PencilLine className="size-3.5" /> Edit rate
+              </button>
+            </>
           )}
         </div>
 
@@ -284,7 +357,9 @@ export function ForexCalculator() {
             <AlertTriangle className="mt-0.5 size-4 shrink-0 text-rose-600" />
             <div className="min-w-0 flex-1">
               <p className="text-[13px] font-medium text-rose-800">Live rate unavailable</p>
-              <p className="text-[12.5px] text-rose-700">{errorMessage} No rate is shown until a live rate is fetched.</p>
+              <p className="text-[12.5px] text-rose-700">
+                {errorMessage} {overridden ? "Your custom rate is being used." : "No rate is shown until a live rate is fetched, or use Edit rate to enter one."}
+              </p>
             </div>
             <Button variant="danger-outline" size="xs" onClick={refresh}>
               <RefreshCw /> Retry
@@ -296,6 +371,7 @@ export function ForexCalculator() {
         <div className="mt-4 overflow-hidden rounded-2xl ring-1 ring-slate-900/[0.06]">
           <dl className="divide-y divide-slate-100 bg-white">
             <BreakdownRow index={1} label="Market Exchange Rate"
+              tag={overridden ? <span className="rounded-full bg-blue-100 px-1.5 py-px text-[10.5px] font-semibold text-blue-700">Custom</span> : null}
               value={marketRate !== undefined ? `1 ${from} = ${formatRate(marketRate, to)}` : undefined} loading={loading && !errorMessage} />
             <BreakdownRow index={2} label="Adjusted Exchange Rate"
               tag={adjusted ? <span className="rounded-full bg-emerald-100 px-1.5 py-px text-[10.5px] font-semibold text-emerald-700">Adjusted</span> : null}
@@ -345,11 +421,11 @@ export function ForexCalculator() {
           <dl className="grid gap-x-6 gap-y-2 text-[12.5px] sm:grid-cols-3">
             <div>
               <dt className="text-ink-4">Source</dt>
-              <dd className="font-medium text-ink-2">{data?.provider ?? "—"}</dd>
+              <dd className="font-medium text-ink-2">{overridden ? "Custom rate (entered by staff)" : (data?.source ?? "—")}</dd>
             </div>
             <div>
               <dt className="text-ink-4">Rate Updated</dt>
-              <dd className="font-medium text-ink-2">{data ? istStamp(data.providerUpdatedAt) : "—"}</dd>
+              <dd className="font-medium text-ink-2">{data ? istStamp(data.updatedAt) : "—"}</dd>
             </div>
             <div>
               <dt className="text-ink-4">Last Fetched</dt>
@@ -358,7 +434,10 @@ export function ForexCalculator() {
           </dl>
           <p className="mt-3 flex items-start gap-1.5 text-[12px] leading-relaxed text-ink-4">
             <Info className="mt-0.5 size-3.5 shrink-0" />
-            {data?.live ? "Live" : "Indicative"} mid-market reference rate. Actual executable rates offered by banks or forex providers (e.g., WSFX) may differ.
+            {overridden
+              ? "Calculated with a custom rate entered by staff, not the live market rate."
+              : `${data?.live ? "Live" : "Indicative"} mid-market reference rate.`}{" "}
+            Actual executable rates offered by banks or forex providers (e.g., WSFX) may differ.
           </p>
         </footer>
       </section>
