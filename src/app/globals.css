@@ -1,26 +1,204 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+@theme {
+  /* Surfaces — flat: hierarchy comes from 1px hairlines, never blurry shadows */
+  --color-canvas: #f3f5f9;      /* porcelain app canvas */
+  --color-surface: #ffffff;     /* sheet + cards */
+  --color-subtle: #f3f4f6;      /* segmented tracks, chips */
+  --color-hover: #f8fafc;       /* row/button hover, table header strip */
+  --color-line: #e2e8f0;        /* primary hairline */
+  --color-line-soft: #edf0f4;   /* inner dividers */
+  --color-line-strong: #d1d5db;
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
+  /* Accent */
+  --color-accent: #2563eb;
+  --color-accent-hover: #1d4ed8;
+  --color-accent-tint: #eff6ff;
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+  /* Ink */
+  --color-ink: #0f172a;
+  --color-ink-2: #334155;
+  --color-ink-3: #64748b;
+  --color-ink-4: #94a3b8;
+  --color-indigo: #4f46e5;
+
+  --color-crimson: #e11d48;
+  --color-onyx: #18181b;
+
+  /* KPI strip goes single-row (6 cols) from here; rem so it sorts after md/lg */
+  --breakpoint-kpi: 87.5rem;
+
+  --shadow-card: 0 1px 3px rgb(15 23 42 / 0.04), 0 1px 2px rgb(15 23 42 / 0.02);
+  --shadow-card-hover: 0 6px 16px -6px rgb(15 23 42 / 0.10), 0 2px 4px rgb(15 23 42 / 0.04);
+  /* Overlays only (drawers, menus, palette): crisp ring + short drop */
+  --shadow-overlay: 0 0 0 1px rgb(17 24 39 / 0.06), 0 12px 32px -8px rgb(17 24 39 / 0.16);
+  --shadow-pill: 0 1px 2px 0 rgb(17 24 39 / 0.06), 0 0 0 1px rgb(17 24 39 / 0.04);
+
+  --ease-snappy: cubic-bezier(0.2, 0, 0, 1);
+
+  --animate-shimmer: shimmer 1.4s linear infinite;
+  --animate-fade-in: fade-in 150ms var(--ease-snappy);
+  --animate-pop-in: pop-in 150ms var(--ease-snappy);
+  --animate-spin-slow: spin 0.8s linear infinite;
+
+  @keyframes shimmer {
+    from { background-position: 200% 0; }
+    to { background-position: -200% 0; }
+  }
+  @keyframes fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes pop-in {
+    from { opacity: 0; transform: translateY(-3px) scale(0.985); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@theme inline {
+  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  :root {
+    color-scheme: light;
+  }
+  html {
+    font-size: 14.4px; /* 90% UI scale: every rem-based size follows */
+    -webkit-text-size-adjust: 100%;
+    text-rendering: optimizeLegibility;
+  }
+  body {
+    background: var(--color-canvas);
+    color: var(--color-ink-2);
+    font-family: var(--font-sans);
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+  }
+  h1, h2, h3, h4 {
+    color: var(--color-ink);
+    letter-spacing: -0.02em;
+  }
+  ::selection {
+    background: #dbeafe;
+    color: var(--color-ink);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line-strong) transparent;
+  }
+}
+
+/* Sidebar collapse state lives on <html data-rail="collapsed"> (applied pre-paint). */
+@custom-variant rail-collapsed (&:where([data-rail="collapsed"], [data-rail="collapsed"] *));
+
+@layer utilities {
+  /* Brand gradient: use `bg-gradient-to-r from-blue-600 to-indigo-600` (standard utilities) in components. */
+  /* IDs, passports, currency: JetBrains Mono + tabular */
+  .figure {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums slashed-zero;
+    letter-spacing: -0.01em;
+  }
+  /* Counters/dates inside Inter */
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+  .skeleton {
+    background: linear-gradient(90deg, #f0f1f3 0%, #f8f9fa 50%, #f0f1f3 100%);
+    background-size: 200% 100%;
+    animation: var(--animate-shimmer);
+  }
+  .micro-label {
+    font-size: 11px;
+    line-height: 16px;
+    font-weight: 500;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--color-ink-3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+  }
+}
+
+/* Journey hero canvas (cockpit overview) — lightweight CSS-only motion, SVG-aware origins */
+@keyframes hero-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+@keyframes hero-shadow {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(0.86); opacity: 0.65; }
+}
+@keyframes hero-dash {
+  to { stroke-dashoffset: -40; }
+}
+@keyframes hero-pulse {
+  0% { transform: scale(1); opacity: 0.55; }
+  80%, 100% { transform: scale(2.6); opacity: 0; }
+}
+.hero-float, .hero-shadow, .hero-pulse { transform-box: fill-box; transform-origin: center; }
+.hero-float { animation: hero-float 4.5s ease-in-out infinite; }
+.hero-shadow { animation: hero-shadow 4.5s ease-in-out infinite; }
+.hero-dash { animation: hero-dash 3.5s linear infinite; }
+.hero-pulse { animation: hero-pulse 2.8s ease-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .hero-float, .hero-shadow, .hero-dash, .hero-pulse { animation: none !important; }
+  .hero-pulse { opacity: 0; }
+}
+
+/* Visa Operations Command Centre — purposeful, GPU-cheap motion (reduced-motion is handled globally above) */
+@keyframes visa-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes visa-flow { from { background-position: 0 0; } to { background-position: 28px 0; } }
+@keyframes visa-flow-y { from { background-position: 0 0; } to { background-position: 0 28px; } }
+@keyframes visa-ring { 0% { transform: scale(1); opacity: 0.5; } 80%, 100% { transform: scale(2.6); opacity: 0; } }
+@keyframes visa-drift { from { transform: translate3d(0, 0, 0) scale(1); } to { transform: translate3d(36px, -14px, 0) scale(1.08); } }
+@keyframes visa-grow-x { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes visa-grow-y { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+.visa-rise { animation: visa-rise 420ms var(--ease-snappy) both; }
+.visa-ring { animation: visa-ring 2.2s ease-out infinite; }
+.visa-drift { animation: visa-drift 9s ease-in-out infinite alternate; }
+.visa-grow-x { transform-origin: left center; animation: visa-grow-x 700ms var(--ease-snappy) both; }
+.visa-grow-y { transform-origin: center top; animation: visa-grow-y 600ms var(--ease-snappy) both; }
+.visa-flow { background-image: repeating-linear-gradient(90deg, rgb(255 255 255 / 0.38) 0 8px, transparent 8px 16px); background-size: 28px 100%; animation: visa-flow 1.1s linear infinite; }
+.visa-flow-y { background-image: repeating-linear-gradient(180deg, rgb(255 255 255 / 0.42) 0 8px, transparent 8px 16px); background-size: 100% 28px; animation: visa-flow-y 1.1s linear infinite; }
+.visa-grid { background-image: linear-gradient(rgb(255 255 255 / 0.045) 1px, transparent 1px), linear-gradient(90deg, rgb(255 255 255 / 0.045) 1px, transparent 1px); background-size: 28px 28px; mask-image: radial-gradient(ellipse at 70% 0%, #000 0%, transparent 70%); }
+
+/* Veco — transform/opacity-only motion (GPU friendly) */
+@keyframes veco-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06); } }
+@keyframes veco-spin { to { transform: rotate(360deg); } }
+@keyframes veco-sonar { 0% { transform: scale(0.9); opacity: 0.55; } 100% { transform: scale(2.1); opacity: 0; } }
+@keyframes veco-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes veco-sweep { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@keyframes veco-sheen { from { transform: translateX(-120%) skewX(-18deg); } to { transform: translateX(260%) skewX(-18deg); } }
+@keyframes veco-dot { 0% { transform: scale(1); opacity: 0.6; } 100% { transform: scale(2.6); opacity: 0; } }
+.veco-rise { animation: veco-rise 380ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.veco-shimmer-text {
+  background: linear-gradient(100deg, #94a3b8 35%, #67e8f9 50%, #94a3b8 65%) 0 0 / 200% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: veco-sweep 2.2s linear infinite;
+}
+.veco-skeleton { background: linear-gradient(90deg, rgb(255 255 255 / 0.06) 25%, rgb(255 255 255 / 0.14) 50%, rgb(255 255 255 / 0.06) 75%) 0 0 / 200% 100%; animation: veco-sweep 1.6s linear infinite; }
+.veco-orb { display: inline-block; flex-shrink: 0; overflow: visible; }
+.veco-orb [data-part] { transform-box: fill-box; transform-origin: center; }
+.veco-orb [data-part="core"] { animation: veco-breathe 4.2s ease-in-out infinite; }
+.veco-orb [data-part="ring-a"] { animation: veco-spin 9s linear infinite; }
+.veco-orb [data-part="ring-b"] { animation: veco-spin 14s linear infinite reverse; }
+.veco-orb[data-state="thinking"] [data-part="core"] { animation-duration: 1.4s; }
+.veco-orb[data-state="thinking"] [data-part="ring-a"] { animation-duration: 1.6s; }
+.veco-orb[data-state="thinking"] [data-part="ring-b"] { animation-duration: 2.6s; }
+.veco-orb [data-part="sonar"] { animation: veco-sonar 1.6s ease-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .veco-orb [data-part], .veco-shimmer-text, .veco-skeleton, .veco-rise { animation: none !important; }
+  .veco-shimmer-text { color: #94a3b8; background: none; }
 }

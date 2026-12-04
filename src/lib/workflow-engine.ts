@@ -1,0 +1,1079 @@
+import "server-only";
+
+/**
+ * Travco Workflow Gatekeeper (server-only).
+ *
+ * Every workflow mutation in the app MUST go through this module. Layers:
+ *   1. Zod validation of untrusted input (from Server Actions / Route Handlers).
+ *   2. Active staff session check (fast, friendly errors; never trusted alone).
+ *   3. Atomic Postgres RPC (SECURITY DEFINER) that checks active staff access, locks
+ *      the student row, evaluates guardrails, mutates state, auto-unlocks the next
+ *      fee / step / stage / documents, and writes activity_logs in the SAME
+ *      transaction. Clients have no direct write access to workflow tables.
+ *   4. Rejected attempts (workflow guardrail violations) are additionally audited as
+ *      `guardrail.blocked` via the service-role client (best effort).
+ *
+ * Guardrail codes (EngineError.code) come from the database HINT field, e.g.
+ * GATE0_LOCKED, STEP_LOCKED, PAYMENT_REQUIRED, DOCUMENT_APPROVAL_REQUIRED,
+ * FEE_LOCKED, EXCEEDS_OUTSTANDING, REASON_REQUIRED.
+ */
+
+import { activationMessage } from "@/lib/activation-copy";
+import { z } from "zod";
+import type { PostgrestError } from "@supabase/supabase-js";
+import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import type { AppRole, Database, Json } from "@/types/database";
+import { PAYMENT_CATEGORY_KEYS, PAYMENT_GROUP_KEYS } from "@/lib/dms";
+import { MAX_SEGMENTS, VISA_ENTRIES, type TravelDocRecord, type TravelDocType } from "@/lib/travel-docs";
+import { onboardStudentInput, optional, updateStudentInput, type OnboardStudentInput, type UpdateStudentInput } from "@/lib/schemas/student";
+
+// ---------------------------------------------------------------------------
+// Result types
+// ---------------------------------------------------------------------------
+export type EngineError = { code: string; message: string; fieldErrors?: Record<string, string[]> };
+export type EngineResult<T> = { ok: true; data: T } | { ok: false; error: EngineError };
+
+const ok = <T>(data: T): EngineResult<T> => ({ ok: true, data });
+const fail = (code: string, message: string, fieldErrors?: Record<string, string[]>): EngineResult<never> => ({
+  ok: false,
+  error: { code, message, fieldErrors },
+});
+
+// ---------------------------------------------------------------------------
+// Gatekeeper summary schema (shape of get_student_gatekeeper_summary())
+// ---------------------------------------------------------------------------
+const money = z.coerce.number();
+
+export const blockerSchema = z.object({
+  code: z.string(),
+  message: z.string().transform(activationMessage),
+  fee_code: z.string().optional(),
+  document_code: z.string().optional(),
+});
+
+export const gatekeeperSummarySchema = z.object({
+  student_id: z.uuid(),
+  student_code: z.string(),
+  status: z.enum(["active", "on_hold", "withdrawn", "completed", "refunded"]),
+  gate0_cleared: z.boolean(),
+  gate0_cleared_at: z.string().nullable(),
+  current_stage_number: z.number().int(),
+  progress: z.object({
+    completed_steps: z.number().int(),
+    total_steps: z.number().int(),
+    percent: z.number().int(),
+  }),
+  current_stage: z
+    .object({
+      id: z.uuid(),
+      stage_number: z.number().int(),
+      name: z.string(),
+      unlocked_at: z.string().nullable(),
+      completed_steps: z.number().int(),
+      total_steps: z.number().int(),
+    })
+    .nullable(),
+  next_step: z
+    .object({
+      id: z.uuid(),
+      code: z.string(),
+      name: z.string(),
+      stage_number: z.number().int(),
+      step_number: z.number().int(),
+      is_optional: z.boolean(),
+      unlocked_at: z.string().nullable(),
+      days_waiting: z.number().int(),
+      can_complete: z.boolean(),
+      blockers: z.array(blockerSchema),
+    })
+    .nullable(),
+  fees: z.array(
+    z.object({
+      id: z.uuid(),
+      code: z.string(),
+      name: z.string(),
+      sequence: z.number().int(),
+      amount: money,
+      currency: z.enum(["INR", "USD", "EUR", "GEL", "RUB"]),
+      status: z.enum(["locked", "due", "partially_paid", "paid", "waived"]),
+      amount_paid: money,
+      amount_pending: money,
+      is_gate: z.boolean(),
+      unlocked_at: z.string().nullable(),
+      paid_at: z.string().nullable(),
+    }),
+  ),
+  fee_totals: z.array(
+    z.object({ currency: z.string(), total: money, paid: money, outstanding: money }),
+  ),
+  documents: z.object({
+    total: z.number().int(),
+    locked: z.number().int(),
+    pending_upload: z.number().int(),
+    uploaded: z.number().int(),
+    in_review: z.number().int(),
+    approved: z.number().int(),
+    rejected: z.number().int(),
+  }),
+});
+
+export type GatekeeperSummary = z.infer<typeof gatekeeperSummarySchema>;
+export type Blocker = z.infer<typeof blockerSchema>;
+
+/** Derived, display-ready view of the summary. Pure: safe to unit test. */
+export function deriveGatekeeperView(summary: GatekeeperSummary) {
+  const gateFees = summary.fees.filter((f) => f.is_gate);
+  const nextDueFee = summary.fees.find((f) => f.status === "due" || f.status === "partially_paid") ?? null;
+  const phase: "awaiting_gate0" | "in_progress" | "completed" | "frozen" =
+    summary.status === "completed"
+      ? "completed"
+      : summary.status !== "active"
+        ? "frozen"
+        : !summary.gate0_cleared
+          ? "awaiting_gate0"
+          : "in_progress";
+
+  const headline =
+    phase === "awaiting_gate0"
+      ? "Awaiting Admission Fee verification to activate enrollment"
+      : phase === "completed"
+        ? "All stages complete — ready for departure"
+        : phase === "frozen"
+          ? `Workflow frozen (${summary.status.replace("_", " ")})`
+          : summary.next_step
+            ? `Stage ${summary.next_step.stage_number}.${summary.next_step.step_number} · ${summary.next_step.name}`
+            : "No actionable sub-stage";
+
+  return {
+    phase,
+    headline,
+    gateFees,
+    nextDueFee,
+    primaryBlocker: summary.next_step?.blockers[0] ?? null,
+    documentsAwaitingReview: summary.documents.uploaded + summary.documents.in_review,
+    documentsOutstanding: summary.documents.pending_upload + summary.documents.rejected,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Input schemas
+// ---------------------------------------------------------------------------
+const reason = z.string().trim().max(1000).optional().nullable();
+
+export const completeStepInput = z
+  .object({
+    stepId: z.uuid({ error: "Invalid sub-stage id." }),
+    markNotApplicable: z.boolean().default(false),
+    note: z.string().trim().max(1000).optional().nullable(),
+  })
+  .refine((v) => !v.markNotApplicable || (v.note ?? "").length >= 5, {
+    path: ["note"],
+    error: "A note (min 5 characters) is required to mark a sub-stage not applicable.",
+  });
+
+export const logPaymentInput = z.object({
+  studentFeeId: z.uuid(),
+  amount: z.coerce.number().positive("Amount must be greater than zero.").multipleOf(0.01, "Max 2 decimals."),
+  paymentMethod: z.enum(["bank_transfer", "upi", "card", "cheque", "cash", "wire_transfer", "other"]),
+  paidOn: z.iso.date({ error: "Use YYYY-MM-DD." }),
+  receiptPath: z.string().trim().min(1, "Upload a receipt first."),
+  referenceNumber: z.string().trim().max(120).optional().nullable(),
+  notes: z.string().trim().max(1000).optional().nullable(),
+});
+
+export const verifyPaymentInput = z
+  .object({
+    transactionId: z.uuid(),
+    decision: z.enum(["verified", "rejected"]),
+    reason,
+  })
+  .refine((v) => v.decision !== "rejected" || (v.reason ?? "").length >= 5, {
+    path: ["reason"],
+    error: "A rejection reason (min 5 characters) is required.",
+  });
+
+export const registerUploadInput = z.object({
+  documentId: z.uuid(),
+  storagePath: z.string().trim().min(1),
+  fileName: z.string().trim().min(1).max(255),
+  mimeType: z.string().trim().max(120).optional().nullable(),
+  sizeBytes: z.number().int().nonnegative().optional().nullable(),
+});
+
+export const reviewDocumentInput = z
+  .object({
+    documentId: z.uuid(),
+    decision: z.enum(["start_review", "approved", "rejected"]),
+    reason,
+  })
+  .refine((v) => v.decision !== "rejected" || (v.reason ?? "").length >= 5, {
+    path: ["reason"],
+    error: "A rejection reason (min 5 characters) is required.",
+  });
+
+export const requestDocumentInput = z.object({
+  studentId: z.uuid(),
+  name: z.string().trim().min(2).max(160),
+  tags: z.array(z.string().trim().min(1).max(40)).max(10).default([]),
+  note: z.string().trim().max(1000).optional().nullable(),
+  dueDate: z.iso.date().optional().nullable(),
+});
+
+// ---------------------------------------------------------------------------
+// Internals
+// ---------------------------------------------------------------------------
+type ServerClient = Awaited<ReturnType<typeof createClient>>;
+type Actor = { id: string; role: AppRole | null };
+
+function validationFailure(error: z.ZodError): EngineResult<never> {
+  const fieldErrors: Record<string, string[]> = {};
+  for (const issue of error.issues) {
+    const key = issue.path.join(".") || "_";
+    (fieldErrors[key] ??= []).push(issue.message);
+  }
+  return fail("VALIDATION_FAILED", error.issues[0]?.message ?? "Invalid input.", fieldErrors);
+}
+
+function mapDbError(error: PostgrestError): EngineError {
+  if (error.code === "P0001" && error.hint) return { code: error.hint, message: activationMessage(error.message) };
+  if (error.code === "42501") return { code: "FORBIDDEN", message: "You are not allowed to perform this action." };
+  if (error.code === "23505") return { code: "DUPLICATE", message: "A record with these details already exists." };
+  console.error("[workflow-engine] database error", error);
+  return { code: "DB_ERROR", message: "Something went wrong while saving. Please retry." };
+}
+
+async function resolveActor(supabase: ServerClient): Promise<Actor | null> {
+  const { data } = await supabase.auth.getClaims();
+  const userId = data?.claims?.sub;
+  if (!userId) return null;
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("role")
+    .eq("id", userId)
+    .maybeSingle();
+  // 026: authentication is the only requirement; the role is recorded for audit only.
+  return { id: userId, role: profile?.role ?? null };
+}
+
+/** Best-effort audit of a blocked attempt. Never throws, never blocks the response. */
+async function auditBlocked(
+  actor: Actor | null,
+  operation: string,
+  error: EngineError,
+  context: { studentId?: string | null; entityType: string; entityId?: string | null },
+) {
+  if (error.code === "VALIDATION_FAILED" || error.code === "DB_ERROR") return;
+  if (!process.env.SUPABASE_SECRET_KEY && !process.env.SUPABASE_SERVICE_ROLE_KEY) return;
+  try {
+    const admin = createAdminClient();
+    await admin.from("activity_logs").insert({
+      student_id: context.studentId ?? null,
+      actor_id: actor?.id ?? null,
+      actor_role: actor?.role ?? null,
+      action: "guardrail.blocked",
+      entity_type: context.entityType,
+      entity_id: context.entityId ?? null,
+      details: { operation, code: error.code, message: error.message } satisfies Json,
+    });
+  } catch (e) {
+    console.warn("[workflow-engine] failed to audit blocked attempt", e);
+  }
+}
+
+async function run<TInput, TOut>(opts: {
+  operation: string;
+  schema: z.ZodType<TInput>;
+  input: unknown;
+  entityType: string;
+  entity: (input: TInput) => { studentId?: string | null; entityId?: string | null };
+  execute: (supabase: ServerClient, input: TInput) => PromiseLike<{ data: unknown; error: PostgrestError | null }>;
+  parse: (data: unknown) => TOut;
+}): Promise<EngineResult<TOut>> {
+  const parsed = opts.schema.safeParse(opts.input);
+  if (!parsed.success) return validationFailure(parsed.error);
+
+  const supabase = await createClient();
+  const actor = await resolveActor(supabase);
+  const ctx = { entityType: opts.entityType, ...opts.entity(parsed.data) };
+
+  if (!actor) return fail("UNAUTHENTICATED", "Your session has expired. Please sign in again.");
+
+  const { data, error } = await opts.execute(supabase, parsed.data);
+  if (error) {
+    const mapped = mapDbError(error);
+    await auditBlocked(actor, opts.operation, mapped, ctx);
+    return { ok: false, error: mapped };
+  }
+  try {
+    return ok(opts.parse(data));
+  } catch (e) {
+    console.error(`[workflow-engine] ${opts.operation}: unexpected response shape`, e);
+    return fail("CONTRACT_MISMATCH", "The server returned an unexpected response. Refresh and retry.");
+  }
+}
+
+const parseSummary = (data: unknown) => gatekeeperSummarySchema.parse(data);
+
+// ---------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------
+
+/** Read the authoritative gatekeeper summary for one student. */
+export async function getStudentGatekeeperSummary(studentId: string): Promise<EngineResult<GatekeeperSummary>> {
+  const id = z.uuid().safeParse(studentId);
+  if (!id.success) return validationFailure(id.error);
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("get_student_gatekeeper_summary", { p_student_id: id.data });
+  if (error) return { ok: false, error: mapDbError(error) };
+  const parsed = gatekeeperSummarySchema.safeParse(data);
+  if (!parsed.success) return fail("CONTRACT_MISMATCH", "Unexpected summary shape from database.");
+  return ok(parsed.data);
+}
+
+/**
+ * Complete the next sub-stage (or mark an optional one N/A with a note).
+ * Enforces: Activation, strict step order, payment blockers, document approvals.
+ * Auto-unlocks: next step, stage completion -> next stage + its documents, fee unlocks.
+ */
+export async function completeStudentStep(input: z.input<typeof completeStepInput>) {
+  return run({
+    operation: "complete_student_step",
+    schema: completeStepInput,
+    input,
+    entityType: "student_step",
+    entity: (i) => ({ entityId: i.stepId }),
+    execute: (sb, i) =>
+      sb.rpc("complete_student_step", {
+        p_step_id: i.stepId,
+        p_mark_not_applicable: i.markNotApplicable,
+        p_note: i.note ?? null,
+      }),
+    parse: parseSummary,
+  });
+}
+
+/** Log a (partial) payment with receipt against an unlocked fee. Pending until verified. */
+export async function logPaymentTransaction(input: z.input<typeof logPaymentInput>) {
+  return run({
+    operation: "log_payment_transaction",
+    schema: logPaymentInput,
+    input,
+    entityType: "student_fee",
+    entity: (i) => ({ entityId: i.studentFeeId }),
+    execute: (sb, i) =>
+      sb.rpc("log_payment_transaction", {
+        p_student_fee_id: i.studentFeeId,
+        p_amount: i.amount,
+        p_payment_method: i.paymentMethod,
+        p_paid_on: i.paidOn,
+        p_receipt_path: i.receiptPath,
+        p_reference_number: i.referenceNumber ?? null,
+        p_notes: i.notes ?? null,
+      }),
+    parse: (data) => ({ transactionId: z.uuid().parse(data) }),
+  });
+}
+
+/**
+ * Payment verification. On verify: fee -> partially_paid | paid; when the gate fee is
+ * paid, enrollment is activated and Stage 1 + its documents unlock; sequential fees unlock.
+ */
+export async function verifyPaymentTransaction(input: z.input<typeof verifyPaymentInput>) {
+  return run({
+    operation: "verify_payment_transaction",
+    schema: verifyPaymentInput,
+    input,
+    entityType: "payment_transaction",
+    entity: (i) => ({ entityId: i.transactionId }),
+    execute: (sb, i) =>
+      sb.rpc("verify_payment_transaction", {
+        p_transaction_id: i.transactionId,
+        p_decision: i.decision,
+        p_reason: i.reason ?? null,
+      }),
+    parse: parseSummary,
+  });
+}
+
+/** Register a file already uploaded to `student-documents/<student>/<document>/...` as a new version. */
+export async function registerDocumentUpload(input: z.input<typeof registerUploadInput>) {
+  return run({
+    operation: "register_document_upload",
+    schema: registerUploadInput,
+    input,
+    entityType: "student_document",
+    entity: (i) => ({ entityId: i.documentId }),
+    execute: (sb, i) =>
+      sb.rpc("register_document_upload", {
+        p_document_id: i.documentId,
+        p_storage_path: i.storagePath,
+        p_file_name: i.fileName,
+        p_mime_type: i.mimeType ?? null,
+        p_size_bytes: i.sizeBytes ?? null,
+      }),
+    parse: (data) =>
+      z.object({ document_id: z.uuid(), version: z.number().int(), status: z.string() }).parse(data),
+  });
+}
+
+/** Document review: start_review | approved | rejected (reason mandatory on rejection). */
+export async function reviewDocument(input: z.input<typeof reviewDocumentInput>) {
+  return run({
+    operation: "review_document",
+    schema: reviewDocumentInput,
+    input,
+    entityType: "student_document",
+    entity: (i) => ({ entityId: i.documentId }),
+    execute: (sb, i) =>
+      sb.rpc("review_document", {
+        p_document_id: i.documentId,
+        p_decision: i.decision,
+        p_reason: i.reason ?? null,
+      }),
+    parse: (data) => z.object({ document_id: z.uuid(), status: z.string() }).parse(data),
+  });
+}
+
+/** Ad-hoc document request with tags (EQE, Apostille, TRC…). Requires activated enrollment. */
+export async function requestAdditionalDocument(input: z.input<typeof requestDocumentInput>) {
+  return run({
+    operation: "request_additional_document",
+    schema: requestDocumentInput,
+    input,
+    entityType: "student",
+    entity: (i) => ({ studentId: i.studentId, entityId: i.studentId }),
+    execute: (sb, i) =>
+      sb.rpc("request_additional_document", {
+        p_student_id: i.studentId,
+        p_name: i.name,
+        p_tags: i.tags,
+        p_note: i.note ?? null,
+        p_due_date: i.dueDate ?? null,
+      }),
+    parse: (data) => ({ documentId: z.uuid().parse(data) }),
+  });
+}
+
+/** Short-lived signed URL for a private object. Access is checked by storage RLS. */
+export async function createSignedFileUrl(
+  bucket: "student-documents" | "payment-receipts",
+  path: string,
+  expiresInSeconds = 60,
+  download = false,
+): Promise<EngineResult<{ url: string }>> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.storage
+    .from(bucket)
+    .createSignedUrl(path, expiresInSeconds, download ? { download: path.split("/").pop() ?? true } : undefined);
+  if (error || !data) return fail("FORBIDDEN", "File not found or access denied.");
+  return ok({ url: data.signedUrl });
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2: onboarding + interviews
+// ---------------------------------------------------------------------------
+export { onboardStudentInput, type OnboardStudentInput };
+
+/**
+ * Onboard a student. The INSERT fires the DB snapshot trigger (5 stages, 23 steps,
+ * 16 documents, 5 fees since 015), generates the TRV code and writes `student.created` to
+ * activity_logs — all in one transaction.
+ */
+export async function onboardStudent(input: OnboardStudentInput) {
+  return run({
+    operation: "onboard_student",
+    schema: onboardStudentInput,
+    input,
+    entityType: "student",
+    entity: () => ({}),
+    execute: async (sb, i) => {
+      const [first, ...rest] = i.fullName.split(/\s+/);
+      const res = await sb
+        .from("students")
+        .insert({
+          first_name: first,
+          last_name: rest.join(" ") || null,
+          gender: i.gender,
+          date_of_birth: i.dateOfBirth,
+          phone: i.phone,
+          guardian_phone: i.guardianPhone ?? null,
+          guardian_name: i.guardianName ?? null,
+          alternate_phone: i.alternatePhone ?? null,
+          father_name: i.fatherName ?? null,
+          father_phone: i.fatherPhone ?? null,
+          mother_name: i.motherName ?? null,
+          mother_phone: i.motherPhone ?? null,
+          email: i.email ?? null,
+          nationality: i.nationality,
+          // `state`/`city` mirror the residence (Goa residency and existing readers use them).
+          city: i.residentialCity ?? null,
+          state: i.residentialState ?? null,
+          residential_country: i.residentialCountry,
+          residential_state: i.residentialState ?? null,
+          residential_city: i.residentialCity ?? null,
+          is_minor_override: i.minorOverride,
+          passport_number: i.passportNumber ?? null,
+          passport_status: i.passportStatus ?? null,
+          aadhaar_number: i.aadhaarNumber ?? null,
+          father_passport_no: i.fatherPassportNo ?? null,
+          mother_passport_no: i.motherPassportNo ?? null,
+          neet_qualification: i.neetQualification,
+          university_id: i.universityId,
+          course: i.course ?? null,
+          academic_year: i.academicYear,
+          intake: i.intake,
+          external_partner_id: i.externalPartnerId ?? null,
+          passport_updated: i.passportUpdated,
+        })
+        .select("id, student_code")
+        .single();
+      if (res.error?.code === "23505") {
+        const msg = res.error.message.includes("passport")
+          ? "A student with this passport number already exists."
+          : res.error.message.includes("external_partner")
+            ? "This External Partner ID is already linked to another student."
+            : "A student with these details already exists.";
+        return { data: null, error: { ...res.error, code: "P0001", hint: "DUPLICATE", message: msg } as PostgrestError };
+      }
+      return res;
+    },
+    parse: (data) => z.object({ id: z.uuid(), student_code: z.string() }).parse(data),
+  });
+}
+
+export const scheduleInterviewInput = z.object({
+  studentId: z.uuid({ error: "Select a student." }),
+  kind: z.enum(["interview", "grammar_test"]),
+  scheduledAt: z.iso.datetime({ offset: true, error: "Pick a date and time." }),
+  durationMinutes: z.coerce.number().int().min(5).max(480).default(30),
+  mode: z.enum(["online", "in_person", "phone"]).default("online"),
+  location: optional(z.string().trim().max(300)),
+  notes: optional(z.string().trim().max(1000)),
+});
+
+export async function scheduleInterview(input: z.input<typeof scheduleInterviewInput>) {
+  return run({
+    operation: "schedule_student_interview",
+    schema: scheduleInterviewInput,
+    input,
+    entityType: "student",
+    entity: (i) => ({ studentId: i.studentId, entityId: i.studentId }),
+    execute: (sb, i) =>
+      sb.rpc("schedule_student_interview", {
+        p_student_id: i.studentId,
+        p_kind: i.kind,
+        p_scheduled_at: i.scheduledAt,
+        p_duration_minutes: i.durationMinutes,
+        p_mode: i.mode,
+        p_location: i.location ?? null,
+        p_notes: i.notes ?? null,
+      }),
+    parse: (data) => ({ interviewId: z.uuid().parse(data) }),
+  });
+}
+
+export const updateInterviewInput = z
+  .object({
+    interviewId: z.uuid(),
+    status: z.enum(["completed", "no_show", "cancelled"]),
+    note: optional(z.string().trim().max(1000)),
+  })
+  .refine((v) => v.status === "completed" || (v.note ?? "").length >= 3, {
+    path: ["note"],
+    error: "Add a short note explaining the change.",
+  });
+
+export async function updateInterviewStatus(input: z.input<typeof updateInterviewInput>) {
+  return run({
+    operation: "update_interview_status",
+    schema: updateInterviewInput,
+    input,
+    entityType: "student_interview",
+    entity: (i) => ({ entityId: i.interviewId }),
+    execute: (sb, i) =>
+      sb.rpc("update_interview_status", { p_interview_id: i.interviewId, p_status: i.status, p_note: i.note ?? null }),
+    parse: () => ({ ok: true as const }),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Phase 3: profile edits, status, reschedule
+// ---------------------------------------------------------------------------
+type StudentUpdatePatch = Database["public"]["Tables"]["students"]["Update"];
+
+/**
+ * Edit student profile fields. Column-level grants + RLS + trg_students_guard_update
+ * enforce the rules; trg_students_audit_update writes
+ * `student.updated` / `student.reassigned` / `student.partner_linked` to activity_logs.
+ */
+export async function updateStudentProfile(input: UpdateStudentInput) {
+  return run({
+    operation: "update_student_profile",
+    schema: updateStudentInput,
+    input,
+    entityType: "student",
+    entity: (i) => ({ studentId: i.studentId, entityId: i.studentId }),
+    execute: async (sb, i) => {
+      const patch: StudentUpdatePatch = {};
+      if (i.fullName !== undefined) {
+        const [first, ...rest] = i.fullName.split(/\s+/);
+        patch.first_name = first;
+        patch.last_name = rest.join(" ") || null;
+      }
+      if (i.gender !== undefined) patch.gender = i.gender;
+      if (i.dateOfBirth !== undefined) patch.date_of_birth = i.dateOfBirth;
+      if (i.phone !== undefined) patch.phone = i.phone;
+      if (i.guardianPhone !== undefined) patch.guardian_phone = i.guardianPhone;
+      if (i.guardianName !== undefined) patch.guardian_name = i.guardianName;
+      if (i.alternatePhone !== undefined) patch.alternate_phone = i.alternatePhone;
+      if (i.fatherName !== undefined) patch.father_name = i.fatherName;
+      if (i.fatherPhone !== undefined) patch.father_phone = i.fatherPhone;
+      if (i.motherName !== undefined) patch.mother_name = i.motherName;
+      if (i.motherPhone !== undefined) patch.mother_phone = i.motherPhone;
+      if (i.email !== undefined) patch.email = i.email;
+      if (i.nationality !== undefined) patch.nationality = i.nationality;
+      if (i.city !== undefined) patch.city = i.city;
+      if (i.state !== undefined) patch.state = i.state;
+      if (i.residentialCountry !== undefined) patch.residential_country = i.residentialCountry;
+      if (i.residentialState !== undefined) patch.residential_state = patch.state = i.residentialState;
+      if (i.residentialCity !== undefined) patch.residential_city = patch.city = i.residentialCity;
+      if (i.passportNumber !== undefined) patch.passport_number = i.passportNumber;
+      if (i.passportStatus !== undefined) patch.passport_status = i.passportStatus;
+      if (i.aadhaarNumber !== undefined) patch.aadhaar_number = i.aadhaarNumber;
+      if (i.fatherPassportNo !== undefined) patch.father_passport_no = i.fatherPassportNo;
+      if (i.motherPassportNo !== undefined) patch.mother_passport_no = i.motherPassportNo;
+      if (i.neetQualification !== undefined) patch.neet_qualification = i.neetQualification;
+      if (i.minorOverride !== undefined) patch.is_minor_override = i.minorOverride;
+      if (i.passportUpdated !== undefined) patch.passport_updated = i.passportUpdated;
+      if (i.course !== undefined) patch.course = i.course;
+      if (i.academicYear !== undefined) patch.academic_year = i.academicYear;
+      if (i.intake !== undefined) patch.intake = i.intake;
+      if (i.externalPartnerId !== undefined) patch.external_partner_id = i.externalPartnerId;
+      if (i.assignedExecutiveId !== undefined) patch.assigned_executive_id = i.assignedExecutiveId;
+      if (i.notes !== undefined) patch.notes = i.notes;
+      if (Object.keys(patch).length === 0) return { data: { id: i.studentId }, error: null };
+
+      const res = await sb.from("students").update(patch).eq("id", i.studentId).select("id").maybeSingle();
+      if (res.error?.code === "23505") {
+        const msg = res.error.message.includes("passport")
+          ? "Another student already has this passport number."
+          : "This External Partner ID is already linked to another student.";
+        return { data: null, error: { ...res.error, code: "P0001", hint: "DUPLICATE", message: msg } as PostgrestError };
+      }
+      if (!res.error && !res.data) {
+        return { data: null, error: { code: "P0001", hint: "FORBIDDEN", message: "You cannot edit this student.", details: "", name: "PostgrestError" } as PostgrestError };
+      }
+      return res;
+    },
+    parse: (data) => z.object({ id: z.uuid() }).parse(data),
+  });
+}
+
+export const setStudentStatusInput = z.object({
+  studentId: z.uuid(),
+  status: z.enum(["active", "on_hold", "withdrawn"]),
+  note: z.string().trim().min(5, "Add a note (min 5 characters)."),
+});
+
+export async function setStudentStatus(input: z.input<typeof setStudentStatusInput>) {
+  return run({
+    operation: "set_student_status",
+    schema: setStudentStatusInput,
+    input,
+    entityType: "student",
+    entity: (i) => ({ studentId: i.studentId, entityId: i.studentId }),
+    execute: (sb, i) => sb.rpc("set_student_status", { p_student_id: i.studentId, p_status: i.status, p_note: i.note }),
+    parse: () => ({ ok: true as const }),
+  });
+}
+
+export const rescheduleInterviewInput = z.object({
+  interviewId: z.uuid(),
+  scheduledAt: z.iso.datetime({ offset: true, error: "Pick a date and time." }),
+  note: optional(z.string().trim().max(1000)),
+});
+
+export async function rescheduleInterview(input: z.input<typeof rescheduleInterviewInput>) {
+  return run({
+    operation: "reschedule_student_interview",
+    schema: rescheduleInterviewInput,
+    input,
+    entityType: "student_interview",
+    entity: (i) => ({ entityId: i.interviewId }),
+    execute: (sb, i) =>
+      sb.rpc("reschedule_student_interview", { p_interview_id: i.interviewId, p_scheduled_at: i.scheduledAt, p_note: i.note ?? null }),
+    parse: () => ({ ok: true as const }),
+  });
+}
+
+const refundInput = z.object({
+  studentId: z.uuid(), amount: z.coerce.number().positive().max(9999999999.99).multipleOf(0.01),
+  currency: z.enum(["INR","USD","EUR"]), date: z.iso.date(),
+  method: z.enum(["UPI","NEFT/RTGS","Bank Transfer","Cash","Other"]),
+  reference: z.string().trim().max(150), reason: z.string().trim().min(1).max(1000),
+  notes: z.string().trim().max(2000), receipt: z.string().max(400).nullable(),
+});
+
+export async function markStudentRefunded(input: z.input<typeof refundInput>) {
+  return run({
+    operation: "mark_student_refunded", schema: refundInput, input, entityType: "student",
+    entity: i => ({ studentId: i.studentId }),
+    execute: (sb,i) => sb.rpc("mark_student_refunded", { p_student_id:i.studentId, p_amount:i.amount,
+      p_currency:i.currency, p_date:i.date, p_method:i.method, p_reference:i.reference, p_reason:i.reason,
+      p_notes:i.notes, p_receipt:i.receipt }),
+    parse: data => z.uuid().parse(data),
+  });
+}
+
+export async function restoreRefundedStudent(input: { studentId: string; reason: string }) {
+  return run({
+    operation: "restore_refunded_student", schema: refundInput.pick({ studentId:true, reason:true }),
+    input, entityType:"student", entity: i => ({ studentId:i.studentId }),
+    execute: (sb,i) => sb.rpc("restore_refunded_student",{ p_student_id:i.studentId, p_reason:i.reason }),
+    parse: () => null,
+  });
+}
+
+const dmsItemUpdate = z.object({
+  id: z.uuid(), student: z.uuid(),
+  changes: z.object({
+    status: z.enum(["pending","in_progress","completed","not_applicable"]).optional(),
+    assigned_to: z.uuid().nullable().optional(), remarks: z.string().max(10000).nullable().optional(),
+  }).strict(),
+});
+export async function updateDmsItem(input: z.input<typeof dmsItemUpdate>) {
+  return run({ operation: "update_dms_item", schema: dmsItemUpdate, input, entityType: "student_dms_item",
+    entity: i => ({ studentId: i.student, entityId: i.id }),
+    execute: (sb,i) => sb.rpc("edit_admission_item", { p_student: i.student, p_item: i.id, p_changes: i.changes }),
+    parse: data => ({ id: z.uuid().parse(data) }),
+  });
+}
+const dmsUpload = z.object({
+  p_item:z.uuid(), p_path:z.string().min(1), p_name:z.string().trim().min(1).max(255),
+  p_mime:z.enum(["application/pdf","image/png","image/jpeg","image/webp"]),
+  p_size:z.number().int().positive().max(15728640), p_replace:z.uuid().nullable(), p_payment:z.uuid().nullable().default(null),
+  p_role:z.enum(["receipt","swift_receipt","payment_proof","tt_copy"]).nullable().default(null),
+});
+export async function registerDmsFile(input: unknown) {
+  return run({ operation:"register_dms_file", schema:dmsUpload, input, entityType:"student_dms_item",
+    entity:i => ({entityId:i.p_item}), execute:(sb,i) => sb.rpc("register_dms_file",i), parse:data => z.uuid().parse(data),
+  });
+}
+
+const nameDiversionInput = z.object({
+  p_student: z.uuid(), p_parent: z.uuid(), p_person: z.enum(["Child", "Mother", "Father"]), p_selected: z.boolean(),
+});
+export async function changeNameDiversionPerson(input: z.input<typeof nameDiversionInput>) {
+  return run({
+    operation: "set_name_diversion_person", schema: nameDiversionInput, input, entityType: "student_dms_item",
+    entity: value => ({ studentId: value.p_student, entityId: value.p_parent }),
+    execute: (db, value) => db.rpc("set_name_diversion_person", value),
+    parse: value => z.uuid().parse(value),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Payment management (014): category payments on the shared ledger
+// ---------------------------------------------------------------------------
+const paymentAmounts = {
+  method: z.enum(["bank_transfer", "upi", "card", "cheque", "cash", "wire_transfer", "other"]),
+  paidAt: z.iso.datetime({ offset: true, error: "Enter the payment date and time." }),
+  amountUsd: z.number().positive().multipleOf(0.01, "Max 2 decimals.").nullable(),
+  amountInr: z.number().positive().multipleOf(0.01, "Max 2 decimals.").nullable(),
+  paidCurrency: z.enum(["INR", "USD"]),
+  reference: z.string().trim().max(120).nullable(),
+  remarks: z.string().trim().max(1000).nullable(),
+};
+const paymentChannel = {
+  channel: z.enum(["wsfx", "link_payment"]).nullable().default(null),
+  mode: z.string().trim().max(60).nullable().default(null),
+};
+export const logStudentPaymentInput = z.object({
+  studentId: z.uuid(),
+  category: z.enum(PAYMENT_CATEGORY_KEYS),
+  ...paymentAmounts,
+  ...paymentChannel,
+  /** 019: payments saved from the Student Payments tab are verified on save (pass false only for a Finance-queue entry). */
+  autoConfirm: z.boolean().default(true),
+});
+export const updateStudentPaymentInput = z.object({ paymentId: z.uuid(), ...paymentAmounts, ...paymentChannel });
+const amountArgs = (i: z.infer<typeof updateStudentPaymentInput> | z.infer<typeof logStudentPaymentInput>) => ({
+  p_method: i.method, p_paid_at: i.paidAt, p_amount_usd: i.amountUsd, p_amount_inr: i.amountInr,
+  // 028: USD + INR are independent manual amounts; no exchange rate is ever sent.
+  p_exchange_rate: null, p_paid_currency: i.paidCurrency, p_reference: i.reference || null, p_remarks: i.remarks || null,
+  p_payment_channel: i.channel, p_payment_mode: i.mode || null,
+});
+
+/** Saves a payment and, by default (019), confirms it in the same transaction. paid_at is the real payment moment; logged_at/by are stamped by the DB. */
+export async function logStudentPayment(input: z.input<typeof logStudentPaymentInput>) {
+  return run({
+    operation: "log_student_payment", schema: logStudentPaymentInput, input, entityType: "payment_transaction",
+    entity: (i) => ({ studentId: i.studentId }),
+    execute: (sb, i) => sb.rpc("log_student_payment", { p_student: i.studentId, p_category: i.category, ...amountArgs(i), p_auto_confirm: i.autoConfirm }),
+    parse: (data) => ({ paymentId: z.uuid().parse(data) }),
+  });
+}
+// 030: one payment covering 1..n selected components of a card group, saved as one verified record per component.
+// 032: membership is per layout (payment_layout_categories), so the DB checks it; INR components carry no USD amount.
+export const logCombinedPaymentInput = z.object({
+  studentId: z.uuid(),
+  group: z.enum(PAYMENT_GROUP_KEYS as [string, ...string[]]),
+  components: z.array(z.object({
+    category: z.enum(PAYMENT_CATEGORY_KEYS).refine((c) => c !== "admission_fee", "The Admission Fee is recorded on its own."),
+    amountUsd: z.number().positive("Enter a USD amount greater than zero.").multipleOf(0.01, "Max 2 decimals.").nullable().default(null),
+    amountInr: z.number().positive("Enter the INR amount greater than zero.").multipleOf(0.01, "Max 2 decimals."),
+  })).min(1, "Select at least one component to pay.").max(8),
+  method: paymentAmounts.method,
+  paidAt: paymentAmounts.paidAt,
+  reference: paymentAmounts.reference,
+  remarks: paymentAmounts.remarks,
+  ...paymentChannel,
+}).refine((i) => new Set(i.components.map((c) => c.category)).size === i.components.length, { message: "Each component can be selected once.", path: ["components"] });
+
+/** Records the selected components atomically (log_combined_payment); returns the payment ids in selection order. */
+export async function logCombinedPayment(input: z.input<typeof logCombinedPaymentInput>) {
+  return run({
+    operation: "log_combined_payment", schema: logCombinedPaymentInput, input, entityType: "payment_transaction",
+    entity: (i) => ({ studentId: i.studentId }),
+    execute: (sb, i) => sb.rpc("log_combined_payment", {
+      p_student: i.studentId, p_group: i.group,
+      p_components: i.components.map((c) => ({ category: c.category, amount_usd: c.amountUsd, amount_inr: c.amountInr })),
+      p_method: i.method, p_paid_at: i.paidAt, p_reference: i.reference || null, p_remarks: i.remarks || null,
+      p_payment_channel: i.channel, p_payment_mode: i.mode || null,
+    }),
+    parse: (data) => ({ paymentIds: z.array(z.uuid()).min(1).parse(data) }),
+  });
+}
+export async function updateStudentPayment(input: z.input<typeof updateStudentPaymentInput>) {
+  return run({
+    operation: "update_student_payment", schema: updateStudentPaymentInput, input, entityType: "payment_transaction",
+    entity: (i) => ({ entityId: i.paymentId }),
+    execute: (sb, i) => sb.rpc("update_student_payment", { p_payment: i.paymentId, ...amountArgs(i) }),
+    parse: (data) => ({ paymentId: z.uuid().parse(data) }),
+  });
+}
+const deletePaymentInput = z.object({ paymentId: z.uuid(), reason: z.string().trim().min(5, "A reason (min 5 characters) is required.").max(1000) });
+export async function deleteStudentPayment(input: z.input<typeof deletePaymentInput>) {
+  return run({
+    operation: "delete_student_payment", schema: deletePaymentInput, input, entityType: "payment_transaction",
+    entity: (i) => ({ entityId: i.paymentId }),
+    execute: (sb, i) => sb.rpc("delete_student_payment", { p_payment: i.paymentId, p_reason: i.reason }),
+    parse: () => null,
+  });
+}
+const deleteStudentInput = z.object({ studentId: z.uuid() });
+/**
+ * 025: permanently delete a student and every child row in one DB transaction (super admin only, enforced by
+ * delete_student_permanently). Returns the student's storage objects as "bucket/path" for the caller to purge
+ * AFTER the transaction has committed.
+ */
+export async function deleteStudentPermanently(input: z.input<typeof deleteStudentInput>) {
+  return run({
+    operation: "delete_student_permanently", schema: deleteStudentInput, input, entityType: "student",
+    // The student row is gone on success; a blocked attempt still references it.
+    entity: (i) => ({ studentId: i.studentId, entityId: i.studentId }),
+    execute: (sb, i) => sb.rpc("delete_student_permanently", { p_student_id: i.studentId }),
+    parse: (data) => z.array(z.string()).parse(data ?? []),
+  });
+}
+const rateInput = z.object({ rate: z.number().positive().max(999.9999) });
+export async function setUsdToInrRate(input: z.input<typeof rateInput>) {
+  return run({
+    operation: "set_usd_to_inr_rate", schema: rateInput, input, entityType: "app_setting",
+    entity: () => ({}),
+    execute: (sb, i) => sb.rpc("set_usd_to_inr_rate", { p_rate: i.rate }),
+    parse: (data) => Number(data),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 016: Test Schedule, Admission Fee terms and dues
+// ---------------------------------------------------------------------------
+const testScheduleInput = z.object({
+  studentId: z.uuid(),
+  status: z.enum(["pending", "passed", "rescheduled"]),
+  /** 019: ISO instant with offset (entered in IST); null clears the date & time. */
+  at: z.iso.datetime({ offset: true }).nullable().default(null),
+});
+/** Updates students.test_schedule_status + test_schedule_at and the Stage 01 task in one transaction. */
+export async function setTestScheduleStatus(input: z.input<typeof testScheduleInput>) {
+  return run({
+    operation: "set_test_schedule_status", schema: testScheduleInput, input, entityType: "student",
+    entity: (i) => ({ studentId: i.studentId, entityId: i.studentId }),
+    execute: (sb, i) => sb.rpc("set_test_schedule_status", { p_student: i.studentId, p_status: i.status, p_at: i.at }),
+    parse: (data) => z.enum(["pending", "passed", "rescheduled"]).parse(data),
+  });
+}
+const feeTermsInput = z.object({
+  studentId: z.uuid(),
+  paymentType: z.enum(["full", "upfront"]),
+  discountInr: z.number().min(0).multipleOf(0.01, "Max 2 decimals."),
+  note: z.string().trim().max(500).nullable().default(null),
+});
+export async function setAdmissionFeeTerms(input: z.input<typeof feeTermsInput>) {
+  return run({
+    operation: "set_admission_fee_terms", schema: feeTermsInput, input, entityType: "student_fee",
+    entity: (i) => ({ studentId: i.studentId }),
+    execute: (sb, i) => sb.rpc("set_admission_fee_terms", { p_student: i.studentId, p_payment_type: i.paymentType, p_discount_inr: i.discountInr, p_note: i.note }),
+    parse: (data) => ({ feeId: z.uuid().parse(data) }),
+  });
+}
+const duesInput = z.object({ studentId: z.uuid(), note: z.string().trim().max(500).nullable().default(null) });
+export async function markAdmissionDuesCleared(input: z.input<typeof duesInput>) {
+  return run({
+    operation: "mark_admission_dues_cleared", schema: duesInput, input, entityType: "student_fee",
+    entity: (i) => ({ studentId: i.studentId }),
+    execute: (sb, i) => sb.rpc("mark_admission_dues_cleared", { p_student: i.studentId, p_note: i.note }),
+    parse: (data) => ({ clearedAt: z.string().parse(data) }),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 017: Admission Fee entry (terms + confirmed payment in one transaction)
+// ---------------------------------------------------------------------------
+const admissionPaymentInput = z.object({
+  studentId: z.uuid(),
+  paymentType: z.enum(["full", "upfront"]),
+  discountInr: z.number().min(0).multipleOf(0.01, "Max 2 decimals."),
+  amountInr: z.number().positive("Enter the amount received.").multipleOf(0.01, "Max 2 decimals."),
+  paidAt: z.iso.datetime({ offset: true, error: "Enter the payment date and time." }),
+  method: z.enum(["bank_transfer", "upi", "card", "cheque", "cash", "wire_transfer", "other"]),
+  reference: z.string().trim().max(120).nullable(),
+  remarks: z.string().trim().max(1000).nullable(),
+});
+/** Saves a confirmed Admission Fee payment; the DB issues the next invoice version in the same transaction. */
+export async function recordAdmissionPayment(input: z.input<typeof admissionPaymentInput>) {
+  return run({
+    operation: "record_admission_payment", schema: admissionPaymentInput, input, entityType: "payment_transaction",
+    entity: (i) => ({ studentId: i.studentId }),
+    execute: (sb, i) => sb.rpc("record_admission_payment", { p_student: i.studentId, p_payment_type: i.paymentType,
+      p_discount_inr: i.discountInr, p_amount_inr: i.amountInr, p_paid_at: i.paidAt, p_method: i.method,
+      p_reference: i.reference || null, p_remarks: i.remarks || null }),
+    parse: (data) => ({ paymentId: z.uuid().parse(data) }),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 029: student-specific applicable fees
+// ---------------------------------------------------------------------------
+const feeAmountInput = z.object({
+  studentId: z.uuid(),
+  category: z.enum(PAYMENT_CATEGORY_KEYS),
+  amount: z.number().positive("The applicable fee must be greater than zero.").multipleOf(0.01, "Max 2 decimals.").max(999_999_999),
+  reason: z.string().trim().max(500).nullable().default(null),
+});
+const feeBalanceSchema = z.object({
+  fee_category: z.enum(PAYMENT_CATEGORY_KEYS),
+  applicable_fee: z.coerce.number(),
+  default_amount: z.coerce.number(),
+  total_received: z.coerce.number(),
+  outstanding_balance: z.coerce.number(),
+  payment_status: z.enum(["paid", "partial", "pending"]),
+  is_revised: z.boolean(),
+});
+/**
+ * Sets the student's applicable fee for one category (applicable = revised ?? default). The DB refuses
+ * amounts ≤ 0 or below what is already received, audits the edit and keeps every payment guard in sync.
+ */
+export async function setStudentFeeAmount(input: z.input<typeof feeAmountInput>) {
+  return run({
+    operation: "set_student_fee_amount", schema: feeAmountInput, input, entityType: "student_fee",
+    entity: (i) => ({ studentId: i.studentId }),
+    execute: (sb, i) => sb.rpc("set_student_fee_amount", { p_student: i.studentId, p_category: i.category, p_amount: i.amount, p_reason: i.reason || null }),
+    parse: (data) => feeBalanceSchema.parse(data),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 033: flight-ticket / visa OCR records
+// ---------------------------------------------------------------------------
+const travelDocType = z.enum(["flight_ticket", "visa"]);
+const textField = z.string().trim().max(300).nullable().optional();
+const localDateTime = z.union([z.literal(""), z.iso.datetime({ local: true, error: "Use a valid date and time." })]).nullable().optional();
+const plainDate = z.union([z.literal(""), z.iso.date({ error: "Use a valid date." })]).nullable().optional();
+const iataCode = z.union([z.literal(""), z.string().trim().regex(/^[A-Za-z]{3}$/, "Use a 3-letter airport code.")]).nullable().optional();
+/** 034: one flight leg (validated again by fn_flight_segments_clean). */
+const flightSegmentInput = z.object({
+  airline: textField, flight_number: textField,
+  departure_city: textField, departure_airport_code: iataCode, departure_datetime: localDateTime, departure_terminal: textField,
+  arrival_city: textField, arrival_airport_code: iataCode, arrival_datetime: localDateTime, arrival_terminal: textField,
+  flight_duration: textField, layover_after: textField,
+}).strict();
+const flightSegmentsInput = z.array(flightSegmentInput).max(MAX_SEGMENTS, `A ticket can have at most ${MAX_SEGMENTS} flight legs.`);
+const flightFieldsInput = z.object({
+  passenger_name: textField, airline: textField, flight_number: textField, pnr: textField, ticket_number: textField,
+  departure_city: textField, departure_airport_code: textField, departure_datetime: localDateTime,
+  arrival_city: textField, arrival_airport_code: textField, arrival_datetime: localDateTime,
+  terminal: textField, baggage_allowance: textField, layover_summary: textField,
+  segments: flightSegmentsInput.nullable().optional(),
+}).strict();
+const visaFieldsInput = z.object({
+  holder_name: textField, visa_number: textField, passport_number: textField, destination_country: textField,
+  visa_type: textField, entries: z.union([z.literal(""), z.enum(VISA_ENTRIES)]).nullable().optional(),
+  issue_date: plainDate, start_date: plainDate, expiry_date: plainDate, duration_of_stay: textField, issuing_authority: textField,
+}).strict();
+const travelRecordSchema = z.looseObject({ id: z.uuid(), student_id: z.uuid(), ocr_status: z.enum(["pending", "extracted", "manual", "failed"]) });
+const parseTravelRecord = <T extends TravelDocType>(data: unknown) => travelRecordSchema.parse(data) as unknown as TravelDocRecord<T>;
+
+const registerTravelDocInput = z.object({
+  studentId: z.uuid(), docType: travelDocType,
+  storagePath: z.string().min(1).max(500), fileName: z.string().trim().min(1).max(255),
+  mimeType: z.enum(["application/pdf", "image/jpeg", "image/png", "image/webp"], { error: "Only PDF, JPEG, PNG or WebP files are allowed." }),
+});
+export type RegisterTravelDocInput = z.input<typeof registerTravelDocInput>;
+/** Records an uploaded ticket / visa file (ocr_status 'pending'); re-registering the same path returns the saved row. */
+export async function registerTravelDocument(input: unknown) {
+  return run({
+    operation: "register_travel_document", schema: registerTravelDocInput, input, entityType: "travel_document",
+    entity: (i) => ({ studentId: i.studentId }),
+    execute: (sb, i) => sb.rpc("register_travel_document", { p_student: i.studentId, p_doc_type: i.docType, p_path: i.storagePath, p_name: i.fileName, p_mime: i.mimeType }),
+    parse: (data) => parseTravelRecord(data),
+  });
+}
+
+const saveOcrInput = z.object({
+  docType: travelDocType, recordId: z.uuid(), status: z.enum(["extracted", "failed", "manual"]),
+  fields: z.record(z.string(), z.union([z.string().nullable(), flightSegmentsInput])).default({}), raw: z.unknown().optional(), error: z.string().max(500).nullable().optional(),
+});
+/** Stores an OCR outcome. Only 'extracted' writes fields (034: incl. `segments`, '[]' when absent); 'failed' / 'manual' keep what staff entered. */
+export async function saveTravelDocumentOcr(input: z.input<typeof saveOcrInput>) {
+  return run({
+    operation: "save_travel_document_ocr", schema: saveOcrInput, input, entityType: "travel_document",
+    entity: (i) => ({ entityId: i.recordId }),
+    execute: (sb, i) => sb.rpc("save_travel_document_ocr", { p_doc_type: i.docType, p_record: i.recordId, p_status: i.status,
+      p_fields: i.fields as Json, p_raw: (i.raw ?? null) as Json, p_error: i.error ?? null }),
+    parse: (data) => parseTravelRecord(data),
+  });
+}
+
+const archiveTravelDocInput = z.object({ studentId: z.uuid(), docType: travelDocType });
+const archiveTravelDocResult = z.object({ archived: z.literal(true), record_id: z.uuid().nullable(), file: z.string().nullable() });
+export type ArchiveTravelDocResult = z.infer<typeof archiveTravelDocResult>;
+/**
+ * 035: "Delete" on the ticket / visa card. Soft-archives the current record (is_current = false; row, file and history
+ * kept) and logs it. Idempotent: with nothing current it still answers { archived: true, record_id: null }.
+ */
+export async function archiveTravelDocument(input: unknown) {
+  return run({
+    operation: "archive_travel_document", schema: archiveTravelDocInput, input, entityType: "travel_document",
+    entity: (i) => ({ studentId: i.studentId }),
+    execute: (sb, i) => sb.rpc("archive_travel_document", { p_student_id: i.studentId, p_doc_type: i.docType }),
+    parse: (data) => archiveTravelDocResult.parse(data),
+  });
+}
+
+const updateTravelDocInput = z.discriminatedUnion("docType", [
+  z.object({ docType: z.literal("flight_ticket"), recordId: z.uuid(), fields: flightFieldsInput }),
+  z.object({ docType: z.literal("visa"), recordId: z.uuid(), fields: visaFieldsInput }),
+]);
+export type UpdateTravelDocInput = z.input<typeof updateTravelDocInput>;
+/** Staff edits of any extracted field (034: `segments` replaces the legs; omitted keeps them); logs only the fields that changed. */
+export async function updateTravelDocument(input: UpdateTravelDocInput) {
+  return run({
+    operation: "update_travel_document", schema: updateTravelDocInput, input, entityType: "travel_document",
+    entity: (i) => ({ entityId: i.recordId }),
+    execute: (sb, i) => sb.rpc("update_travel_document", { p_doc_type: i.docType, p_record: i.recordId, p_fields: i.fields as Json }),
+    parse: (data) => parseTravelRecord(data),
+  });
+}

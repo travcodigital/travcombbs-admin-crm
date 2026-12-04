@@ -1,0 +1,206 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { ChevronLeft, LogOut, X } from "lucide-react";
+import { signOut } from "@/app/actions/auth";
+import type { AppRole } from "@/types/database";
+import { cn, initials, ROLE_LABELS } from "@/lib/utils";
+import { BrandMark } from "./brand";
+import { NAV_GROUPS, isActiveItem, type NavItem } from "./nav";
+import { useShell } from "./shell-context";
+import { useVecoShortcut } from "@/components/veco/veco-drawer";
+import { VecoOrb } from "@/components/veco/veco-orb";
+
+export type SidebarProfile = { fullName: string | null; email: string; role: AppRole };
+
+const EASE = "duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]";
+/** Labels fade + collapse width (no wrapping glitch mid-animation). */
+const FADE = cn("overflow-hidden whitespace-nowrap transition-[opacity,max-width]", EASE);
+
+function NavLink({ item, collapsible, onNavigate }: { item: NavItem; collapsible: boolean; onNavigate?: () => void }) {
+  const pathname = usePathname();
+  const { counts } = useShell();
+  const active = isActiveItem(item, pathname);
+  const count = item.count ? counts[item.count] : 0;
+  const Icon = item.icon;
+  const c = (cls: string) => (collapsible ? cls : "");
+
+  return (
+    <li className="group/nav relative">
+      <Link
+        href={item.href}
+        onClick={onNavigate}
+        aria-current={active ? "page" : undefined}
+        aria-label={item.label}
+        className={cn(
+          "relative flex h-10 items-center gap-3 rounded-lg px-3 text-[13.5px] font-medium transition-all duration-200",
+          active ? "bg-[#1F253D] text-white" : "text-slate-300 hover:bg-white/[0.06] hover:text-white",
+          c("rail-collapsed:mx-auto rail-collapsed:size-11 rail-collapsed:justify-center rail-collapsed:gap-0 rail-collapsed:rounded-xl rail-collapsed:px-0"),
+          active && c("rail-collapsed:bg-gradient-to-br rail-collapsed:from-blue-600 rail-collapsed:to-indigo-600 rail-collapsed:shadow-lg rail-collapsed:shadow-indigo-500/30"),
+        )}
+      >
+        {active ? (
+          <span
+            aria-hidden
+            className={cn("absolute -left-3 top-1/2 h-6 w-[3px] -translate-y-1/2 rounded-r-full bg-indigo-500 shadow-[0_0_12px_rgba(99,102,241,0.75)] transition-opacity duration-200", c("rail-collapsed:opacity-0"))}
+          />
+        ) : null}
+        <Icon
+          className={cn("size-[18px] shrink-0 transition-transform duration-200 group-hover/nav:translate-x-0.5", active ? "text-indigo-300" : "text-slate-400 group-hover/nav:text-white", active && c("rail-collapsed:text-white"))}
+          strokeWidth={1.9}
+        />
+        <span className={cn("min-w-0 flex-1 max-w-[160px] opacity-100", FADE, c("rail-collapsed:max-w-0 rail-collapsed:flex-none rail-collapsed:opacity-0"))}>{item.label}</span>
+        {count > 0 ? (
+          <>
+            <span className={cn("tabular rounded-full border border-indigo-400/20 bg-indigo-500/20 px-1.5 text-[11px] font-semibold leading-[18px] text-indigo-200", c("rail-collapsed:hidden"))}>{count}</span>
+            {collapsible ? <span aria-hidden className="absolute right-1 top-1 hidden size-2 rounded-full bg-indigo-400 ring-2 ring-[#131726] rail-collapsed:block" /> : null}
+          </>
+        ) : null}
+      </Link>
+      {collapsible ? (
+        <span
+          role="tooltip"
+          className="pointer-events-none absolute left-full top-1/2 z-50 ml-4 hidden -translate-y-1/2 whitespace-nowrap rounded-lg border border-white/10 bg-[#0B0F1A] px-2.5 py-1.5 text-[12px] font-medium text-white opacity-0 shadow-xl transition-opacity duration-150 rail-collapsed:block group-hover/nav:opacity-100"
+        >
+          {item.label}
+          {count > 0 ? <span className="tabular ml-1.5 text-indigo-300">{count}</span> : null}
+        </span>
+      ) : null}
+    </li>
+  );
+}
+
+/** Opens the global Veco drawer (also ⌘J / Ctrl+J). */
+function VecoButton({ collapsible, onNavigate }: { collapsible: boolean; onNavigate?: () => void }) {
+  const { vecoOpen, setVecoOpen } = useShell();
+  const shortcut = useVecoShortcut();
+  const c = (cls: string) => (collapsible ? cls : "");
+  return (
+    <div className={cn("group/nav relative shrink-0 px-3 pb-2", c("rail-collapsed:px-0"))}>
+      <button
+        type="button"
+        onClick={() => { setVecoOpen((o) => !o); onNavigate?.(); }}
+        aria-pressed={vecoOpen}
+        aria-label="Veco AI assistant"
+        className={cn(
+          "flex h-10 w-full items-center gap-3 rounded-lg border border-white/[0.08] px-3 text-[13.5px] font-medium transition-colors duration-200",
+          vecoOpen ? "bg-[#1F253D] text-white" : "bg-white/[0.03] text-slate-300 hover:bg-white/[0.06] hover:text-white",
+          c("rail-collapsed:mx-auto rail-collapsed:size-11 rail-collapsed:justify-center rail-collapsed:gap-0 rail-collapsed:rounded-xl rail-collapsed:px-0"),
+        )}
+      >
+        <VecoOrb size="xs" tone="light" />
+        <span className={cn("min-w-0 flex-1 max-w-[160px] text-left opacity-100", FADE, c("rail-collapsed:max-w-0 rail-collapsed:flex-none rail-collapsed:opacity-0"))}>Veco</span>
+        <kbd className={cn("relative rounded-md border border-white/10 border-b-2 bg-white/[0.06] px-1.5 font-sans text-[10.5px] font-semibold leading-[16px] text-slate-400", c("rail-collapsed:hidden"))}>{shortcut}</kbd>
+      </button>
+      {collapsible ? (
+        <span role="tooltip" className="pointer-events-none absolute left-full top-1/2 z-50 ml-4 hidden -translate-y-1/2 whitespace-nowrap rounded-lg border border-white/10 bg-[#0B0F1A] px-2.5 py-1.5 text-[12px] font-medium text-white opacity-0 shadow-xl transition-opacity duration-150 rail-collapsed:block group-hover/nav:opacity-100">
+          Veco <span className="ml-1.5 text-slate-400">{shortcut}</span>
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+function SidebarBody({ profile, collapsible, onNavigate }: { profile: SidebarProfile; collapsible: boolean; onNavigate?: () => void }) {
+  const { toggleRail, setMobileNavOpen } = useShell();
+  const name = profile.fullName?.trim() || profile.email;
+  const c = (cls: string) => (collapsible ? cls : "");
+
+  return (
+    <div className="flex h-full flex-col text-white">
+      {/* Brand */}
+      <div className={cn("flex h-16 shrink-0 items-center gap-2.5 px-4", c("rail-collapsed:justify-center rail-collapsed:px-0"))}>
+        <BrandMark />
+        <div className={cn("min-w-0 max-w-[150px] flex-1 opacity-100", FADE, c("rail-collapsed:max-w-0 rail-collapsed:flex-none rail-collapsed:opacity-0"))}>
+          <p className="text-[14.5px] font-bold leading-4 tracking-[-0.01em] text-white">Travco Ops</p>
+          <p className="mt-1 text-[9.5px] font-semibold tracking-[0.2em] text-indigo-300">ADMISSIONS</p>
+        </div>
+        {!collapsible ? (
+          <button type="button" onClick={() => setMobileNavOpen(false)} aria-label="Close navigation" className="grid size-8 place-items-center rounded-lg bg-white/[0.06] text-slate-300 hover:bg-white/[0.12] hover:text-white">
+            <X className="size-4" />
+          </button>
+        ) : null}
+      </div>
+
+      {/* Navigation */}
+      <nav aria-label="Primary" className={cn("min-h-0 flex-1 space-y-5 overflow-y-auto px-3 py-2 [scrollbar-color:#2a3150_transparent]", c("rail-collapsed:overflow-visible"))}>
+        {NAV_GROUPS.map((group) => {
+          const items = group.items;
+          if (!items.length) return null;
+          return (
+            <div key={group.label}>
+              <p className={cn("mb-1.5 h-4 px-3 text-[10.5px] font-semibold tracking-[0.16em] text-slate-500", FADE, "max-w-[200px] opacity-100", c("rail-collapsed:mx-auto rail-collapsed:h-px rail-collapsed:w-6 rail-collapsed:max-w-6 rail-collapsed:bg-white/10 rail-collapsed:p-0 rail-collapsed:text-transparent"))}>
+                {group.label.toUpperCase()}
+              </p>
+              <ul className="space-y-1">
+                {items.map((item) => (
+                  <NavLink key={item.href} item={item} collapsible={collapsible} onNavigate={onNavigate} />
+                ))}
+              </ul>
+            </div>
+          );
+        })}
+      </nav>
+
+      <VecoButton collapsible={collapsible} onNavigate={onNavigate} />
+
+      {/* User + sign out */}
+      <div className={cn("shrink-0 border-t border-white/[0.08] p-3", c("rail-collapsed:px-0"))}>
+        <div className={cn("flex items-center gap-2.5", c("rail-collapsed:flex-col rail-collapsed:gap-2"))}>
+          <span className="grid size-9 shrink-0 place-items-center rounded-full bg-gradient-to-br from-blue-600 to-indigo-600 text-[11.5px] font-bold text-white ring-2 ring-white/10" title={name}>
+            {initials(name)}
+          </span>
+          <div className={cn("min-w-0 max-w-[150px] flex-1 opacity-100", FADE, c("rail-collapsed:max-w-0 rail-collapsed:flex-none rail-collapsed:opacity-0"))}>
+            <p className="truncate text-[13px] font-semibold text-white" title={name}>
+              {name}
+            </p>
+            <p className="mt-0.5 inline-flex max-w-full rounded-full border border-indigo-400/20 bg-indigo-500/20 px-1.5 text-[10.5px] font-semibold leading-[18px] text-indigo-200">
+              <span className="truncate">{ROLE_LABELS[profile.role]}</span>
+            </p>
+          </div>
+          <form action={signOut}>
+            <button type="submit" aria-label="Sign out" title="Sign out" className="grid size-9 place-items-center rounded-lg bg-white/[0.08] text-white transition-colors duration-150 hover:bg-white/[0.15]">
+              <LogOut className="size-4" />
+            </button>
+          </form>
+        </div>
+      </div>
+
+      {collapsible ? (
+        <button
+          type="button"
+          onClick={toggleRail}
+          aria-label="Toggle sidebar"
+          className="absolute -right-3 top-[22px] z-20 grid size-6 place-items-center rounded-full border border-white/15 bg-[#1E2438] text-slate-300 shadow-md transition-colors duration-150 hover:text-white"
+        >
+          <ChevronLeft className={cn("size-3.5 transition-transform", EASE, "rail-collapsed:rotate-180")} />
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+export function Sidebar({ profile }: { profile: SidebarProfile }) {
+  const { mobileNavOpen, setMobileNavOpen } = useShell();
+  return (
+    <>
+      {/* Width spacer keeps the content offset; the rail itself is viewport-fixed (top-3 / bottom-3). */}
+      <div aria-hidden className={cn("hidden shrink-0 transition-[width] lg:block w-[264px] rail-collapsed:w-[88px]", EASE)} />
+      <aside
+        className={cn(
+          "fixed bottom-3 left-3 top-3 z-30 hidden w-[252px] rounded-2xl border border-white/[0.08] bg-[#131726] shadow-[0_18px_40px_-16px_rgba(15,23,42,0.55)] transition-[width] lg:block rail-collapsed:w-[76px]",
+          EASE,
+        )}
+      >
+        <SidebarBody profile={profile} collapsible />
+      </aside>
+      <div className={cn("fixed inset-0 z-50 lg:hidden", !mobileNavOpen && "pointer-events-none")} inert={!mobileNavOpen} aria-hidden={!mobileNavOpen}>
+        <div className={cn("absolute inset-0 bg-slate-950/40 backdrop-blur-[3px] transition-opacity duration-200", mobileNavOpen ? "opacity-100" : "opacity-0")} onClick={() => setMobileNavOpen(false)} />
+        <aside className={cn("absolute inset-y-3 left-3 w-[264px] rounded-2xl border border-white/[0.08] bg-[#131726] shadow-2xl transition-transform", EASE, mobileNavOpen ? "translate-x-0" : "-translate-x-[110%]")}>
+          <SidebarBody profile={profile} collapsible={false} onNavigate={() => setMobileNavOpen(false)} />
+        </aside>
+      </div>
+    </>
+  );
+}

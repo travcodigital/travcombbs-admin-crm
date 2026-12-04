@@ -1,0 +1,100 @@
+"use client";
+
+import { useEffect, useEffectEvent, useId, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { X } from "lucide-react";
+import { cn } from "@/lib/utils";
+
+const noop = () => () => {};
+
+/** Centered dialog: Esc / overlay closes, focus moves in and is restored, body scroll locked. */
+export function Modal({
+  open,
+  onClose,
+  title,
+  description,
+  footer,
+  size = "md",
+  className,
+  bodyClassName,
+  children,
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: ReactNode;
+  description?: ReactNode;
+  footer?: ReactNode;
+  size?: "sm" | "md" | "lg" | "xl";
+  /** Panel overrides (e.g. rounded-2xl). */
+  className?: string;
+  /** Scrollable body overrides (e.g. a canvas-tinted body for bento forms). */
+  bodyClassName?: string;
+  children: ReactNode;
+}) {
+  const mounted = useSyncExternalStore(noop, () => true, () => false);
+  const ref = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+
+  // The open/close lifecycle (focus capture, scroll lock, focus restore) must depend on `open` ONLY. Callers
+  // pass inline `onClose` arrows, so depending on its identity re-ran this effect on every parent render: the
+  // cleanup restored focus to the trigger and the setup re-focused the first field, so a text input lost focus
+  // after each keystroke. useEffectEvent always calls the latest onClose without being a dependency.
+  const requestClose = useEffectEvent(() => onClose());
+  useEffect(() => {
+    if (!open) return;
+    const prev = document.activeElement as HTMLElement | null;
+    const { overflow } = document.body.style;
+    document.body.style.overflow = "hidden";
+    const t = setTimeout(() => (ref.current?.querySelector<HTMLElement>("textarea,input,button:not([data-close])") ?? ref.current)?.focus(), 10);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        requestClose();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = overflow;
+      prev?.focus?.();
+    };
+  }, [open]);
+
+  if (!mounted || !open) return null;
+  return createPortal(
+    <div className="fixed inset-0 z-[60] grid place-items-center p-4">
+      <div className="absolute inset-0 bg-slate-950/30 backdrop-blur-[3px] animate-fade-in" onClick={onClose} />
+      <div
+        ref={ref}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className={cn(
+          "relative flex max-h-[calc(100dvh-2rem)] w-full flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-card shadow-overlay outline-none animate-pop-in",
+          size === "sm" && "max-w-md",
+          size === "md" && "max-w-lg",
+          size === "lg" && "max-w-4xl",
+          size === "xl" && "max-w-5xl",
+          className,
+        )}
+      >
+        <header className="flex items-start gap-3 border-b border-line-soft px-5 py-4">
+          <div className="min-w-0 flex-1">
+            <h2 id={titleId} className="truncate text-[15px] font-semibold text-ink">
+              {title}
+            </h2>
+            {description ? <p className="mt-0.5 text-[12.5px] text-ink-3">{description}</p> : null}
+          </div>
+          <button data-close type="button" onClick={onClose} aria-label="Close" className="-mr-1.5 grid size-8 place-items-center rounded-lg text-ink-3 hover:bg-subtle hover:text-ink">
+            <X className="size-4" />
+          </button>
+        </header>
+        <div className={cn("min-h-0 flex-1 overflow-y-auto px-5 py-4", bodyClassName)}>{children}</div>
+        {footer ? <footer className="flex items-center justify-end gap-2 border-t border-line-soft px-5 py-3">{footer}</footer> : null}
+      </div>
+    </div>,
+    document.body,
+  );
+}

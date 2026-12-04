@@ -1,0 +1,131 @@
+import "server-only";
+
+import { createClient } from "@/lib/supabase/server";
+import type {
+  ActivityLogRow,
+  AppRole,
+  PaymentTransactionRow,
+  StudentFeeRow,
+  StudentInterviewRow,
+  StudentOverviewRow,
+  StudentRow,
+  StudentStepRow,
+} from "@/types/database";
+import { paymentPlan } from "@/lib/dms";
+import { dayKey } from "@/lib/utils";
+
+export type CockpitStaff = { id: string; name: string; role: AppRole; isActive: boolean };
+
+export type CockpitData = {
+  generatedAt: string;
+  today: string;
+  student: StudentRow;
+  overview: StudentOverviewRow;
+  steps: StudentStepRow[];
+  admissionStages: import("./dms").AdmissionStage[];
+  admissionProgress: import("./dms").AdmissionProgress;
+  visaApostilles: import("./dms").VisaApostille[];
+  dmsItems: import("./dms").Item[];
+  dmsFiles: import("./dms").DmsFile[];
+  /** 031/032: numbered steps (student_dms_steps) of a step layout (Georgia, Russia); empty for legacy layouts. */
+  dmsSteps: import("./dms").DmsStep[];
+  dmsLayout: import("./dms").DmsLayout;
+  /** 031: false for universities without the EQE steps (DTMU, TSMU, TMA). */
+  requiresEqe: boolean;
+  paymentCategories: import("./dms").PaymentCategory[];
+  /** 032: the student's Payments-tab cards from their layout (single categories + component groups). */
+  paymentPlan: import("./dms").PaymentPlan;
+  payments: import("./dms").PaymentRecord[];
+  usdToInrRate: number;
+  admission: import("./dms").AdmissionFeeState | null;
+  invoices: import("./dms").PaymentInvoice[];
+  /** 029: applicable fee / received / balance per category, and the fee-revision audit trail. */
+  feeBalances: import("./dms").FeeBalance[];
+  feeRevisions: import("./dms").FeeRevision[];
+  fees: StudentFeeRow[];
+  transactions: PaymentTransactionRow[];
+  interviews: StudentInterviewRow[];
+  activity: ActivityLogRow[];
+  staff: CockpitStaff[];
+  refund: import("@/types/database").RefundRow | null;
+  workflowName: string;
+  countryCode: string | null;
+  /** 033: current flight-ticket / visa OCR records (older uploads stay as history). */
+  flightTicket: import("./travel-docs").FlightTicket | null;
+  visaRecord: import("./travel-docs").VisaRecord | null;
+};
+
+/** The raw OCR payload stays on the server. */
+function withoutRaw<T extends { ocr_raw_json: unknown }>(row: T): Omit<T, "ocr_raw_json"> {
+  const { ocr_raw_json: _raw, ...rest } = row;
+  void _raw;
+  return rest;
+}
+
+/** Everything the cockpit renders, fetched in parallel under the caller's RLS. */
+export async function loadCockpit(studentId: string): Promise<CockpitData | null> {
+  const supabase = await createClient();
+  const [student, overview, steps, fees, transactions, interviews, activity, staff, refund, dms] = await Promise.all([
+    supabase.from("students").select("*").eq("id", studentId).maybeSingle(),
+    supabase.from("v_student_overview").select("*").eq("id", studentId).maybeSingle(),
+    supabase.from("student_steps").select("*").eq("student_id", studentId).order("stage_number").order("step_number"),
+    supabase.from("student_fees").select("*").eq("student_id", studentId).order("sequence"),
+    supabase.from("payment_transactions").select("*").eq("student_id", studentId).order("logged_at", { ascending: false }),
+    supabase.from("student_interviews").select("*").eq("student_id", studentId).order("scheduled_at", { ascending: false }),
+    supabase.from("activity_logs").select("*").eq("student_id", studentId).order("created_at", { ascending: false }).limit(300),
+    supabase.from("profiles").select("id, full_name, email, role, is_active"),
+    supabase.from("v_current_refunds").select("*").eq("student_id",studentId).maybeSingle().throwOnError(),
+    supabase.rpc("get_student_dms",{p_student:studentId}).throwOnError(),
+  ]);
+  if (!student.data || !overview.data) return null;
+
+  const [{ data: workflow }, { data: uni }, { data: ticket }, { data: visa }] = await Promise.all([
+    supabase.from("workflow_templates").select("name").eq("id", student.data.workflow_template_id).maybeSingle(),
+    supabase.from("v_university_catalog").select("country_code").eq("id", student.data.university_id).maybeSingle(),
+    supabase.from("student_flight_tickets").select("*").eq("student_id", studentId).eq("is_current", true).maybeSingle(),
+    supabase.from("student_visa_records").select("*").eq("student_id", studentId).eq("is_current", true).maybeSingle(),
+  ]);
+  const now = new Date();
+
+  return {
+    generatedAt: now.toISOString(),
+    today: dayKey(now),
+    admissionStages: dms.data.stages,
+    admissionProgress: dms.data.progress,
+    visaApostilles: dms.data.apostilles,
+    dmsItems: dms.data.items,
+    dmsFiles: dms.data.files,
+    dmsSteps: dms.data.steps ?? [],
+    dmsLayout: dms.data.layout ?? "legacy",
+    requiresEqe: dms.data.requires_eqe ?? true,
+    paymentCategories: dms.data.payment_categories ?? [],
+    paymentPlan: paymentPlan(dms.data.payment_layout, (dms.data.payment_categories ?? []).map((c) => c.key)),
+    payments: (dms.data.payments ?? []).map((p) => ({ ...p, ledger_amount: Number(p.ledger_amount),
+      amount_usd: p.amount_usd === null ? null : Number(p.amount_usd), amount_inr: p.amount_inr === null ? null : Number(p.amount_inr),
+      exchange_rate: p.exchange_rate === null ? null : Number(p.exchange_rate) })),
+    usdToInrRate: Number(dms.data.usd_to_inr_rate ?? 0),
+    admission: dms.data.admission ? { ...dms.data.admission, original_inr: Number(dms.data.admission.original_inr),
+      discount_inr: Number(dms.data.admission.discount_inr), net_inr: Number(dms.data.admission.net_inr),
+      received_inr: Number(dms.data.admission.received_inr), pending_inr: Number(dms.data.admission.pending_inr),
+      remaining_inr: Number(dms.data.admission.remaining_inr) } : null,
+    invoices: (dms.data.invoices ?? []).map((v) => ({ ...v, original_fee_inr: Number(v.original_fee_inr), discount_inr: Number(v.discount_inr),
+      amount_received_inr: Number(v.amount_received_inr), remaining_balance_inr: Number(v.remaining_balance_inr) })),
+    feeBalances: (dms.data.fee_balances ?? []).map((b) => ({ ...b, default_amount: b.default_amount === null ? null : Number(b.default_amount), applicable_fee: b.applicable_fee === null ? null : Number(b.applicable_fee),
+      total_received: Number(b.total_received), awaiting_verification: Number(b.awaiting_verification), outstanding_balance: Number(b.outstanding_balance) })),
+    feeRevisions: (dms.data.fee_revisions ?? []).map((r) => ({ ...r, previous_amount: Number(r.previous_amount), revised_amount: Number(r.revised_amount),
+      default_amount: Number(r.default_amount) })),
+    student: student.data as StudentRow,
+    overview: overview.data as StudentOverviewRow,
+    steps: (steps.data ?? []) as StudentStepRow[],
+    fees: (fees.data ?? []) as StudentFeeRow[],
+    transactions: (transactions.data ?? []) as PaymentTransactionRow[],
+    interviews: (interviews.data ?? []) as StudentInterviewRow[],
+    activity: (activity.data ?? []) as ActivityLogRow[],
+    staff: (staff.data ?? []).map((p) => ({ id: p.id, name: p.full_name ?? p.email, isActive:p.is_active, role: p.role })),
+    refund: refund.data,
+    workflowName: workflow?.name ?? "Workflow",
+    countryCode: uni?.country_code ?? null,
+    flightTicket: ticket ? withoutRaw(ticket) : null,
+    visaRecord: visa ? withoutRaw(visa) : null,
+  };
+}

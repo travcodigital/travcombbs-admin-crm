@@ -1,9 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
-  cacheComponents: true,
-  partialPrefetching: true,
+  // Cache Components is intentionally OFF: every portal route is session-scoped and
+  // dynamic, and prerender validation (Date.now() inside Supabase's token checks)
+  // produced dev-overlay errors with no benefit for an auth-gated internal app.
   turbopack: {
     rules: {
       "*.css": {
@@ -11,6 +11,9 @@ const nextConfig: NextConfig = {
         as: "*.css",
       },
     },
+  },
+  async redirects() {
+    return [{ source: "/payments", destination: "/finance", permanent: false }];
   },
 };
 

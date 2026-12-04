@@ -1,0 +1,721 @@
+import type { StageTemplate,ItemTemplate,Item,DmsFile,AdmissionStage,AdmissionProgress,VisaApostille } from "@/lib/dms";
+/**
+ * Supabase database types for supabase/migrations/001_initial_schema.sql.
+ *
+ * Covers migrations 001–003. Hand-maintained in the exact shape `supabase gen types typescript` emits, so
+ * it can be swapped for the generated file at any time:
+ *   npx supabase gen types typescript --project-id <ref> --schema public > src/types/database.ts
+ * Keep this file in sync with every migration.
+ */
+
+export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
+
+type Timestamps = { created_at: string; updated_at: string };
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+export type AppRole = "super_admin" | "processing_manager" | "processing_executive" | "accounts_finance" | "payment_department" | "visa_department";
+export type TestScheduleStatus = "pending" | "passed" | "rescheduled";
+export type RefundCurrency = "INR" | "USD" | "EUR";
+export type StudentRefund = {
+  id: string; student_id: string; refund_amount: number; currency: RefundCurrency;
+  refund_date: string; refund_method: string; reference_no: string | null; reason: string;
+  notes: string | null; receipt_path: string | null; refunded_by: string; is_active: boolean;
+  restored_at: string | null; restored_by: string | null; restore_reason: string | null; created_at: string;
+};
+export type RefundRow = StudentRefund & {
+  full_name: string; phone: string | null; student_code: string; university_id: string;
+  university_short_name: string; university_name: string; country_name: string; country_code: string; processed_by: string;
+};
+
+export type StudentStatus = "refunded" | "active" | "on_hold" | "withdrawn" | "completed";
+export type StageStatus = "locked" | "in_progress" | "completed";
+export type StepStatus = "locked" | "pending" | "completed" | "not_applicable";
+export type PaymentGate = "none" | "specific_fees" | "all_fees";
+export type DocumentStatus = "locked" | "pending_upload" | "uploaded" | "in_review" | "approved" | "rejected";
+export type DocumentKind = "checklist" | "additional_request";
+export type CurrencyCode = "INR" | "USD" | "EUR" | "GEL" | "RUB";
+export type FeeStatus = "locked" | "due" | "partially_paid" | "paid" | "waived";
+export type TransactionStatus = "pending_verification" | "verified" | "rejected";
+export type PaymentMethod = "bank_transfer" | "upi" | "card" | "cheque" | "cash" | "wire_transfer" | "other";
+export type SyncDirection = "outbound" | "inbound";
+export type SyncStatus = "queued" | "in_flight" | "succeeded" | "failed" | "skipped";
+export type InterviewKind = "interview" | "grammar_test";
+export type InterviewStatus = "scheduled" | "completed" | "no_show" | "cancelled";
+export type InterviewMode = "online" | "in_person" | "phone";
+export type PaymentState = "gate0_pending" | "partially_paid" | "fully_paid";
+export type EqeStatus = "not_started" | "in_progress" | "completed" | "not_applicable";
+
+// ---------------------------------------------------------------------------
+// Row shapes
+// ---------------------------------------------------------------------------
+export type ProfileRow = {
+  id: string;
+  email: string;
+  full_name: string | null;
+  role: AppRole;
+  is_active: boolean;
+  phone: string | null;
+  avatar_url: string | null;
+} & Timestamps;
+
+export type CountryRow = { id: string; code: string; name: string; is_active: boolean; /** 031: checklist layout for this country's students. */ dms_layout: import("@/lib/dms").DmsLayout } & Timestamps;
+
+export type WorkflowTemplateRow = {
+  id: string;
+  country_id: string;
+  code: string;
+  version: number;
+  name: string;
+  description: string | null;
+  is_active: boolean;
+} & Timestamps;
+
+export type WorkflowStageTemplateRow = {
+  id: string;
+  workflow_template_id: string;
+  stage_number: number;
+  code: string;
+  name: string;
+  description: string | null;
+  sla_days: number | null;
+} & Timestamps;
+
+export type WorkflowStepTemplateRow = {
+  id: string;
+  stage_template_id: string;
+  step_number: number;
+  code: string;
+  name: string;
+  description: string | null;
+  is_optional: boolean;
+  payment_gate: PaymentGate;
+  required_fee_codes: string[];
+  required_document_codes: string[];
+  milestone: string | null;
+  sla_days: number | null;
+} & Timestamps;
+
+export type DocumentTemplateRow = {
+  id: string;
+  workflow_template_id: string;
+  stage_template_id: string;
+  code: string;
+  name: string;
+  description: string | null;
+  is_required: boolean;
+  sort_order: number;
+} & Timestamps;
+
+export type UniversityRow = {
+  id: string;
+  country_id: string;
+  workflow_template_id: string;
+  code: string;
+  name: string;
+  short_name: string;
+  city: string | null;
+  default_course: string;
+  is_active: boolean;
+  /** 025: order on country pages and pickers (then name). */
+  display_order: number;
+  /** 025: dms_item_templates.code values never provisioned for this university's students (e.g. EQE_APPLICATION). */
+  excluded_doc_codes: string[];
+  /** 025: payment_categories.key values that do not apply (never admission_fee). */
+  excluded_payment_categories: string[];
+  /** 031: generated — false when EQE_APPLICATION / EQE_DOCUMENT are excluded (DTMU, TSMU, TMA). */
+  readonly requires_eqe: boolean;
+} & Timestamps;
+
+export type FeeStructureRow = {
+  id: string;
+  university_id: string;
+  name: string;
+  version: number;
+  is_active: boolean;
+  effective_from: string;
+} & Timestamps;
+
+export type FeeStructureItemRow = {
+  id: string;
+  fee_structure_id: string;
+  code: string;
+  name: string;
+  sequence: number;
+  amount: number;
+  currency: CurrencyCode;
+  is_gate: boolean;
+  unlock_after_step_code: string | null;
+  unlock_after_fee_code: string | null;
+} & Timestamps;
+
+export type StudentRow = {
+  is_goa_resident: boolean;
+  is_minor_override: boolean;
+  dms_stages: import("@/lib/dms").Stage[] | null;
+  id: string;
+  student_code: string;
+  first_name: string;
+  last_name: string | null;
+  full_name: string;
+  email: string | null;
+  phone: string | null;
+  passport_number: string | null;
+  passport_updated: boolean;
+  /** 016: synced with the Stage 01 Test Schedule task via set_test_schedule_status. */
+  test_schedule_status: TestScheduleStatus;
+  /** 019: scheduled test date & time (IST in the UI). Written with the status by set_test_schedule_status. */
+  test_schedule_at: string | null;
+  test_schedule_updated_at: string | null;
+  test_schedule_updated_by: string | null;
+  date_of_birth: string | null;
+  gender: "male" | "female" | "other" | null;
+  nationality: string;
+  guardian_name: string | null;
+  guardian_phone: string | null;
+  address: string | null;
+  intake: string | null;
+  course: string | null;
+  academic_year: string | null;
+  city: string | null;
+  state: string | null;
+  university_id: string;
+  workflow_template_id: string;
+  fee_structure_id: string;
+  status: StudentStatus;
+  current_stage_number: number;
+  gate0_cleared_at: string | null;
+  completed_at: string | null;
+  assigned_executive_id: string | null;
+  assigned_manager_id: string | null;
+  external_partner_id: string | null;
+  notes: string | null;
+  created_by: string | null;
+  /** 021: residence (state/city are mirrored into `state`/`city`, which drive Goa residency). */
+  residential_country: string | null;
+  residential_state: string | null;
+  residential_city: string | null;
+  passport_status: PassportStatus | null;
+  aadhaar_number: string | null;
+  mother_passport_no: string | null;
+  father_passport_no: string | null;
+  /** 021: MD = NEET qualified · DMD = not NEET qualified (adds the Stage 04 Undertaking). */
+  neet_qualification: NeetQualification;
+  /** 025: snapshot of the university's exceptions at enrollment (system-controlled). */
+  excluded_doc_codes: string[];
+  excluded_payment_categories: string[];
+  /** 031: snapshot of the country's checklist layout at enrollment (system-controlled). */
+  dms_layout: import("@/lib/dms").DmsLayout;
+  /** 027: alternative mobile + structured parents' contact (guardian_* stays the Guardian contact). */
+  alternate_phone: string | null;
+  father_name: string | null;
+  father_phone: string | null;
+  mother_name: string | null;
+  mother_phone: string | null;
+} & Timestamps;
+export type PassportStatus = "pending" | "applied" | "renewal_required";
+export type NeetQualification = "MD" | "DMD";
+
+export type StudentStageRow = {
+  id: string;
+  student_id: string;
+  stage_template_id: string | null;
+  stage_number: number;
+  code: string;
+  name: string;
+  description: string | null;
+  sla_days: number | null;
+  status: StageStatus;
+  unlocked_at: string | null;
+  completed_at: string | null;
+} & Timestamps;
+
+export type StudentStepRow = {
+  id: string;
+  student_id: string;
+  student_stage_id: string;
+  step_template_id: string | null;
+  stage_number: number;
+  step_number: number;
+  code: string;
+  name: string;
+  description: string | null;
+  is_optional: boolean;
+  payment_gate: PaymentGate;
+  required_fee_codes: string[];
+  required_document_codes: string[];
+  milestone: string | null;
+  sla_days: number | null;
+  status: StepStatus;
+  unlocked_at: string | null;
+  completed_at: string | null;
+  completed_by: string | null;
+  completion_note: string | null;
+} & Timestamps;
+
+export type StudentFeeRow = {
+  id: string;
+  student_id: string;
+  fee_item_id: string | null;
+  code: string;
+  name: string;
+  sequence: number;
+  amount: number;
+  currency: CurrencyCode;
+  is_gate: boolean;
+  unlock_after_step_code: string | null;
+  unlock_after_fee_code: string | null;
+  status: FeeStatus;
+  amount_paid: number;
+  unlocked_at: string | null;
+  paid_at: string | null;
+  due_date: string | null;
+  /** Set by 015 when a removed fee (Third Installment) is kept only for its payment history. */
+  retired_at: string | null;
+  /** 016 Admission Fee terms. `amount` is the net fee; `original_amount` is set once a discount applies. */
+  payment_type: "full" | "upfront";
+  original_amount: number | null;
+  discount_inr: number;
+  admission_dues_cleared_at: string | null;
+  admission_dues_cleared_by: string | null;
+} & Timestamps;
+
+export type StudentDocumentRow = {
+  id: string;
+  student_id: string;
+  student_stage_id: string | null;
+  document_template_id: string | null;
+  kind: DocumentKind;
+  code: string;
+  name: string;
+  description: string | null;
+  tags: string[];
+  stage_number: number | null;
+  is_required: boolean;
+  sort_order: number;
+  status: DocumentStatus;
+  current_version: number;
+  storage_path: string | null;
+  file_name: string | null;
+  mime_type: string | null;
+  size_bytes: number | null;
+  unlocked_at: string | null;
+  uploaded_by: string | null;
+  uploaded_at: string | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  rejection_reason: string | null;
+  request_note: string | null;
+  requested_by: string | null;
+  due_date: string | null;
+} & Timestamps;
+
+export type StudentDocumentVersionRow = {
+  id: string;
+  student_document_id: string;
+  student_id: string;
+  version: number;
+  storage_path: string;
+  file_name: string;
+  mime_type: string | null;
+  size_bytes: number | null;
+  uploaded_by: string | null;
+  uploaded_at: string;
+  review_status: DocumentStatus;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  rejection_reason: string | null;
+};
+
+export type PaymentTransactionRow = {
+  id: string;
+  student_id: string;
+  student_fee_id: string;
+  amount: number;
+  currency: CurrencyCode;
+  payment_method: PaymentMethod;
+  reference_number: string | null;
+  paid_on: string;
+  receipt_path: string | null;
+  notes: string | null;
+  status: TransactionStatus;
+  category: import("@/lib/dms").PaymentCategoryKey | null;
+  payment_ref: string;
+  amount_usd: number | null;
+  amount_inr: number | null;
+  exchange_rate: number | null;
+  paid_currency: CurrencyCode | null;
+  paid_at: string | null;
+  payment_channel: import("@/lib/dms").PaymentChannel | null;
+  payment_mode: string | null;
+  swift_receipt_file_id: string | null;
+  payment_proof_file_id: string | null;
+  tt_copy_file_id: string | null;
+  /** 030: shared by the per-component records of one combined payment (log_combined_payment). */
+  payment_group_id: string | null;
+  logged_by: string | null;
+  logged_at: string;
+  verified_by: string | null;
+  verified_at: string | null;
+  rejection_reason: string | null;
+} & Timestamps;
+
+export type ActivityLogRow = {
+  id: number;
+  student_id: string | null;
+  actor_id: string | null;
+  actor_role: AppRole | null;
+  action: string;
+  entity_type: string;
+  entity_id: string | null;
+  details: Json;
+  created_at: string;
+};
+
+export type PartnerSyncLogRow = {
+  id: string;
+  student_id: string | null;
+  partner_name: string;
+  direction: SyncDirection;
+  entity_type: string;
+  entity_id: string | null;
+  status: SyncStatus;
+  attempt: number;
+  payload: Json | null;
+  response: Json | null;
+  error_message: string | null;
+  created_at: string;
+  completed_at: string | null;
+};
+
+export type UniversityCatalogRow = {
+  id: string;
+  code: string;
+  name: string;
+  short_name: string;
+  city: string | null;
+  is_active: boolean;
+  country_id: string;
+  country_code: string;
+  country_name: string;
+  workflow_template_id: string;
+  workflow_name: string;
+  workflow_version: number;
+  fee_structure_id: string | null;
+  fee_structure_name: string | null;
+  fee_item_count: number;
+  fee_totals: Json;
+  stage_count: number;
+  step_count: number;
+  document_count: number;
+};
+
+export type StudentOverviewRow = {
+  id: string;
+  student_code: string;
+  first_name: string;
+  last_name: string | null;
+  full_name: string;
+  email: string | null;
+  phone: string | null;
+  guardian_phone: string | null;
+  passport_number: string | null;
+  gender: "male" | "female" | "other" | null;
+  date_of_birth: string | null;
+  nationality: string;
+  city: string | null;
+  state: string | null;
+  course: string | null;
+  academic_year: string | null;
+  intake: string | null;
+  status: StudentStatus;
+  current_stage_number: number;
+  gate0_cleared_at: string | null;
+  completed_at: string | null;
+  assigned_executive_id: string | null;
+  assigned_executive_name: string | null;
+  assigned_executive_email: string | null;
+  external_partner_id: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+  university_id: string;
+  university_code: string;
+  university_name: string;
+  university_short_name: string;
+  country_name: string;
+  current_stage_name: string | null;
+  total_steps: number;
+  completed_steps: number;
+  next_step_id: string | null;
+  next_step_name: string | null;
+  next_step_code: string | null;
+  next_step_stage_number: number | null;
+  next_step_number: number | null;
+  next_step_unlocked_at: string | null;
+  docs_total: number;
+  docs_locked: number;
+  docs_pending_upload: number;
+  docs_awaiting_review: number;
+  docs_rejected: number;
+  docs_approved: number;
+  fees_total: number;
+  fees_paid: number;
+  fees_due: number;
+  gate_fee_status: FeeStatus | null;
+  payment_state: PaymentState;
+  fee_totals: { currency: CurrencyCode; total: number; paid: number }[];
+  eqe_status: EqeStatus;
+  payments_awaiting_verification: number;
+};
+
+export type StudentInterviewRow = {
+  id: string;
+  student_id: string;
+  kind: InterviewKind;
+  scheduled_at: string;
+  duration_minutes: number;
+  mode: InterviewMode;
+  location: string | null;
+  notes: string | null;
+  status: InterviewStatus;
+  outcome_note: string | null;
+  created_by: string | null;
+  updated_by: string | null;
+} & Timestamps;
+
+// ---------------------------------------------------------------------------
+// Insert / Update helpers
+// ---------------------------------------------------------------------------
+type Optional<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>;
+type Table<Row, Insert, Update = Partial<Insert>> = {
+  Row: Row;
+  Insert: Insert;
+  Update: Update;
+  Relationships: [];
+};
+type TemplateInsert<R, Req extends keyof R> = Pick<R, Req> &
+  Partial<Omit<R, Req | "id" | "created_at" | "updated_at">> & { id?: string };
+
+export type StudentInsert = Pick<StudentRow, "first_name" | "university_id"> &
+  Partial<
+    Pick<
+      StudentRow,
+      | "last_name" | "email" | "phone" | "passport_number" | "date_of_birth" | "gender" | "nationality"
+      | "guardian_name" | "guardian_phone" | "address" | "intake" | "notes" | "external_partner_id"
+      | "course" | "academic_year" | "city" | "state" | "passport_updated" | "is_goa_resident" | "is_minor_override"
+      | "assigned_executive_id" | "assigned_manager_id"
+      | "residential_country" | "residential_state" | "residential_city" | "passport_status" | "aadhaar_number"
+      | "mother_passport_no" | "father_passport_no" | "neet_qualification"
+      | "alternate_phone" | "father_name" | "father_phone" | "mother_name" | "mother_phone"
+    >
+  >;
+export type StudentUpdate = Partial<Omit<StudentInsert, "university_id">>;
+
+export type Database = {
+  __InternalSupabase: { PostgrestVersion: "12" };
+  public: {
+    Tables: {
+      dms_stage_templates: Table<StageTemplate,TemplateInsert<StageTemplate,"stage_number"|"code"|"short_name"|"full_name">>;
+      dms_item_templates: Table<ItemTemplate,TemplateInsert<ItemTemplate,"stage_template_id"|"tab_category"|"title">>;
+      student_dms_items: Table<Item,never,never>;
+      student_dms_files: Table<DmsFile,never,never>;
+      payment_categories: Table<import("@/lib/dms").PaymentCategory,never,never>;
+      app_settings: Table<{ key: "usd_to_inr_rate"; value: number; updated_at: string; updated_by: string | null },never,never>;
+      payment_invoices: Table<import("@/lib/dms").PaymentInvoice,never,never>;
+      // 029: written only by set_student_fee_amount.
+      student_fee_overrides: Table<{ student_id: string; fee_category: string; revised_amount: number; original_default_amount: number;
+        currency: CurrencyCode; reason: string | null; created_at: string; updated_by: string | null; updated_at: string },never,never>;
+      student_fee_override_audit: Table<import("@/lib/dms").FeeRevision,never,never>;
+      payment_audit_logs: Table<{ id: number; payment_id: string; student_id: string | null; action: "create" | "confirm" | "reject" | "edit" | "delete";
+        actor_id: string | null; actor_role: AppRole | null; reason: string | null; before: Json | null; after: Json | null; created_at: string },never,never>;
+      profiles: Table<ProfileRow, Optional<ProfileRow, "full_name" | "role" | "is_active" | "phone" | "avatar_url" | "created_at" | "updated_at">, Partial<Pick<ProfileRow, "full_name" | "phone" | "avatar_url">>>;
+      countries: Table<CountryRow, TemplateInsert<CountryRow, "code" | "name">>;
+      workflow_templates: Table<WorkflowTemplateRow, TemplateInsert<WorkflowTemplateRow, "country_id" | "code" | "name">>;
+      workflow_stage_templates: Table<WorkflowStageTemplateRow, TemplateInsert<WorkflowStageTemplateRow, "workflow_template_id" | "stage_number" | "code" | "name">>;
+      workflow_step_templates: Table<WorkflowStepTemplateRow, TemplateInsert<WorkflowStepTemplateRow, "stage_template_id" | "step_number" | "code" | "name">>;
+      document_templates: Table<DocumentTemplateRow, TemplateInsert<DocumentTemplateRow, "workflow_template_id" | "stage_template_id" | "code" | "name">>;
+      universities: Table<UniversityRow, TemplateInsert<UniversityRow, "country_id" | "workflow_template_id" | "code" | "name" | "short_name">>;
+      fee_structures: Table<FeeStructureRow, TemplateInsert<FeeStructureRow, "university_id" | "name">>;
+      fee_structure_items: Table<FeeStructureItemRow, TemplateInsert<FeeStructureItemRow, "fee_structure_id" | "code" | "name" | "sequence" | "amount" | "currency">>;
+      students: Table<StudentRow, StudentInsert, StudentUpdate>;
+      // Snapshot + ledger tables are read-only for clients (writes go through RPCs).
+      student_stages: Table<StudentStageRow, never, never>;
+      student_steps: Table<StudentStepRow, never, never>;
+      student_fees: Table<StudentFeeRow, never, never>;
+      student_documents: Table<StudentDocumentRow, never, never>;
+      student_document_versions: Table<StudentDocumentVersionRow, never, never>;
+      payment_transactions: Table<PaymentTransactionRow, never, never>;
+      student_refunds: Table<StudentRefund, never, never>;
+      student_interviews: Table<StudentInterviewRow, never, never>;
+      // Insertable by the service role only (authenticated users have no INSERT grant).
+      activity_logs: Table<ActivityLogRow, Optional<Omit<ActivityLogRow, "id" | "created_at">, "student_id" | "actor_id" | "actor_role" | "entity_id" | "details">, never>;
+      partner_sync_logs: Table<PartnerSyncLogRow, Optional<Omit<PartnerSyncLogRow, "id" | "created_at">, "student_id" | "entity_id" | "status" | "attempt" | "payload" | "response" | "error_message" | "completed_at">, Partial<PartnerSyncLogRow>>;
+      student_code_counters: Table<{ year: number; last_value: number }, never, never>;
+      // 033: flight-ticket / visa OCR records (read-only for clients; written by register_travel_document,
+      // save_travel_document_ocr and update_travel_document).
+      student_flight_tickets: Table<import("@/lib/travel-docs").FlightTicketRow, never, never>;
+      student_visa_records: Table<import("@/lib/travel-docs").VisaRecordRow, never, never>;
+      // 032: layout registry, per-layout stage lists and Payments-tab configuration (read-only for clients).
+      dms_layouts: Table<{ code: import("@/lib/dms").DmsLayout; name: string; is_step_layout: boolean; created_at: string }, never, never>;
+      dms_layout_stages: Table<{ layout: import("@/lib/dms").DmsLayout; stage_number: number; short_name: string; full_name: string; stage_kind: import("@/lib/dms").StageKind | null }, never, never>;
+      payment_groups: Table<{ key: string; label: string }, never, never>;
+      payment_layout_categories: Table<{ layout: import("@/lib/dms").DmsLayout; category: import("@/lib/dms").PaymentCategoryKey; group_key: string | null; sort_order: number;
+        label: string | null; is_optional: boolean; allowed_channels: import("@/lib/dms").PaymentChannel[] | null; currency: CurrencyCode | null }, never, never>;
+    };
+    Views: {
+      student_visa_apostilles: {Row:VisaApostille;Relationships:[]};
+      student_stage_progress: {Row:AdmissionStage;Relationships:[]};
+      /** 031: one row per step (root checklist item) with document counts and gap-free display numbers. */
+      student_dms_steps: {Row:import("@/lib/dms").DmsStep;Relationships:[]};
+      v_payment_records: { Row: import("@/lib/dms").PaymentRecord; Relationships: [] };
+      v_student_fee_balances: { Row: import("@/lib/dms").FeeBalance; Relationships: [] };
+      v_current_refunds: { Row: RefundRow; Relationships: [] };
+      v_university_catalog: { Row: UniversityCatalogRow; Relationships: [] };
+      v_student_overview: { Row: StudentOverviewRow; Relationships: [] };
+    };
+    Functions: {
+      edit_admission_item: { Args:{p_student:string;p_item:string;p_changes:Json}; Returns:string };
+      get_student_dms: { Args: {p_student:string}; Returns:{items:Item[];files:DmsFile[];apostilles:VisaApostille[];stages:AdmissionStage[];progress:AdmissionProgress;
+        /** 031 */ steps?:import("@/lib/dms").DmsStep[];layout?:import("@/lib/dms").DmsLayout;requires_eqe?:boolean;
+        /** 032 */ payment_layout?:import("@/lib/dms").PaymentLayoutEntry[];
+        payment_categories:import("@/lib/dms").PaymentCategory[];payments:import("@/lib/dms").PaymentRecord[];usd_to_inr_rate:number;
+        admission:import("@/lib/dms").AdmissionFeeState|null;invoices:import("@/lib/dms").PaymentInvoice[];
+        fee_balances:import("@/lib/dms").FeeBalance[];fee_revisions:import("@/lib/dms").FeeRevision[]} };
+      /** 029: set a student's applicable fee for one category (never below what is received). Returns the v_student_fee_balances row. */
+      set_student_fee_amount: { Args:{p_student:string;p_category:string;p_amount:number;p_reason?:string|null}; Returns:Json };
+      set_test_schedule_status: { Args:{p_student:string;p_status:TestScheduleStatus;p_at?:string|null}; Returns:string };
+      set_admission_fee_terms: { Args:{p_student:string;p_payment_type:"full"|"upfront";p_discount_inr:number;p_note?:string|null}; Returns:string };
+      record_admission_payment: { Args:{p_student:string;p_payment_type:"full"|"upfront";p_discount_inr:number;p_amount_inr:number;
+        p_paid_at:string;p_method:PaymentMethod;p_reference?:string|null;p_remarks?:string|null}; Returns:string };
+      mark_admission_dues_cleared: { Args:{p_student:string;p_note?:string|null}; Returns:string };
+      set_name_diversion_person: { Args:{p_student:string;p_parent:string;p_person:string;p_selected:boolean}; Returns:string };
+      register_dms_file: { Args: {p_item:string;p_path:string;p_name:string;p_mime:string;p_size:number;p_replace?:string|null;p_payment?:string|null;p_role?:import("@/lib/dms").PaymentFileRole|null}; Returns:string };
+      log_student_payment: { Args: { p_student:string; p_category:string; p_method:PaymentMethod; p_paid_at:string; p_amount_usd?:number|null;
+        p_amount_inr?:number|null; p_exchange_rate?:number|null; p_paid_currency?:string|null; p_reference?:string|null; p_remarks?:string|null;
+        p_payment_channel?:string|null; p_payment_mode?:string|null; p_auto_confirm?:boolean }; Returns:string };
+      /** 030: records 1..n components of a payment group (second_instalment | forex) as separate verified records. */
+      log_combined_payment: { Args: { p_student:string; p_group:string; p_components:Json; p_method:PaymentMethod; p_paid_at:string;
+        p_reference?:string|null; p_remarks?:string|null; p_payment_channel?:string|null; p_payment_mode?:string|null }; Returns:string[] };
+      update_student_payment: { Args: { p_payment:string; p_method:PaymentMethod; p_paid_at:string; p_amount_usd?:number|null;
+        p_amount_inr?:number|null; p_exchange_rate?:number|null; p_paid_currency?:string|null; p_reference?:string|null; p_remarks?:string|null;
+        p_payment_channel?:string|null; p_payment_mode?:string|null }; Returns:string };
+      delete_student_payment: { Args: { p_payment:string; p_reason:string }; Returns:undefined };
+      /** 025: super admin only. Returns the student's storage objects as 'bucket/path' for post-commit purge. */
+      delete_student_permanently: { Args: { p_student_id:string }; Returns:string[] };
+      /** 033: returns the saved record (FlightTicket | VisaRecord) as JSON. 034: flight p_fields may carry `segments` (FlightSegment[]). */
+      register_travel_document: { Args: { p_student:string; p_doc_type:import("@/lib/travel-docs").TravelDocType; p_path:string; p_name:string; p_mime:string }; Returns:Json };
+      save_travel_document_ocr: { Args: { p_doc_type:import("@/lib/travel-docs").TravelDocType; p_record:string; p_status:"extracted"|"failed"|"manual"; p_fields:Json; p_raw?:Json|null; p_error?:string|null }; Returns:Json };
+      update_travel_document: { Args: { p_doc_type:import("@/lib/travel-docs").TravelDocType; p_record:string; p_fields:Json }; Returns:Json };
+      /** 035: soft-archives the current ticket / visa (is_current = false, file kept, activity logged). Idempotent. */
+      archive_travel_document: { Args: { p_student_id:string; p_doc_type:import("@/lib/travel-docs").TravelDocType }; Returns:Json };
+      can_delete_students: { Args: Record<PropertyKey, never>; Returns:boolean };
+      set_usd_to_inr_rate: { Args: { p_rate:number }; Returns:number };
+      can_manage_payments: { Args: Record<PropertyKey, never>; Returns:boolean };
+      move_dms_template: { Args: {p_kind:string;p_id:string;p_direction:number}; Returns:undefined };
+      get_finance_dashboard: { Args: Record<PropertyKey, never>; Returns: Json };
+      search_students: { Args: {p_query:string}; Returns: Pick<StudentRow,"id"|"full_name"|"student_code"|"status">[] };
+      get_current_refunds: { Args: Record<PropertyKey,never>; Returns: Json };
+      current_app_role: { Args: Record<PropertyKey, never>; Returns: AppRole | null };
+      is_staff: { Args: Record<PropertyKey, never>; Returns: boolean };
+      mark_student_refunded: { Args: { p_student_id: string; p_amount: number; p_currency: RefundCurrency;
+        p_date: string; p_method: string; p_reason: string; p_reference: string | null; p_notes: string | null;
+        p_receipt: string | null }; Returns: string };
+      restore_refunded_student: { Args: { p_student_id: string; p_reason: string }; Returns: undefined };
+      can_access_student: { Args: { p_student_id: string }; Returns: boolean };
+      try_uuid: { Args: { p_value: string }; Returns: string | null };
+      get_student_gatekeeper_summary: { Args: { p_student_id: string }; Returns: Json };
+      complete_student_step: {
+        Args: { p_step_id: string; p_mark_not_applicable?: boolean; p_note?: string | null };
+        Returns: Json;
+      };
+      log_payment_transaction: {
+        Args: {
+          p_student_fee_id: string;
+          p_amount: number;
+          p_payment_method: PaymentMethod;
+          p_paid_on: string;
+          p_receipt_path: string;
+          p_reference_number?: string | null;
+          p_notes?: string | null;
+        };
+        Returns: string;
+      };
+      verify_payment_transaction: {
+        Args: { p_transaction_id: string; p_decision: "verified" | "rejected"; p_reason?: string | null };
+        Returns: Json;
+      };
+      register_document_upload: {
+        Args: {
+          p_document_id: string;
+          p_storage_path: string;
+          p_file_name: string;
+          p_mime_type?: string | null;
+          p_size_bytes?: number | null;
+        };
+        Returns: Json;
+      };
+      review_document: {
+        Args: { p_document_id: string; p_decision: "start_review" | "approved" | "rejected"; p_reason?: string | null };
+        Returns: Json;
+      };
+      request_additional_document: {
+        Args: { p_student_id: string; p_name: string; p_tags?: string[]; p_note?: string | null; p_due_date?: string | null };
+        Returns: string;
+      };
+      schedule_student_interview: {
+        Args: {
+          p_student_id: string;
+          p_kind: InterviewKind;
+          p_scheduled_at: string;
+          p_duration_minutes?: number;
+          p_mode?: InterviewMode;
+          p_location?: string | null;
+          p_notes?: string | null;
+        };
+        Returns: string;
+      };
+      update_interview_status: {
+        Args: { p_interview_id: string; p_status: InterviewStatus; p_note?: string | null };
+        Returns: undefined;
+      };
+      get_operations_dashboard: { Args: Record<PropertyKey, never>; Returns: Json };
+      set_student_status: {
+        Args: { p_student_id: string; p_status: StudentStatus; p_note?: string | null };
+        Returns: undefined;
+      };
+      reschedule_student_interview: {
+        Args: { p_interview_id: string; p_scheduled_at: string; p_note?: string | null };
+        Returns: undefined;
+      };
+      admin_set_profile_role: {
+        Args: { p_user_id: string; p_role: AppRole; p_is_active?: boolean };
+        Returns: undefined;
+      };
+    };
+    Enums: {
+      app_role: AppRole;
+      student_status: StudentStatus;
+      stage_status: StageStatus;
+      step_status: StepStatus;
+      payment_gate: PaymentGate;
+      document_status: DocumentStatus;
+      document_kind: DocumentKind;
+      currency_code: CurrencyCode;
+      fee_status: FeeStatus;
+      transaction_status: TransactionStatus;
+      payment_method: PaymentMethod;
+      sync_direction: SyncDirection;
+      sync_status: SyncStatus;
+      interview_kind: InterviewKind;
+      interview_status: InterviewStatus;
+      interview_mode: InterviewMode;
+    };
+    CompositeTypes: { [_ in never]: never };
+  };
+};
+
+export type Tables<T extends keyof Database["public"]["Tables"]> = Database["public"]["Tables"][T]["Row"];
+export type Views<T extends keyof Database["public"]["Views"]> = Database["public"]["Views"][T]["Row"];
+export type Enums<T extends keyof Database["public"]["Enums"]> = Database["public"]["Enums"][T];

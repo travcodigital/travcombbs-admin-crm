@@ -1,0 +1,155 @@
+"use client";
+
+import { ArrowRight, CircleCheckBig, Lock } from "lucide-react";
+import { useCockpit } from "./context";
+import { bento, ProgressBar } from "./primitives";
+import { CompactChecklist, MarksheetApostille, StagesWorkspace } from "@/components/dms/workspace";
+import { SlideOverDrawer } from "@/components/ui/slide-over-drawer";
+import { StatusBadge, type BadgeTone } from "@/components/ui/status-badge";
+import { isStepLayout, liveSteps, stageLabel, stepItems, stepStatusLabel, stepTotals, type AdmissionStage, type Item, type NumberedStep, type StepStatus } from "@/lib/dms";
+import { cn } from "@/lib/utils";
+
+/**
+ * Stages tab. Georgia students (031 layout georgia_v2): six compact stage sections, each a grid of numbered step
+ * cards; a card opens the step drawer with every document slot of that step. Numbers come from the student's live
+ * steps (Georgia 1–22, or 1–21 where the university has no EQE Application; Russia 1–11) — never from hard-coded codes. Other layouts keep
+ * the legacy stage workspace.
+ */
+export function StagesTab() {
+  const { data } = useCockpit();
+  if (!isStepLayout(data.dmsLayout)) return <StagesWorkspace />;
+  return <StepLayoutStages />;
+}
+
+const STEP_TONE: Record<StepStatus, { dot: string; text: string }> = {
+  completed: { dot: "bg-emerald-500", text: "text-emerald-700" },
+  in_progress: { dot: "bg-blue-500", text: "text-blue-700" },
+  pending: { dot: "bg-slate-300", text: "text-ink-3" },
+  not_applicable: { dot: "bg-slate-200", text: "text-ink-4" },
+};
+
+/** "docs" when the step collects files, otherwise "tasks" (e.g. Test Schedule, Initial Payment). */
+function countLabel(step: NumberedStep, items: Item[]) {
+  const uploads = stepItems(items, step.step_item_id).some(item => !item.is_folder && item.requires_upload && !item.is_activation_payment);
+  if (!step.required_items) return step.optional_items ? "Optional" : "—";
+  return `${step.completed_items}/${step.required_items} ${uploads ? "docs" : step.required_items === 1 ? "task" : "tasks"}`;
+}
+
+function stageState(stage: AdmissionStage | undefined, steps: NumberedStep[], activated: boolean): [BadgeTone, string] {
+  if (!activated) return ["slate", "Pending Activation"];
+  const done = steps.filter(step => step.status === "completed").length;
+  if (steps.length && done === steps.length) return ["emerald", "Completed"];
+  if (done > 0 || steps.some(step => step.status === "in_progress") || (stage?.completed_items ?? 0) > 0) return ["blue", "In Progress"];
+  return ["amber", "Pending"];
+}
+
+function StepCard({ step, items, onOpen }: { step: NumberedStep; items: Item[]; onOpen: () => void }) {
+  const tone = STEP_TONE[step.status];
+  const pct = step.required_items ? Math.round(100 * step.completed_items / step.required_items) : 0;
+  return <button type="button" onClick={onOpen} aria-haspopup="dialog"
+    aria-label={`Step ${stageLabel(step.number)} · ${step.title} · ${stepStatusLabel[step.status]} · ${countLabel(step, items)}`}
+    className={cn("group flex h-full min-h-[104px] w-full flex-col justify-between gap-2.5 rounded-xl bg-white p-3.5 text-left ring-1 transition-[box-shadow,background-color] duration-150",
+      "hover:shadow-[0_4px_16px_rgba(15,23,42,0.08)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500",
+      step.status === "completed" ? "ring-emerald-200/70" : "ring-slate-900/[0.07] hover:ring-blue-200")}>
+    <div className="flex min-w-0 items-start gap-2.5">
+      <span className={cn("figure grid h-6 min-w-7 shrink-0 place-items-center rounded-md px-1 text-[11.5px] font-semibold tabular-nums",
+        step.status === "completed" ? "bg-emerald-50 text-emerald-700" : step.status === "in_progress" ? "bg-blue-50 text-blue-700" : "bg-slate-100 text-slate-600")}>
+        {stageLabel(step.number)}
+      </span>
+      <span className="line-clamp-2 min-w-0 flex-1 text-[13.5px] font-semibold leading-[18px] text-ink group-hover:text-blue-700" title={step.title}>{step.title}</span>
+    </div>
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2 text-[11.5px]">
+        <span className={cn("inline-flex items-center gap-1.5 font-medium", tone.text)}>
+          {step.status === "completed" ? <CircleCheckBig className="size-3.5" /> : <span aria-hidden className={cn("size-1.5 rounded-full", tone.dot)} />}
+          {stepStatusLabel[step.status]}
+        </span>
+        <span className="tabular text-ink-3">{countLabel(step, items)}</span>
+      </div>
+      <ProgressBar value={pct} label={`${step.title} progress`} tone={step.status === "completed" ? "emerald" : "accent"} />
+    </div>
+  </button>;
+}
+
+function StepLayoutStages() {
+  const { data, actions, openStepId } = useCockpit();
+  const steps = liveSteps(data.dmsSteps);
+  const totals = stepTotals(data.dmsSteps);
+  const activated = data.admissionProgress.activated;
+  const stages = [...data.admissionStages].sort((a, b) => a.stage_number - b.stage_number);
+  const open = steps.find(step => step.step_item_id === openStepId) ?? null;
+
+  return <div className="space-y-3">
+    <section className={cn(bento, "flex flex-wrap items-center gap-x-6 gap-y-2 px-5 py-4")}>
+      <div className="min-w-0 flex-1">
+        <h2 className="text-[15px] font-semibold text-ink">Admission Progress</h2>
+        <p className="mt-0.5 text-[12.5px] text-ink-3">
+          {totals.total} steps across {stages.length} stages{data.requiresEqe ? "" : " · EQE Application not required for this university"}
+        </p>
+      </div>
+      <div className="flex min-w-[240px] items-center gap-3 sm:w-80">
+        <ProgressBar value={totals.percent} label="Overall admission progress" className="h-1.5 flex-1" />
+        <p className="tabular shrink-0 text-[13px] text-ink-2" aria-live="polite">
+          <span className="text-[17px] font-bold tracking-[-0.02em] text-ink">{totals.done}</span><span className="text-ink-4">/{totals.total}</span>
+          <span className={cn("ml-2 rounded-full px-2 py-0.5 text-[12px] font-semibold", totals.total && totals.done >= totals.total ? "bg-emerald-50 text-emerald-700" : "bg-blue-50 text-blue-700")}>{totals.percent}%</span>
+        </p>
+      </div>
+    </section>
+
+    {!activated && <section role="status" className="flex flex-wrap items-center gap-3 rounded-2xl bg-amber-50 px-5 py-3.5 ring-1 ring-amber-200/70">
+      <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-amber-100 text-amber-700"><Lock className="size-4" /></span>
+      <div className="min-w-0 flex-1">
+        <p className="text-[13.5px] font-semibold text-ink">Pending Activation</p>
+        <p className="text-[12.5px] text-ink-2">Verify the Admission Fee to complete Enrollment Activation. Documents can be uploaded to any step after that.</p>
+      </div>
+      <button type="button" onClick={() => actions.showPayments("ADMISSION_FEE")} className="inline-flex h-8 items-center gap-1 rounded-full bg-white px-3 text-[12.5px] font-semibold text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100 [&_svg]:size-3.5">Open Payments <ArrowRight /></button>
+    </section>}
+
+    {stages.map(stage => {
+      const mine = steps.filter(step => step.stage_number === stage.stage_number);
+      if (!mine.length) return null;
+      const done = mine.filter(step => step.status === "completed").length;
+      const [tone, label] = stageState(stage, mine, activated);
+      return <section key={stage.stage_number} id={`stage-${stage.stage_number}`} aria-labelledby={`stage-${stage.stage_number}-title`} className={cn(bento, "scroll-mt-4 p-4")}>
+        <header className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+          <span className="figure grid size-8 shrink-0 place-items-center rounded-lg bg-blue-50 text-[12.5px] font-semibold text-blue-600">{stageLabel(stage.stage_number)}</span>
+          <h3 id={`stage-${stage.stage_number}-title`} className="min-w-0 flex-1 truncate text-[14.5px] font-semibold text-ink">{stage.full_name}</h3>
+          <span className="tabular text-[12px] text-ink-3"><span className="font-semibold text-ink">{done}/{mine.length}</span> steps</span>
+          <ProgressBar value={mine.length ? 100 * done / mine.length : 0} label={`${stage.full_name} progress`} className="w-20" />
+          <StatusBadge size="xs" tone={tone} label={label} className="rounded-full border-0" />
+        </header>
+        <ol className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {mine.map(step => <li key={step.step_item_id} className="min-w-0"><StepCard step={step} items={data.dmsItems} onOpen={() => actions.openStep(step.step_item_id)} /></li>)}
+        </ol>
+      </section>;
+    })}
+
+    <StepDrawer step={open} total={steps.length} onClose={actions.closeStep} />
+  </div>;
+}
+
+/** Every document slot of one step, using the shared uploader (progress, Retry, immediate file display). */
+function StepDrawer({ step, total, onClose }: { step: NumberedStep | null; total: number; onClose: () => void }) {
+  const { data } = useCockpit();
+  const items = data.dmsItems.filter(item => !item.is_archived);
+  const root = step ? items.find(item => item.id === step.step_item_id) : undefined;
+  const tree = step ? stepItems(data.dmsItems, step.step_item_id) : [];
+  // Marksheet apostilles belong with the visa documents (the step holding Name Diversion), as before 031.
+  const withApostilles = tree.some(item => item.special_kind === "name_diversion");
+  const stage = step ? data.admissionStages.find(s => s.stage_number === step.stage_number) : undefined;
+  return <SlideOverDrawer open={Boolean(step && root)} onClose={onClose} width="lg"
+    title={step ? <span className="flex min-w-0 items-center gap-2"><span className="figure rounded-md bg-blue-50 px-1.5 py-0.5 text-[12px] font-semibold text-blue-700">{stageLabel(step.number)}</span><span className="truncate">{step.title}</span></span> : ""}
+    description={step ? <>Step {stageLabel(step.number)} of {total} · Stage {stageLabel(step.stage_number)} {stage?.full_name ?? ""} · {stepStatusLabel[step.status]}{step.required_items ? ` · ${step.completed_items}/${step.required_items} complete` : ""}</> : undefined}>
+    {step && root && <div className="space-y-3">
+      {!data.admissionProgress.activated && <p className="rounded-xl bg-amber-50 px-3.5 py-2.5 text-[12.5px] text-amber-800 ring-1 ring-amber-200/70">Pending Activation: uploads open once the Admission Fee is verified.</p>}
+      {/* 032: compact document slots so 6–8 documents fit without scrolling; progress / Retry stay inline. */}
+      <ul className="space-y-1.5">
+        {root.is_folder
+          ? <CompactChecklist items={items} parent={root.id} />
+          : <CompactChecklist items={[{ ...root, parent_item_id: null }]} />}
+        {withApostilles && data.visaApostilles.map(slot => <li key={slot.grade} className="list-none overflow-hidden rounded-xl border border-slate-200/80 bg-white"><ul><MarksheetApostille slot={slot} /></ul></li>)}
+      </ul>
+      <p className="text-[11.5px] text-ink-3">Files are stored once and also listed in Documents. PDF, JPG, PNG or WebP · up to 15 MB each.</p>
+    </div>}
+  </SlideOverDrawer>;
+}

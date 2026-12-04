@@ -1,0 +1,40 @@
+@AGENTS.md
+
+# Travco Ops Portal — Internal Admission Processing CRM
+Internal CRM tracking MBBS students (Georgia, Russia) from admission fee → interviews → onboarding → clearance → visa → departure.
+**UI/UX quality is priority #1. Workflow guardrail correctness is non-negotiable.**
+
+> **No RBAC / No Role Restrictions:** Every authenticated user has full access to all CRM features, including deleting students, managing payments/documents, and editing settings. Never add role-based or ownership-based access checks; require authentication (`auth.uid() IS NOT NULL`) only.
+Full details (migrations 001–036, UI standard, per-feature rules): `docs/reference.md` — read the relevant section on demand, don't preload.
+
+## Stack
+Next.js 16.4 App Router (Turbopack), React 19, strict TS, Tailwind v4 (tokens in `src/app/globals.css` `@theme`), Supabase (Postgres/Auth/Storage via `@supabase/ssr`), zod v4, lucide-react, sonner, cmdk, `cn()` (clsx+tailwind-merge).
+`cacheComponents` is OFF deliberately (session-scoped routes); use `loading.tsx` for skeletons.
+
+## Commands (all must pass before reporting done)
+`npm run dev` · `npm run build` · `npm run lint` · `npx tsc --noEmit` · `npm run test:db` (PGlite; applies ALL migrations)
+- Restart dev server after editing `@theme` in globals.css. Env: copy `.env.example` → `.env.local`; `NEXT_PUBLIC_*` inlined at build.
+
+## Architecture rules
+- Templates (countries, workflows, document/fee templates, universities) are snapshotted per student on insert (DB triggers). Editing a template never changes existing students. Cross-reference by stable **codes**, not ids. Never hardcode step codes in UI; use milestones.
+- **All workflow/ledger mutations go through SECURITY DEFINER Postgres RPCs**, wrapped by `src/lib/workflow-engine.ts` (the ONLY mutation path: Zod → staff check → RPC with the user-scoped client → `EngineResult<T>`). Clients are SELECT-only on snapshot tables. Never call RPCs with the admin client on behalf of a user.
+- Guardrail errors: SQLSTATE `P0001` + machine code in `HINT` (`GATE0_LOCKED`, `STEP_LOCKED`, `PAYMENT_REQUIRED`, `FORBIDDEN`…).
+- Server Actions (`src/app/actions/`) stay thin: parse FormData → engine → revalidate → return result.
+- KPIs/queues read from the same RPCs/views (`get_operations_dashboard`, `v_student_overview`, `get_student_gatekeeper_summary`, `get_student_dms`) — never recompute state separately.
+- Migrations: `supabase/migrations/NNN_name.sql`, forward-only, never edit applied ones; update `src/types/database.ts` with each; extend `supabase/tests/workflow.test.mjs`.
+- Auth: `src/proxy.ts` (Next 16 replaces middleware), `getStaffContext()`/`requireStaff()` in `src/lib/auth.ts`; clients in `src/lib/supabase/{client,server,admin}.ts` (admin = service role, system jobs only).
+
+## Business rules (DB-enforced; keep UI consistent)
+- Migration 026: `is_staff()`, `can_manage_payments()`, `can_manage_visa()`, `can_delete_students()` all resolve to `auth.uid() is not null`. `src/lib/permissions.ts` helpers always return true. Finance-queue verify/reject/edit/delete and visa stages are open to everyone signed in.
+- Gate 0: Admission Fee (₹50,000) must be verified before stages/documents unlock. Six fixed numbered stages, sequential.
+- Payments: six categories, confirmed on save from the Payments tab; Finance-queue actions are open to every authenticated user (026).
+- 032: layouts (`dms_layouts`, `dms_layout_stages.stage_kind`, `payment_layout_categories`) separate countries — Georgia `georgia_v2` (22/21 steps), Russia `russia_v1` (5 stages / 11 steps, mixed INR/USD Second Instalment). Use `isStepLayout`/`visaStages`/`departureStage`/`paymentPlan`; never hardcode a layout or stage number.
+- 025: per-university exceptions (`universities.excluded_doc_codes` / `excluded_payment_categories`, snapshotted onto `students`) — never clone the workflow. DTMU/TSMU/TMA skip EQE Application (EQE Document applies to all, 032) + Second Instalment; TSMU Admission Fee ₹75,000 (always read the fee, never hardcode). Georgia order via `display_order`. `delete_student_permanently` (any authenticated user; TRV-code confirm dialog stays) returns storage paths; `deleteStudentAction` purges them after commit.
+- Storage is private; use 60-second signed URLs. Dates render in Asia/Kolkata via `src/lib/utils.ts`.
+
+## Conventions
+- Next 16: don't use `PageProps`/`LayoutProps` globals; type `params`/`searchParams` as Promises. Read `node_modules/next/dist/docs/` first.
+- Never export helpers used by Server Components from a `"use client"` module. PascalCase components, kebab-case filenames.
+- UI copy: "Enrollment Activation / Pending Activation" (keep internal keys `GATE0_*`, `gate0_pending`). Status pills via `<StatusBadge>`.
+- UI identity: dark `bg-rail` sidebar, `bg-canvas` background, white `shadow-card` cards, accent #2563EB, Plus Jakarta Sans + JetBrains Mono `.figure` for money/IDs. Verify layouts at 1280 and 1440; never clip silently.
+- Layout: routes in `src/app/(portal)/`, engine/loaders in `src/lib/`, UI in `src/components/{ui,shell,dashboard,students,cockpit,dms}/`.
