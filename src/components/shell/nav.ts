@@ -1,5 +1,6 @@
 import {
   ArrowLeftRight,
+  Sheet,
   GraduationCap,
   LayoutDashboard,
   Settings2,
@@ -16,6 +17,8 @@ export type NavItem = {
   icon: LucideIcon;
   keywords?: string[];
   count?: keyof NavCounts;
+  /** Nested sub-pages, shown under the item while its section is open. */
+  children?: NavItem[];
 };
 export type NavGroup = { label: string; items: NavItem[] };
 
@@ -26,7 +29,11 @@ export const NAV_GROUPS: NavGroup[] = [
       { href: "/", label: "Command Center", icon: LayoutDashboard, keywords: ["home", "dashboard", "overview"] },
       { href: "/students", label: "Students", icon: GraduationCap, keywords: ["admissions", "pipeline", "management"] },
       { href: "/visa", label: "Visa Management", icon: Stamp, keywords: ["visa", "embassy", "application", "approval", "documents", "journey"] },
-      { href: "/finance", label: "Finance", icon: Wallet, count: "payments", keywords: ["payments", "fees", "verify", "receipts", "collections"] },
+      { href: "/finance", label: "Finance", icon: Wallet, count: "payments", keywords: ["payments", "fees", "verify", "receipts", "collections"],
+        children: [
+          { href: "/finance/master", label: "Finance Master", icon: Sheet, keywords: ["master sheet", "apf", "instalment", "second instalment", "hostel", "trc", "documentation", "personal expenses", "fee register"] },
+        ],
+      },
       { href: "/refunds", label: "Refunds", icon: Undo2, count: "refunds" },
       { href: "/forex", label: "Forex Calculator", icon: ArrowLeftRight, keywords: ["currency", "exchange", "rate", "fx", "convert", "usd", "inr"] },
     ],
@@ -54,10 +61,14 @@ export function isActiveItem(item: NavItem, pathname: string) {
   return pathname === item.href || pathname.startsWith(`${item.href}/`);
 }
 
+/** Every navigable page (parents, then their sub-pages) — for the command palette. */
+export const flatNavItems = (items: NavItem[]): NavItem[] => items.flatMap((item) => [item, ...(item.children ?? [])]);
+
 /** Contextual breadcrumb for the command bar. */
 export function crumbsFor(pathname: string): { label: string; href?: string }[] {
   if (pathname === "/visa") return [{ label: "Visa Management" }];
   if (pathname === "/finance") return [{ label: "Finance" }];
+  if (pathname === "/finance/master") return [{ label: "Finance", href: "/finance" }, { label: "Finance Master" }];
   if (pathname === "/refunds") return [{ label: "Refunds" }];
   if (pathname === "/forex") return [{ label: "Forex Calculator" }];
   if (pathname.startsWith("/settings")) return [{ label: "Settings & Fees" }];

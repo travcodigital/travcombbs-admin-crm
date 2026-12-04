@@ -25,7 +25,7 @@ import { purgeStorageObjects } from "@/lib/storage-purge";
 // Thin Server Actions: validation, authorization and auditing live in the engine + DB.
 const refresh = () => {
   revalidatePath("/");
-  revalidatePath("/finance");
+  revalidatePath("/finance", "layout"); // /finance and /finance/master
   revalidatePath("/students", "layout");
 };
 

@@ -27,11 +27,12 @@ function NavLink({ item, collapsible, onNavigate }: { item: NavItem; collapsible
   const c = (cls: string) => (collapsible ? cls : "");
 
   return (
-    <li className="group/nav relative">
+    <li>
+      <div className="group/nav relative">
       <Link
         href={item.href}
         onClick={onNavigate}
-        aria-current={active ? "page" : undefined}
+        aria-current={active && !item.children?.some((child) => isActiveItem(child, pathname)) ? "page" : undefined}
         aria-label={item.label}
         className={cn(
           "relative flex h-10 items-center gap-3 rounded-lg px-3 text-[13.5px] font-medium transition-all duration-200",
@@ -65,6 +66,51 @@ function NavLink({ item, collapsible, onNavigate }: { item: NavItem; collapsible
         >
           {item.label}
           {count > 0 ? <span className="tabular ml-1.5 text-indigo-300">{count}</span> : null}
+        </span>
+      ) : null}
+      </div>
+      {item.children?.length && active ? (
+        <ul className={cn("mt-1 space-y-0.5 pl-[22px]", c("rail-collapsed:mt-1.5 rail-collapsed:pl-0"))}>
+          {item.children.map((child) => (
+            <SubNavLink key={child.href} item={child} collapsible={collapsible} onNavigate={onNavigate} />
+          ))}
+        </ul>
+      ) : null}
+    </li>
+  );
+}
+
+/** Nested sub-page under an open section: a hairline tree rail when expanded, a compact icon when collapsed. */
+function SubNavLink({ item, collapsible, onNavigate }: { item: NavItem; collapsible: boolean; onNavigate?: () => void }) {
+  const pathname = usePathname();
+  const active = isActiveItem(item, pathname);
+  const Icon = item.icon;
+  const c = (cls: string) => (collapsible ? cls : "");
+  return (
+    <li className="group/sub relative">
+      <span aria-hidden className={cn("absolute bottom-0 left-0 top-0 w-px bg-white/10", c("rail-collapsed:hidden"))} />
+      <Link
+        href={item.href}
+        onClick={onNavigate}
+        aria-current={active ? "page" : undefined}
+        aria-label={item.label}
+        className={cn(
+          "relative ml-3 flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] font-medium transition-colors duration-200",
+          active ? "bg-white/[0.07] text-white" : "text-slate-400 hover:bg-white/[0.05] hover:text-white",
+          c("rail-collapsed:mx-auto rail-collapsed:size-9 rail-collapsed:justify-center rail-collapsed:gap-0 rail-collapsed:rounded-lg rail-collapsed:px-0"),
+          active && c("rail-collapsed:bg-white/[0.12] rail-collapsed:ring-1 rail-collapsed:ring-indigo-400/40"),
+        )}
+      >
+        {active ? <span aria-hidden className={cn("absolute -left-3 top-1/2 h-4 w-px -translate-y-1/2 bg-indigo-400", c("rail-collapsed:hidden"))} /> : null}
+        <Icon className={cn("size-[15px] shrink-0", active ? "text-indigo-300" : "text-slate-500 group-hover/sub:text-white")} strokeWidth={1.9} />
+        <span className={cn("min-w-0 flex-1 max-w-[150px] opacity-100", FADE, c("rail-collapsed:max-w-0 rail-collapsed:flex-none rail-collapsed:opacity-0"))}>{item.label}</span>
+      </Link>
+      {collapsible ? (
+        <span
+          role="tooltip"
+          className="pointer-events-none absolute left-full top-1/2 z-50 ml-4 hidden -translate-y-1/2 whitespace-nowrap rounded-lg border border-white/10 bg-[#0B0F1A] px-2.5 py-1.5 text-[12px] font-medium text-white opacity-0 shadow-xl transition-opacity duration-150 rail-collapsed:block group-hover/sub:opacity-100"
+        >
+          {item.label}
         </span>
       ) : null}
     </li>

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Command } from "cmdk";
 import { LogOut, Search, Users } from "lucide-react";
 import { signOut } from "@/app/actions/auth";
-import { NAV_GROUPS } from "./nav";
+import { NAV_GROUPS, flatNavItems } from "./nav";
 import { createClient } from "@/lib/supabase/client";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useShell } from "./shell-context";
@@ -48,7 +48,7 @@ export function CommandPalette() {
     setQuery("");
     startTransition(() => router.push(href));
   };
-  const nav = NAV_GROUPS.flatMap((g) => g.items);
+  const nav = NAV_GROUPS.flatMap((g) => flatNavItems(g.items));
 
 
   return (

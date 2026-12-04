@@ -6,7 +6,7 @@ import { deleteStudentPayment, recordAdmissionPayment, logCombinedPayment, logSt
 // Thin wrappers: validation, role checks and auditing live in the engine + database.
 const refresh = () => {
   revalidatePath("/");
-  revalidatePath("/finance");
+  revalidatePath("/finance", "layout"); // /finance and /finance/master
   revalidatePath("/students", "layout");
 };
 const wrap = <A, R extends { ok: boolean }>(fn: (a: A) => Promise<R>) => async (a: A) => {
