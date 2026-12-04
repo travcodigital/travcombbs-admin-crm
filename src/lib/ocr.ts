@@ -5,6 +5,7 @@ import {
   FLIGHT_FIELD_KEYS, MAX_SEGMENTS, SEGMENT_KEYS, summaryFromSegments, VISA_ENTRIES, VISA_FIELD_KEYS,
   type FlightSegment, type FlightTicketFields, type TravelDocType,
 } from "@/lib/travel-docs";
+import { cleanNeetValue, NEET_FIELD_KEYS, neetReviewFields, type NeetConfidence, type NeetFieldKey, type NeetFields } from "@/lib/neet";
 
 /**
  * 033: structured extraction of flight tickets and visas with Gemini (@google/genai).
@@ -12,6 +13,8 @@ import {
  * and the prompt forbids guessing. The answer is then normalised here (dates validated, codes upper-cased),
  * so nothing malformed reaches the database.
  * 034: flight tickets also return every leg in `segments` (chronological); the summary fields are derived from them.
+ * 038: NEET scorecards (extractNeetScorecard) return five fields, each with a confidence; unread / low-confidence fields
+ * come back null or flagged for review — nothing is ever guessed.
  */
 
 export const OCR_TIMEOUT_MS = 30_000;
@@ -207,8 +210,8 @@ export function ocrModel() {
   return process.env.GEMINI_OCR_MODEL || "gemini-2.5-flash";
 }
 
-/** Calls Gemini with the file inline. Resolves with normalised fields + the raw JSON; rejects with OcrError. */
-export async function extractDocument(docType: TravelDocType, bytes: ArrayBuffer, mimeType: string) {
+/** Calls Gemini with the file inline and answers the parsed JSON; rejects with OcrError. */
+async function generateJson(bytes: ArrayBuffer, mimeType: string, prompt: string, schema: object) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new OcrError("Automatic reading is not configured (GEMINI_API_KEY is missing). Enter the details manually.", "unavailable");
   const model = ocrModel();
@@ -221,12 +224,12 @@ export async function extractDocument(docType: TravelDocType, bytes: ArrayBuffer
       model,
       contents: [{ role: "user", parts: [
         { inlineData: { mimeType, data: Buffer.from(bytes).toString("base64") } },
-        { text: PROMPT[docType] },
+        { text: prompt },
       ] }],
       config: {
         temperature: 0,
         responseMimeType: "application/json",
-        responseJsonSchema: docType === "flight_ticket" ? FLIGHT_SCHEMA : VISA_SCHEMA,
+        responseJsonSchema: schema,
         abortSignal: controller.signal,
         httpOptions: { timeout: OCR_TIMEOUT_MS },
       },
@@ -243,14 +246,82 @@ export async function extractDocument(docType: TravelDocType, bytes: ArrayBuffer
     clearTimeout(timer);
   }
 
-  let raw: unknown;
   try {
-    raw = JSON.parse(text ?? "");
+    return { model, raw: JSON.parse(text ?? "") as unknown };
   } catch {
     throw new OcrError("The document could not be read. Check that the scan is clear, or enter the details manually.", "unreadable");
   }
+}
+
+/** Calls Gemini with the file inline. Resolves with normalised fields + the raw JSON; rejects with OcrError. */
+export async function extractDocument(docType: TravelDocType, bytes: ArrayBuffer, mimeType: string) {
+  const { model, raw } = await generateJson(bytes, mimeType, PROMPT[docType], docType === "flight_ticket" ? FLIGHT_SCHEMA : VISA_SCHEMA);
   const fields = normaliseFields(docType, raw);
   const found = Object.values(fields).filter((v) => (Array.isArray(v) ? v.length > 0 : Boolean(v))).length;
   if (found === 0) throw new OcrError("No details could be read — the scan may be blurry or not a " + (docType === "visa" ? "visa" : "flight ticket") + ". Enter the details manually or upload a clearer copy.", "unreadable");
   return { fields, raw: { model, extracted_at: new Date().toISOString(), response: raw as object }, found };
+}
+
+// ---------------------------------------------------------------- 038: NEET scorecards
+const neetValue = (description: string) => ({
+  type: "object",
+  properties: {
+    value: str(description),
+    confidence: { type: "number", description: "0 to 1: how sure you are that `value` is exactly what is printed. Below 0.85 if any character is unclear. 0 when value is null." },
+  },
+  required: ["value", "confidence"],
+  additionalProperties: false,
+});
+
+const NEET_SCHEMA = {
+  type: "object",
+  properties: {
+    is_neet_scorecard: { type: "boolean", description: "true only if this is an NTA NEET (UG) scorecard / result document." },
+    candidate_number: neetValue("NEET Roll Number / Candidate Number exactly as printed (digits only, no spaces)."),
+    application_number: neetValue("Application Number exactly as printed (digits only, no spaces)."),
+    total_marks_obtained: neetValue("Total marks obtained as printed, e.g. '540' or '540 / 720' (the TOTAL, not a subject score, not a percentile)."),
+    all_india_rank: neetValue("NEET All India Rank (AIR) as printed, digits only. Not a category rank, not a percentile."),
+    category: neetValue("Candidate category as printed, e.g. General, UR, OBC-NCL, SC, ST, EWS (include -PwD if printed)."),
+  },
+  required: ["is_neet_scorecard", ...NEET_FIELD_KEYS],
+  additionalProperties: false,
+} as const;
+
+const NEET_PROMPT =
+  "You read Indian NEET (UG) scorecards issued by the National Testing Agency for a student admissions office. Extract the five " +
+  "fields of the schema. Use only what is visibly printed on the document. If a value is missing, cut off, illegible or ambiguous, " +
+  "return null for it with confidence 0. Never guess, infer, compute or invent values — in particular never compute the total from " +
+  "subject marks and never use the category rank or the percentile as the All India Rank. Give each value an honest confidence " +
+  "between 0 and 1.";
+
+export type NeetExtraction = { fields: NeetFields; confidence: NeetConfidence; review: NeetFieldKey[]; raw: object };
+
+/** Normalised NEET fields: a value that is not shaped like the field (or was read with confidence 0) is dropped, never fixed up. */
+export function normaliseNeet(raw: unknown): { fields: NeetFields; confidence: NeetConfidence } {
+  const source = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const fields = {} as NeetFields;
+  const confidence: NeetConfidence = {};
+  for (const key of NEET_FIELD_KEYS) {
+    const item = (source[key] && typeof source[key] === "object" ? source[key] : {}) as { value?: unknown; confidence?: unknown };
+    const score = typeof item.confidence === "number" && Number.isFinite(item.confidence) ? Math.min(1, Math.max(0, item.confidence)) : 0;
+    const value = score > 0 ? cleanNeetValue(key, item.value) : null;
+    fields[key] = value;
+    confidence[key] = value ? Math.round(score * 100) / 100 : null;
+  }
+  return { fields, confidence };
+}
+
+/** Reads a NEET scorecard. Rejects with OcrError when nothing usable was read or the file is not a scorecard. */
+export async function extractNeetScorecard(bytes: ArrayBuffer, mimeType: string): Promise<NeetExtraction> {
+  const { model, raw } = await generateJson(bytes, mimeType, NEET_PROMPT, NEET_SCHEMA);
+  const { fields, confidence } = normaliseNeet(raw);
+  const found = NEET_FIELD_KEYS.filter((k) => fields[k]).length;
+  const isScorecard = (raw as { is_neet_scorecard?: unknown } | null)?.is_neet_scorecard;
+  if (found === 0) {
+    throw new OcrError(isScorecard === false
+      ? "This file does not look like a NEET scorecard. Check the file, or enter the details manually."
+      : "No details could be read — the scan may be blurry. Enter the details manually or upload a clearer copy.", "unreadable");
+  }
+  return { fields, confidence, review: neetReviewFields(fields, confidence),
+    raw: { model, extracted_at: new Date().toISOString(), response: raw as object } };
 }

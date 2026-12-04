@@ -53,6 +53,9 @@ export type CockpitData = {
   /** 033: current flight-ticket / visa OCR records (older uploads stay as history). */
   flightTicket: import("./travel-docs").FlightTicket | null;
   visaRecord: import("./travel-docs").VisaRecord | null;
+  /** 038: current NEET record (null until a scorecard is saved) and its upload / replace / edit history, newest first. */
+  neetRecord: import("./neet").NeetRecord | null;
+  neetHistory: import("./neet").NeetHistoryEntry[];
 };
 
 /** The raw OCR payload stays on the server. */
@@ -79,11 +82,13 @@ export async function loadCockpit(studentId: string): Promise<CockpitData | null
   ]);
   if (!student.data || !overview.data) return null;
 
-  const [{ data: workflow }, { data: uni }, { data: ticket }, { data: visa }] = await Promise.all([
+  const [{ data: workflow }, { data: uni }, { data: ticket }, { data: visa }, { data: neet }, { data: neetHistory }] = await Promise.all([
     supabase.from("workflow_templates").select("name").eq("id", student.data.workflow_template_id).maybeSingle(),
     supabase.from("v_university_catalog").select("country_code").eq("id", student.data.university_id).maybeSingle(),
     supabase.from("student_flight_tickets").select("*").eq("student_id", studentId).eq("is_current", true).maybeSingle(),
     supabase.from("student_visa_records").select("*").eq("student_id", studentId).eq("is_current", true).maybeSingle(),
+    supabase.from("student_neet_records").select("*").eq("student_id", studentId).maybeSingle(),
+    supabase.from("student_neet_history").select("*").eq("student_id", studentId).order("created_at", { ascending: false }).limit(100),
   ]);
   const now = new Date();
 
@@ -127,5 +132,7 @@ export async function loadCockpit(studentId: string): Promise<CockpitData | null
     countryCode: uni?.country_code ?? null,
     flightTicket: ticket ? withoutRaw(ticket) : null,
     visaRecord: visa ? withoutRaw(visa) : null,
+    neetRecord: neet ? withoutRaw(neet) : null,
+    neetHistory: neetHistory ?? [],
   };
 }

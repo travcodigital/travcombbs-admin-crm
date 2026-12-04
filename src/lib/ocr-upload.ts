@@ -3,6 +3,7 @@
 import { prepareFile, putObject, UploadError, uuid } from "@/lib/dms-upload";
 import { safeFileName } from "@/lib/uploads";
 import type { TravelDocRecord, TravelDocType } from "@/lib/travel-docs";
+import type { NeetConfidence, NeetFieldKey, NeetFields } from "@/lib/neet";
 
 /**
  * 033 ticket / visa upload, same pattern as DMS files:
@@ -14,7 +15,7 @@ const EXTRACT_MS = 45_000; // server allows 30 s for the model; the rest covers 
 export type ScanTarget = { path: string; name: string; mime: string };
 export type ScanResult<T extends TravelDocType> = { record: TravelDocRecord<T>; warning: string | null };
 
-export function ocrPath(studentId: string, docType: TravelDocType, file: File) {
+export function ocrPath(studentId: string, docType: TravelDocType | "neet_scorecard", file: File) {
   return `ocr/${studentId}/${docType}/${uuid()}-${safeFileName(file.name)}`;
 }
 
@@ -67,4 +68,41 @@ export async function archiveScan(studentId: string, docType: TravelDocType): Pr
   const body = await response.json().catch(() => null) as { ok: true } | { ok: false; error: { code: string; message: string } } | null;
   if (!body) throw new UploadError(`Removing the document failed (${response.status}). Retry.`, "registering");
   if (!body.ok) throw new UploadError(body.error.message, "registering");
+}
+
+// ---------------------------------------------------------------- 038: NEET scorecards
+export type NeetScanTarget = ScanTarget & { size: number };
+export type NeetScan = { fields: NeetFields; confidence: NeetConfidence; review: NeetFieldKey[]; warning: string | null };
+
+/** Browser → private bucket at ocr/<student>/neet_scorecard/<uuid>-<name>. Nothing is recorded until the reviewed values are saved. */
+export async function uploadNeetScorecard(studentId: string, file: File, opts: { onProgress?: (f: number) => void; signal?: AbortSignal } = {}): Promise<NeetScanTarget> {
+  const path = ocrPath(studentId, "neet_scorecard", file);
+  await putObject(path, file, opts);
+  return { path, name: file.name, mime: file.type, size: file.size };
+}
+
+/** POST /api/ocr/extract (docType neet_scorecard) → OCR values to review. A failed read still resolves, with a warning and empty fields. */
+export async function extractNeetScan(studentId: string, target: NeetScanTarget, signal?: AbortSignal): Promise<NeetScan> {
+  const timeout = new AbortController();
+  const timer = setTimeout(() => timeout.abort(), EXTRACT_MS);
+  const abort = () => timeout.abort();
+  signal?.addEventListener("abort", abort);
+  try {
+    const response = await fetch("/api/ocr/extract", {
+      method: "POST", headers: { "content-type": "application/json" }, cache: "no-store", redirect: "manual", signal: timeout.signal,
+      body: JSON.stringify({ studentId, docType: "neet_scorecard", storagePath: target.path, mimeType: target.mime }),
+    });
+    if (response.type === "opaqueredirect" || response.status === 401) throw new UploadError("Your session has expired. Sign in again, then retry.", "registering", false);
+    const body = await response.json().catch(() => null) as { ok: true; data: NeetScan } | { ok: false; error: { code: string; message: string } } | null;
+    if (!body) throw new UploadError(`Reading the scorecard failed (${response.status}). Retry.`, "registering");
+    if (!body.ok) throw new UploadError(body.error.message, "registering", body.error.code !== "VALIDATION_FAILED");
+    return body.data;
+  } catch (cause) {
+    if (cause instanceof UploadError) throw cause;
+    if (timeout.signal.aborted) throw new UploadError(signal?.aborted ? "Scan cancelled." : "Reading the scorecard timed out. Retry — the file is already uploaded.", "registering");
+    throw new UploadError("Network error while reading the scorecard. Retry — the file is already uploaded.", "registering");
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", abort);
+  }
 }

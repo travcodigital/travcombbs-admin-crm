@@ -558,6 +558,10 @@ export type Database = {
       // save_travel_document_ocr and update_travel_document).
       student_flight_tickets: Table<import("@/lib/travel-docs").FlightTicketRow, never, never>;
       student_visa_records: Table<import("@/lib/travel-docs").VisaRecordRow, never, never>;
+      // 038: NEET scorecard record (one per student) + immutable upload / replace / edit history (written by
+      // save_neet_scorecard and update_neet_record only).
+      student_neet_records: Table<import("@/lib/neet").NeetRecordRow, never, never>;
+      student_neet_history: Table<import("@/lib/neet").NeetHistoryEntry, never, never>;
       // 032: layout registry, per-layout stage lists and Payments-tab configuration (read-only for clients).
       dms_layouts: Table<{ code: import("@/lib/dms").DmsLayout; name: string; is_step_layout: boolean; created_at: string }, never, never>;
       dms_layout_stages: Table<{ layout: import("@/lib/dms").DmsLayout; stage_number: number; short_name: string; full_name: string; stage_kind: import("@/lib/dms").StageKind | null }, never, never>;
@@ -611,6 +615,9 @@ export type Database = {
       update_travel_document: { Args: { p_doc_type:import("@/lib/travel-docs").TravelDocType; p_record:string; p_fields:Json }; Returns:Json };
       /** 035: soft-archives the current ticket / visa (is_current = false, file kept, activity logged). Idempotent. */
       archive_travel_document: { Args: { p_student_id:string; p_doc_type:import("@/lib/travel-docs").TravelDocType }; Returns:Json };
+      /** 038: returns the saved NeetRecord as JSON. */
+      save_neet_scorecard: { Args: { p_student:string; p_path:string; p_name:string; p_mime:string; p_size:number|null; p_fields:Json; p_confidence?:Json|null; p_raw?:Json|null }; Returns:Json };
+      update_neet_record: { Args: { p_student:string; p_fields:Json }; Returns:Json };
       can_delete_students: { Args: Record<PropertyKey, never>; Returns:boolean };
       set_usd_to_inr_rate: { Args: { p_rate:number }; Returns:number };
       can_manage_payments: { Args: Record<PropertyKey, never>; Returns:boolean };

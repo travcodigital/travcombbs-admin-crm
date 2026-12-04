@@ -59,6 +59,9 @@ function describe(a: ActivityLogRow): string {
     case "visa.document_scanned": return d.status === "extracted" ? `Visa read by OCR (${str("fields")} fields)` : d.status === "manual" ? "Visa saved for manual entry (OCR unavailable)" : "Visa OCR failed — details to be entered manually";
     case "visa.document_updated": return `Visa details edited (${Array.isArray(d.fields) ? (d.fields as string[]).map((f) => humanize(f).toLowerCase()).join(", ") : "fields"})`;
     case "visa.document_removed": return `Removed current visa record${str("file") ? ` (${str("file")})` : ""}`;
+    case "neet.scorecard_uploaded": return `NEET scorecard uploaded ${str("file")}`;
+    case "neet.scorecard_replaced": return `NEET scorecard replaced with ${str("file")}${str("previous_file") ? ` (was ${str("previous_file")})` : ""}`;
+    case "neet.record_updated": return `NEET details edited (${Array.isArray(d.fields) ? (d.fields as string[]).map((f) => humanize(f).toLowerCase()).join(", ") : "fields"})`;
     case "guardrail.blocked": return `Blocked: ${activationMessage(str("message"))}`;
     default: return humanize(a.action.replace(".", " "));
   }

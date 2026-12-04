@@ -1,5 +1,5 @@
 // Plain (server + client) module: tab ids for the cockpit `?tab=` param.
-export type CockpitTab = "overview" | "stages" | "payments" | "documents" | "visa" | "travel" | "activity" | "settings";
+export type CockpitTab = "overview" | "stages" | "payments" | "documents" | "visa" | "travel" | "activity" | "neet" | "settings";
 export const COCKPIT_TABS: { value: CockpitTab; label: string }[] = [
   { value: "overview", label: "Overview" },
   { value: "stages", label: "Stages" },
@@ -8,6 +8,7 @@ export const COCKPIT_TABS: { value: CockpitTab; label: string }[] = [
   { value: "visa", label: "Visa" },
   { value: "travel", label: "Travel" },
   { value: "activity", label: "Activity" },
+  { value: "neet", label: "NEET" },
   { value: "settings", label: "Settings" },
 ];
 export function isCockpitTab(v: unknown): v is CockpitTab {

@@ -19,6 +19,7 @@ import { UploadProvider } from "@/components/dms/upload-manager";
 import { DocumentRepository } from "@/components/dms/repository";
 import { ActivityTab, SettingsTab } from "./tab-misc";
 import { TravelTab } from "./tab-travel";
+import { NeetTab } from "./tab-neet";
 import { VisaTab } from "./tab-visa";
 import { OverviewTab } from "./tab-overview";
 import { PaymentsTab } from "./tab-payments";
@@ -161,9 +162,10 @@ export function StudentCockpit({ data, viewer, initialTab }: { data: CockpitData
           {tab === "stages" ? <StagesTab /> : null}
           {tab === "payments" ? <PaymentsTab /> : null}
           {tab === "documents" ? <DocumentRepository /> : null}
-          {tab === "activity" ? <ActivityTab /> : null}
           {tab === "visa" ? <VisaTab /> : null}
           {tab === "travel" ? <TravelTab /> : null}
+          {tab === "activity" ? <ActivityTab /> : null}
+          {tab === "neet" ? <NeetTab /> : null}
           {tab === "settings" ? <SettingsTab /> : null}
         </div>
       </div>

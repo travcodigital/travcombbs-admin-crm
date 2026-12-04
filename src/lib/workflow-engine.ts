@@ -26,6 +26,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import type { AppRole, Database, Json } from "@/types/database";
 import { PAYMENT_CATEGORY_KEYS, PAYMENT_GROUP_KEYS } from "@/lib/dms";
 import { MAX_SEGMENTS, VISA_ENTRIES, type TravelDocRecord, type TravelDocType } from "@/lib/travel-docs";
+import { NEET_FIELD_KEYS, NEET_FIELD_MAX, type NeetRecord } from "@/lib/neet";
 import { onboardStudentInput, optional, updateStudentInput, type OnboardStudentInput, type UpdateStudentInput } from "@/lib/schemas/student";
 
 // ---------------------------------------------------------------------------
@@ -1075,5 +1076,49 @@ export async function updateTravelDocument(input: UpdateTravelDocInput) {
     entity: (i) => ({ entityId: i.recordId }),
     execute: (sb, i) => sb.rpc("update_travel_document", { p_doc_type: i.docType, p_record: i.recordId, p_fields: i.fields as Json }),
     parse: (data) => parseTravelRecord(data),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 038: NEET scorecard records
+// ---------------------------------------------------------------------------
+const neetValue = z.string().trim().max(NEET_FIELD_MAX, `At most ${NEET_FIELD_MAX} characters.`).nullable().optional();
+const neetFieldsInput = z.object({
+  candidate_number: neetValue, application_number: neetValue, total_marks_obtained: neetValue, all_india_rank: neetValue, category: neetValue,
+}).strict();
+const neetConfidenceInput = z.partialRecord(z.enum(NEET_FIELD_KEYS), z.number().min(0).max(1).nullable());
+const neetRecordSchema = z.looseObject({ id: z.uuid(), student_id: z.uuid(), storage_path: z.string(), needs_review: z.boolean() });
+const parseNeetRecord = (data: unknown) => neetRecordSchema.parse(data) as unknown as NeetRecord;
+
+export const saveNeetScorecardInput = z.object({
+  studentId: z.uuid(),
+  storagePath: z.string().min(1).max(500),
+  fileName: z.string().trim().min(1).max(255),
+  mimeType: z.enum(["application/pdf", "image/jpeg", "image/png", "image/webp"], { error: "Only PDF, JPEG, PNG or WebP files are allowed." }),
+  fileSize: z.number().int().positive().max(15 * 1024 * 1024, "The scorecard must be 15 MB or smaller.").nullable().optional(),
+  fields: neetFieldsInput,
+  confidence: neetConfidenceInput.nullable().optional(),
+});
+export type SaveNeetScorecardInput = z.input<typeof saveNeetScorecardInput>;
+/** Stores a reviewed scorecard upload: first upload ('uploaded') or a replacement ('replaced'; the previous file stays in history). */
+export async function saveNeetScorecard(input: SaveNeetScorecardInput) {
+  return run({
+    operation: "save_neet_scorecard", schema: saveNeetScorecardInput, input, entityType: "student_neet_record",
+    entity: (i) => ({ studentId: i.studentId }),
+    execute: (sb, i) => sb.rpc("save_neet_scorecard", { p_student: i.studentId, p_path: i.storagePath, p_name: i.fileName, p_mime: i.mimeType,
+      p_size: i.fileSize ?? null, p_fields: i.fields as Json, p_confidence: (i.confidence ?? null) as Json }),
+    parse: parseNeetRecord,
+  });
+}
+
+export const updateNeetRecordInput = z.object({ studentId: z.uuid(), fields: neetFieldsInput });
+export type UpdateNeetRecordInput = z.input<typeof updateNeetRecordInput>;
+/** Staff edits of the five NEET fields; logs an 'edited' history entry only when something changed. */
+export async function updateNeetRecord(input: UpdateNeetRecordInput) {
+  return run({
+    operation: "update_neet_record", schema: updateNeetRecordInput, input, entityType: "student_neet_record",
+    entity: (i) => ({ studentId: i.studentId }),
+    execute: (sb, i) => sb.rpc("update_neet_record", { p_student: i.studentId, p_fields: i.fields as Json }),
+    parse: parseNeetRecord,
   });
 }

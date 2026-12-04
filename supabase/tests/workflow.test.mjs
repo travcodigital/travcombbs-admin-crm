@@ -2515,3 +2515,104 @@ ok('037: passport status edits stay audited', upd037[0]?.details.fields.includes
 await expectErr('037: an unknown passport status is still rejected','exec',"update students set passport_status='valid' where id=$1",[none037],'check constraint');
 for (const id of [pend037, appl037, renew037, none037]) await as('exec','select delete_student_permanently($1)',[id]);
 }
+
+// ---------------------------------------------------------------- 038 NEET scorecard records + history
+{
+const sql038 = readSql(laterMigrations.find(name => name.startsWith('038')));
+const snapshot038 = async () => JSON.stringify((await db.query(`select
+  (select count(*)::int from activity_logs) logs, (select count(*)::int from storage.objects) objects,
+  (select jsonb_agg(to_jsonb(s) order by s.id) from students s) students,
+  (select jsonb_agg(to_jsonb(v) order by v.id) from student_visa_records v) visas,
+  (select jsonb_agg(to_jsonb(t) order by t.id) from student_flight_tickets t) tickets`)).rows[0]);
+const before038 = await snapshot038();
+await db.exec(sql038);
+console.log('applied 038');
+ok('038: zero data loss (students, tickets, visas, files and activity unchanged)', before038 === await snapshot038());
+await db.exec(sql038);
+ok('038 is idempotent (second run changes nothing)', before038 === await snapshot038());
+
+const s038 = (await as('exec',"insert into students(first_name,university_id,state) values('NEET 038',$1,'Goa') returning id",[uni]))[0].id;
+const nPath = n => `ocr/${s038}/neet_scorecard/${crypto.randomUUID()}-${n}`;
+const putN = (user, path) => as(user,"insert into storage.objects(bucket_id,name) values('student-documents',$1)",[path]);
+const saveN = (user, path, fields, mime='application/pdf', size=120000, conf=null) =>
+  as(user,'select save_neet_scorecard($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb) r',[s038,path,path.split('/').pop().slice(37),mime,size,JSON.stringify(fields),conf && JSON.stringify(conf)]).then(r => r[0].r);
+const hist = async () => (await db.query('select * from student_neet_history where student_id=$1 order by created_at, action',[s038])).rows;
+const nActs = async action => (await db.query('select count(*)::int n from activity_logs where student_id=$1 and action=$2',[s038,action])).rows[0].n;
+
+// Storage: the 033 ocr/ policy now also accepts neet_scorecard; other folders are still refused.
+const p1 = nPath('scorecard.pdf');
+await putN('fin', p1);
+ok('038: any signed-in user can upload a scorecard to ocr/<student>/neet_scorecard/', (await as('fin','select name from storage.objects where name=$1',[p1])).length===1);
+await expectErr('038: anon cannot upload scorecards','anon',"insert into storage.objects(bucket_id,name) values('student-documents',$1)",[nPath('x.pdf')],'');
+await expectErr('038: unknown OCR folders are still refused','exec',"insert into storage.objects(bucket_id,name) values('student-documents',$1)",[`ocr/${s038}/neet/${crypto.randomUUID()}-x.pdf`],'row-level security');
+const t038 = `ocr/${s038}/flight_ticket/${crypto.randomUUID()}-t.pdf`;
+await putN('exec', t038);
+ok('038: ticket / visa uploads keep working under the recreated policy', (await as('exec','select name from storage.objects where name=$1',[t038])).length===1);
+
+// Validation.
+await expectErr('038: save needs the stored object','exec','select save_neet_scorecard($1,$2,$3,$4,$5,$6::jsonb)',[s038,nPath('missing.pdf'),'missing.pdf','application/pdf',100,'{}'],'FILE_REQUIRED');
+await expectErr('038: save rejects a path for another student','exec','select save_neet_scorecard($1,$2,$3,$4,$5,$6::jsonb)',[s038,`ocr/${crypto.randomUUID()}/neet_scorecard/x.pdf`,'x.pdf','application/pdf',100,'{}'],'VALIDATION_FAILED');
+await expectErr('038: save rejects a ticket path','exec','select save_neet_scorecard($1,$2,$3,$4,$5,$6::jsonb)',[s038,t038,'t.pdf','application/pdf',100,'{}'],'VALIDATION_FAILED');
+await expectErr('038: save rejects other file types','exec','select save_neet_scorecard($1,$2,$3,$4,$5,$6::jsonb)',[s038,p1,'x.docx','application/msword',100,'{}'],'VALIDATION_FAILED');
+await expectErr('038: save rejects files over 15 MB','exec','select save_neet_scorecard($1,$2,$3,$4,$5,$6::jsonb)',[s038,p1,'x.pdf','application/pdf',16*1024*1024,'{}'],'VALIDATION_FAILED');
+await expectErr('038: anon cannot save','anon','select save_neet_scorecard($1,$2,$3,$4,$5,$6::jsonb)',[s038,p1,'x.pdf','application/pdf',100,'{}'],'permission denied');
+await expectErr('038: edit before any upload is refused','exec','select update_neet_record($1,$2::jsonb)',[s038,'{"category":"SC"}'],'NOT_FOUND');
+await expectErr('038: a missing student is refused','exec','select update_neet_record($1,$2::jsonb)',[crypto.randomUUID(),'{}'],'NOT_FOUND');
+await expectErr('038: over-long values are refused','exec','select save_neet_scorecard($1,$2,$3,$4,$5,$6::jsonb)',[s038,p1,'x.pdf','application/pdf',100,JSON.stringify({ category:'x'.repeat(61) })],'INVALID_FIELD');
+
+// First upload: record + 'uploaded' history + activity; a blank field keeps needs_review on.
+const r1 = await saveN('fin', p1, { candidate_number:' 2401 0123 45 ', application_number:'240411234567', total_marks_obtained:'540 / 720',
+  all_india_rank:'125430', category:null, student_id:crypto.randomUUID(), needs_review:false }, 'application/pdf', 120000, { candidate_number:0.98, category:null });
+ok('038: first save creates the record (whitespace collapsed, unknown keys ignored)', r1.student_id===s038 && r1.candidate_number==='2401 0123 45'
+  && r1.total_marks_obtained==='540 / 720' && r1.category===null && r1.file_size===120000 && r1.uploaded_by===U.fin && !('ocr_raw_json' in r1));
+ok('038: a blank field keeps needs_review on and confidence is stored', r1.needs_review===true && r1.ocr_confidence.candidate_number===0.98);
+let h = await hist();
+ok('038: the upload is in history with a snapshot of the five fields', h.length===1 && h[0].action==='uploaded' && h[0].storage_path===p1
+  && h[0].all_india_rank==='125430' && h[0].actor_id===U.fin && h[0].previous_storage_path===null
+  && h[0].changed_fields.join()==='candidate_number,application_number,total_marks_obtained,all_india_rank');
+ok('038: the upload is logged in activity', await nActs('neet.scorecard_uploaded')===1);
+const again = await saveN('fin', p1, { candidate_number:'2401 0123 45', application_number:'240411234567', total_marks_obtained:'540 / 720', all_india_rank:'125430' });
+ok('038: re-saving the same upload (retry) changes nothing and logs nothing', again.id===r1.id && (await hist()).length===1 && await nActs('neet.scorecard_uploaded')===1);
+
+// Manual edit.
+const e1 = (await as('exec2','select update_neet_record($1,$2::jsonb) r',[s038, JSON.stringify({ category:'OBC-NCL', all_india_rank:'125430' })]))[0].r;
+ok('038: staff edit saves and clears needs_review once every field is filled', e1.category==='OBC-NCL' && e1.needs_review===false && e1.updated_by===U.exec2);
+h = await hist();
+ok('038: the edit is in history with only the changed field', h.length===2 && h[1].action==='edited' && h[1].changed_fields.join()==='category'
+  && h[1].category==='OBC-NCL' && h[1].actor_id===U.exec2);
+ok('038: the edit is logged in activity', await nActs('neet.record_updated')===1);
+await as('exec','select update_neet_record($1,$2::jsonb)',[s038, JSON.stringify({ category:'OBC-NCL' })]);
+ok('038: a no-op edit writes no history and no activity', (await hist()).length===2 && await nActs('neet.record_updated')===1);
+const cleared = (await as('exec','select update_neet_record($1,$2::jsonb) r',[s038, JSON.stringify({ all_india_rank:'  ' })]))[0].r;
+ok('038: clearing a field turns needs_review back on', cleared.all_india_rank===null && cleared.needs_review===true);
+
+// Replacement: the record points at the new file; the previous file is kept in storage and in history.
+const p2 = nPath('scorecard-v2.png'); await putN('mgr', p2);
+const r2 = await saveN('mgr', p2, { candidate_number:'2401012345', application_number:'240411234567', total_marks_obtained:'560', all_india_rank:'98000', category:'OBC-NCL' }, 'image/png', 2048);
+ok('038: replacing keeps one record per student pointing at the new file', r2.id===r1.id && r2.storage_path===p2 && r2.mime_type==='image/png'
+  && r2.total_marks_obtained==='560' && r2.needs_review===false && r2.uploaded_by===U.mgr
+  && (await db.query('select count(*)::int n from student_neet_records where student_id=$1',[s038])).rows[0].n===1);
+h = await hist();
+const rep = h.find(x => x.action==='replaced');
+ok('038: the replacement is in history with the previous file metadata', rep && rep.storage_path===p2 && rep.previous_storage_path===p1
+  && rep.previous_file_name==='scorecard.pdf' && rep.previous_mime_type==='application/pdf' && Number(rep.previous_file_size)===120000);
+ok('038: the previous scorecard stays in storage', (await db.query("select count(*)::int n from storage.objects where bucket_id='student-documents' and name=$1",[p1])).rows[0].n===1);
+ok('038: the replacement is logged in activity', await nActs('neet.scorecard_replaced')===1);
+await expectErr('038: an already-replaced upload cannot be saved again','exec','select save_neet_scorecard($1,$2,$3,$4,$5,$6::jsonb)',[s038,p1,'scorecard.pdf','application/pdf',120000,'{}'],'VALIDATION_FAILED');
+
+// RLS: read for every signed-in user, no direct writes, history immutable.
+ok('038: every signed-in user reads the record and history', (await as('fin','select count(*)::int n from student_neet_records where student_id=$1',[s038]))[0].n===1
+  && (await as('exec2','select count(*)::int n from student_neet_history where student_id=$1',[s038]))[0].n===h.length);
+await expectErr('038: anon cannot read NEET records','anon','select * from student_neet_records',[],'permission denied');
+await expectErr('038: anon cannot read NEET history','anon','select * from student_neet_history',[],'permission denied');
+await expectErr('038: clients cannot write NEET records directly','exec',"update student_neet_records set category='SC' where student_id=$1",[s038],'permission denied');
+await expectErr('038: clients cannot insert history','exec',"insert into student_neet_history(student_id,action) values($1,'edited')",[s038],'permission denied');
+await expectErr('038: clients cannot delete history','exec','delete from student_neet_history where student_id=$1',[s038],'permission denied');
+try { await db.query("update student_neet_history set category='SC' where student_id=$1",[s038]); ok('038: history rows are immutable (owner update refused)', false); }
+catch (e) { ok('038: history rows are immutable (owner update refused)', e.hint==='IMMUTABLE'); }
+
+// Permanent deletion returns every scorecard (current + replaced) and removes the rows.
+const purged038 = (await as('exec','select delete_student_permanently($1) p',[s038]))[0].p;
+ok('038: delete_student_permanently returns current and replaced scorecards', [p1, p2].every(p => purged038.includes('student-documents/'+p)));
+ok('038: deleting the student removes the NEET record and history', (await db.query('select (select count(*)::int from student_neet_records where student_id=$1) + (select count(*)::int from student_neet_history where student_id=$1) n',[s038])).rows[0].n===0);
+}

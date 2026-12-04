@@ -1,5 +1,7 @@
+import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
-import { extractDocument, OcrError, type OcrFields } from "@/lib/ocr";
+import { extractDocument, extractNeetScorecard, OcrError, type OcrFields } from "@/lib/ocr";
+import { NEET_FIELD_KEYS, type NeetFields } from "@/lib/neet";
 import { registerTravelDocument, saveTravelDocumentOcr } from "@/lib/workflow-engine";
 import { flightSegments, type TravelDocType } from "@/lib/travel-docs";
 
@@ -16,6 +18,10 @@ import { flightSegments, type TravelDocType } from "@/lib/travel-docs";
  * Responds `{ ok: true, data: { record, warning } }` once the record is saved — `warning` is set when the details
  * must be entered by hand — or `{ ok: false, error }` when the file could not be recorded at all.
  * A Route Handler (not a Server Action) so the request is not queued behind other actions or a page re-render.
+ *
+ * 038: `docType: 'neet_scorecard'` only READS the uploaded scorecard (nothing is saved here): it answers
+ * `{ ok: true, data: { fields, confidence, review, warning } }` so staff review the values in the NEET tab and save
+ * them with save_neet_scorecard. Fields that could not be read confidently are null and listed in `review`.
  */
 export const maxDuration = 60;
 
@@ -38,6 +44,8 @@ async function scan(request: Request) {
   } catch {
     return json({ ok: false, error: { code: "VALIDATION_FAILED", message: "Invalid scan request." } }, 400);
   }
+
+  if ((input as { docType?: unknown } | null)?.docType === "neet_scorecard") return neetScan(input);
 
   const registered = await registerTravelDocument(input);
   if (!registered.ok) {
@@ -76,4 +84,36 @@ async function scan(request: Request) {
       + "The route is shown from the ticket summary; open Edit Flight to complete the legs, or ask an admin to apply the 034 flight-legs migration." } });
   }
   return json({ ok: true, data: { record: saved.data, warning: outcome.status === "extracted" ? null : outcome.error ?? null } });
+}
+
+const neetScanInput = z.object({
+  studentId: z.uuid(), docType: z.literal("neet_scorecard"), storagePath: z.string().min(1).max(500),
+  mimeType: z.enum(["application/pdf", "image/jpeg", "image/png", "image/webp"], { error: "Only PDF, JPEG, PNG or WebP files are allowed." }),
+});
+const emptyNeet = () => Object.fromEntries(NEET_FIELD_KEYS.map((k) => [k, null])) as NeetFields;
+
+/** 038: read a NEET scorecard the browser uploaded to ocr/<student>/neet_scorecard/. Read-only; storage RLS checks access. */
+async function neetScan(input: unknown) {
+  const parsed = neetScanInput.safeParse(input);
+  if (!parsed.success) return json({ ok: false, error: { code: "VALIDATION_FAILED", message: parsed.error.issues[0]?.message ?? "Invalid scan request." } }, 400);
+  const { studentId, storagePath, mimeType } = parsed.data;
+  const prefix = `ocr/${studentId}/neet_scorecard/`;
+  if (!storagePath.startsWith(prefix) || storagePath.length === prefix.length || storagePath.slice(prefix.length).includes("/")) {
+    return json({ ok: false, error: { code: "VALIDATION_FAILED", message: "Invalid file path." } }, 400);
+  }
+  const supabase = await createClient();
+  const { data: claims } = await supabase.auth.getClaims();
+  if (!claims?.claims?.sub) return json({ ok: false, error: { code: "UNAUTHENTICATED", message: "Your session has expired. Please sign in again." } }, 401);
+
+  try {
+    const { data: blob, error } = await supabase.storage.from("student-documents").download(storagePath);
+    if (error || !blob) throw new OcrError("The uploaded scorecard could not be opened for reading. Retry, or enter the details manually.", "failed");
+    const result = await extractNeetScorecard(await blob.arrayBuffer(), mimeType);
+    return json({ ok: true, data: { fields: result.fields, confidence: result.confidence, review: result.review, warning: null } });
+  } catch (cause) {
+    const error = cause instanceof OcrError ? cause : new OcrError("Reading the scorecard failed. Retry, or enter the details manually.", "failed");
+    if (!(cause instanceof OcrError)) console.error("[ocr] neet extract", cause);
+    // The file is uploaded either way: staff can still type the values in and save the record.
+    return json({ ok: true, data: { fields: emptyNeet(), confidence: {}, review: [...NEET_FIELD_KEYS], warning: error.message } });
+  }
 }
