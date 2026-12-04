@@ -3,7 +3,7 @@ import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import type { CurrencyCode } from "@/types/database";
 import {
-  SHEET1_CATEGORIES, SHEET2_CATEGORIES,
+  ALL_MASTER_CATEGORIES,
   type FinanceMasterData, type MasterCategory, type MasterCell, type MasterPayment, type MasterStudent,
 } from "@/lib/finance-master-model";
 
@@ -14,7 +14,7 @@ import {
  * applicable fee and verified total come straight from v_student_fee_balances (029).
  */
 
-const ALL_CATEGORIES: MasterCategory[] = [...SHEET1_CATEGORIES, ...SHEET2_CATEGORIES];
+const ALL_CATEGORIES: MasterCategory[] = [...ALL_MASTER_CATEGORIES];
 
 const PAGE = 1000;
 
@@ -43,7 +43,7 @@ export async function loadFinanceMaster(): Promise<{ ok: true; data: FinanceMast
         .select("student_id, fee_category, currency, applicable_fee, is_revised, total_received, outstanding_balance, payment_status, is_optional")
         .in("fee_category", ALL_CATEGORIES).order("student_id").order("fee_category").range(from, to)),
       readAll((from, to) => db.from("v_payment_records")
-        .select("id, payment_ref, student_id, category, amount_usd, amount_inr, ledger_amount, ledger_currency, paid_on, paid_at, logged_at, payment_method, payment_channel, payment_mode, transaction_reference, remarks, status")
+        .select("id, payment_ref, student_id, category, amount_usd, amount_inr, ledger_amount, ledger_currency, paid_on, paid_at, logged_at, payment_method, payment_channel, payment_mode, transaction_reference, remarks, status, payment_group_id")
         .in("category", ALL_CATEGORIES).order("paid_on").order("logged_at").order("id").range(from, to)),
     ]);
 
@@ -54,9 +54,9 @@ export async function loadFinanceMaster(): Promise<{ ok: true; data: FinanceMast
       const key = `${p.student_id}:${p.category}`;
       const list = paymentsOf.get(key) ?? [];
       list.push({
-        id: p.id, payment_ref: p.payment_ref, amount_usd: num(p.amount_usd), amount_inr: num(p.amount_inr),
+        id: p.id, category: p.category as MasterCategory, payment_ref: p.payment_ref, amount_usd: num(p.amount_usd), amount_inr: num(p.amount_inr),
         ledger_amount: Number(p.ledger_amount), ledger_currency: p.ledger_currency, paid_on: p.paid_on, paid_at: p.paid_at,
-        payment_method: p.payment_method, payment_channel: p.payment_channel, payment_mode: p.payment_mode,
+        logged_at: p.logged_at, group_id: p.payment_group_id ?? null, payment_method: p.payment_method, payment_channel: p.payment_channel, payment_mode: p.payment_mode,
         reference_number: p.transaction_reference, notes: p.remarks, status: p.status,
       });
       paymentsOf.set(key, list);
