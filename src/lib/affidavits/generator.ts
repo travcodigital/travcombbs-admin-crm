@@ -22,8 +22,8 @@ import { purgeStorageObjects } from "@/lib/storage-purge";
 import { recordStudentAffidavit, type EngineResult } from "@/lib/workflow-engine";
 import type { StudentGeneratedAffidavitRow } from "@/types/database";
 import {
-  AFFIDAVIT_TEMPLATES, buildAffidavitRenderData, getAffidavitTemplate, resolveAffidavitFields, templateAppliesTo, validateAffidavitValues,
-  type AffidavitStudentContext, type AffidavitTemplate, type ResolvedAffidavitField,
+  AFFIDAVIT_TEMPLATES, affidavitEndpoints, buildAffidavitRenderData, getAffidavitTemplate, resolveAffidavitFields, templateAppliesTo, validateAffidavitValues,
+  type AffidavitEndpoints, type AffidavitStudentContext, type AffidavitTemplate, type ResolvedAffidavitField,
 } from "@/lib/affidavits/registry";
 import { AffidavitRenderError, DOCX_MIME, renderAffidavitDocx } from "@/lib/affidavits/render";
 import { convertDocxToPdf } from "@/lib/affidavits/pdf";
@@ -88,18 +88,7 @@ export type PreparedAffidavit = {
 export type AffidavitVersionSummary = Omit<StudentGeneratedAffidavitRow, "input_snapshot" | "docx_storage_path" | "pdf_storage_path"> & {
   endpoints: AffidavitEndpoints;
 };
-export type AffidavitEndpoints = {
-  docx: { preview: string; download: string };
-  pdf: { preview: string; download: string } | null;
-};
-
-export function affidavitEndpoints(record: Pick<StudentGeneratedAffidavitRow, "id" | "pdf_status">): AffidavitEndpoints {
-  const base = `/api/affidavits/${record.id}/download`;
-  return {
-    docx: { preview: `${base}?format=docx&mode=preview`, download: `${base}?format=docx&mode=download` },
-    pdf: record.pdf_status === "ready" ? { preview: `${base}?format=pdf&mode=preview`, download: `${base}?format=pdf&mode=download` } : null,
-  };
-}
+export { affidavitEndpoints, type AffidavitEndpoints } from "@/lib/affidavits/registry";
 
 function summarize(row: StudentGeneratedAffidavitRow): AffidavitVersionSummary {
   const { input_snapshot: _s, docx_storage_path: _d, pdf_storage_path: _p, ...rest } = row;

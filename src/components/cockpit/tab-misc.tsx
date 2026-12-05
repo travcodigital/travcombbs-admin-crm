@@ -15,6 +15,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { cn, formatDate, formatDateTime, formatTime, humanize, initials, ROLE_LABELS } from "@/lib/utils";
 import { relativeTime, useCockpit } from "./context";
 import { BentoCard } from "./primitives";
+import { AffidavitGeneratorSection } from "./affidavit-generator-section";
 
 // ---------------------------------------------------------------- Activity
 function describe(a: ActivityLogRow): string {
@@ -244,6 +245,8 @@ export function SettingsTab() {
           </ConfigRow>
         </div>
       </BentoCard>
+
+      <AffidavitGeneratorSection />
 
       {s.status !== "refunded" ? (
         <section className="flex flex-wrap items-center gap-4 rounded-2xl bg-[#FFF5F6] p-5 shadow-[0_4px_24px_rgba(15,23,42,0.05)] ring-1 ring-rose-100">

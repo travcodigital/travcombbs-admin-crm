@@ -78,7 +78,7 @@ export async function findLibreOffice(): Promise<string | null> {
   const explicit = process.env.LIBREOFFICE_PATH;
   if (explicit) return (await isExecutable(explicit)) ? explicit : null;
   const fromPath = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean)
-    .flatMap((dir) => ["soffice", "libreoffice"].map((bin) => path.join(dir, bin)));
+    .flatMap((dir) => ["soffice", "libreoffice"].map((bin) => path.join(/*turbopackIgnore: true*/ dir, bin)));
   for (const candidate of [...fromPath, ...LIBREOFFICE_CANDIDATES]) {
     if (await isExecutable(candidate)) return candidate;
   }
@@ -86,12 +86,12 @@ export async function findLibreOffice(): Promise<string | null> {
 }
 
 async function viaLibreOffice(binary: string, docx: Buffer, fileStem: string): Promise<Buffer> {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "travco-affidavit-"));
+  const dir = await fs.mkdtemp(path.join(/*turbopackIgnore: true*/ os.tmpdir(), "travco-affidavit-"));
   try {
-    const input = path.join(dir, `${fileStem}.docx`);
+    const input = path.join(/*turbopackIgnore: true*/ dir, `${fileStem}.docx`);
     await fs.writeFile(input, docx);
     // A private profile per conversion: concurrent conversions never fight over LibreOffice's profile lock.
-    const profile = pathToFileURL(path.join(dir, "profile")).href;
+    const profile = pathToFileURL(path.join(/*turbopackIgnore: true*/ dir, "profile")).href;
     await new Promise<void>((resolve, reject) => {
       const child = spawn(binary, [`-env:UserInstallation=${profile}`, "--headless", "--norestore", "--nolockcheck",
         "--convert-to", "pdf", "--outdir", dir, input], { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, HOME: dir } });
@@ -105,7 +105,7 @@ async function viaLibreOffice(binary: string, docx: Buffer, fileStem: string): P
         else reject(new Error(`LibreOffice exited with code ${code}${stderr ? `: ${stderr.trim()}` : ""}.`));
       });
     });
-    return checkedPdf(await fs.readFile(path.join(dir, `${fileStem}.pdf`)), "LibreOffice");
+    return checkedPdf(await fs.readFile(path.join(/*turbopackIgnore: true*/ dir, `${fileStem}.pdf`)), "LibreOffice");
   } finally {
     await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
   }

@@ -11,11 +11,14 @@ import { createSignedFileUrl } from "@/lib/workflow-engine";
  * 60-second signed URL of the private object (storage RLS checks access again). `download` names the file with the
  * standardized student-name helper: Prags-financial-sponsorship-affidavit.docx, "-v2" from the second version on.
  * `preview` serves it inline (PDF opens in the browser; Word files are handed to the OS by the browser).
+ * `stream` returns the bytes from this origin (read with the caller's storage RLS) so the in-modal DOCX preview
+ * renderer can load them without a cross-origin request; never cached.
  */
 const query = z.object({
   format: z.enum(["docx", "pdf"]).default("pdf"),
-  mode: z.enum(["preview", "download"]).default("download"),
+  mode: z.enum(["preview", "download", "stream"]).default("download"),
 });
+const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const noStore = { "Cache-Control": "no-store" };
 const error = (status: number, code: string, message: string) =>
   Response.json({ ok: false, error: { code, message } }, { status, headers: noStore });
@@ -25,7 +28,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   if (!z.uuid().safeParse(id).success) return error(400, "VALIDATION_FAILED", "Invalid affidavit id.");
   const url = new URL(request.url);
   const parsed = query.safeParse({ format: url.searchParams.get("format") ?? undefined, mode: url.searchParams.get("mode") ?? undefined });
-  if (!parsed.success) return error(400, "VALIDATION_FAILED", "Use format=docx|pdf and mode=preview|download.");
+  if (!parsed.success) return error(400, "VALIDATION_FAILED", "Use format=docx|pdf and mode=preview|download|stream.");
   const { format, mode } = parsed.data;
 
   const supabase = await createClient();
@@ -39,6 +42,19 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const objectPath = format === "pdf" ? row.pdf_storage_path : row.docx_storage_path;
   if (!objectPath) {
     return error(409, row.pdf_status === "failed" ? "PDF_FAILED" : "PDF_UNAVAILABLE", row.pdf_error ?? "No PDF was produced for this affidavit. Download the DOCX instead.");
+  }
+
+  if (mode === "stream") {
+    const { data: blob, error: readError } = await supabase.storage.from("student-documents").download(objectPath);
+    if (readError || !blob) return error(404, "NOT_FOUND", "File not found or access denied.");
+    return new Response(blob.stream(), {
+      headers: {
+        ...noStore,
+        "Content-Type": format === "pdf" ? "application/pdf" : DOCX_MIME,
+        "Content-Disposition": `inline; filename="${row.template_slug}.${format}"`,
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
   }
 
   let downloadName: string | false = false;

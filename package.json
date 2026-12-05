@@ -17,6 +17,7 @@
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
     "country-state-city": "^3.2.1",
+    "docx-preview": "^0.4.1",
     "docxtemplater": "^3.71.1",
     "exceljs": "^4.4.0",
     "lucide-react": "^1.84.0",

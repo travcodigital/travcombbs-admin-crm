@@ -60,6 +60,8 @@ export type AffidavitTemplate = {
   slug: string;
   /** Exact title printed on the template (title case). */
   name: string;
+  /** Short name staff know the document by (cards, history, modal). */
+  label: string;
   /** Used for the standardized download filename (Student-<downloadName>[-vN].ext). */
   downloadName: string;
   description: string;
@@ -163,6 +165,7 @@ const SHELL = { originalFile: AFFIDAVIT_MASTER_FILE, countryScope: "all" as cons
 const FINANCIAL_SPONSORSHIP: AffidavitTemplate = {
   ...SHELL,
   slug: "financial-sponsorship",
+  label: "Affidavit of Financial Support",
   name: "Affidavit of Financial Support",
   downloadName: "Financial Sponsorship Affidavit",
   description: "The parent's sworn undertaking to fund the student's full programme (tuition, hostel, living, travel, insurance). The master document's exact wording.",
@@ -180,6 +183,7 @@ const FINANCIAL_SPONSORSHIP: AffidavitTemplate = {
 const NAME_DIVERSION: AffidavitTemplate = {
   ...SHELL,
   slug: "name-diversion",
+  label: "Name Diversion",
   name: "Affidavit of One and the Same Person",
   downloadName: "Name Diversion Affidavit",
   description: "Name Diversion: a parent affirms that two spellings of a name in different records (e.g. passport vs. marksheets or parent IDs) belong to one and the same person.",
@@ -202,6 +206,7 @@ const NAME_DIVERSION: AffidavitTemplate = {
 const UNDERTAKING: AffidavitTemplate = {
   ...SHELL,
   slug: "undertaking",
+  label: "Undertaking",
   name: "Affidavit cum Undertaking",
   downloadName: "Undertaking Affidavit",
   description: "A parent's sworn undertaking for the student's admission (e.g. the DMD / NEET undertaking). The undertaking itself is entered by staff — never pre-written.",
@@ -220,6 +225,7 @@ const UNDERTAKING: AffidavitTemplate = {
 const VISA_NOC: AffidavitTemplate = {
   ...SHELL,
   slug: "visa-noc",
+  label: "Visa NOC",
   name: "Affidavit of No Objection",
   downloadName: "Visa NOC Affidavit",
   description: "Visa & Travel NOC: a parent / guardian has no objection to the student's visa application, travel abroad and overseas medical studies (minors).",
@@ -237,6 +243,7 @@ const VISA_NOC: AffidavitTemplate = {
 const POWER_OF_ATTORNEY: AffidavitTemplate = {
   ...SHELL,
   slug: "power-of-attorney",
+  label: "Power of Attorney",
   name: "Power of Attorney",
   downloadName: "Power of Attorney",
   description: "A parent authorises a named attorney to handle apostille, attestation, embassy submission or university formalities on their and the student's behalf (minors).",
@@ -256,6 +263,7 @@ const POWER_OF_ATTORNEY: AffidavitTemplate = {
 const LETTER_OF_AUTHORITY: AffidavitTemplate = {
   ...SHELL,
   slug: "letter-of-authority",
+  label: "Letter of Authority",
   name: "Letter of Authority",
   downloadName: "Letter of Authority",
   description: "The student authorises a named representative to submit and collect original academic, apostille or visa documents on their behalf (students outside Goa).",
@@ -282,6 +290,48 @@ export const AFFIDAVIT_TEMPLATES: readonly AffidavitTemplate[] = [
   FINANCIAL_SPONSORSHIP, NAME_DIVERSION, UNDERTAKING, VISA_NOC, POWER_OF_ATTORNEY, LETTER_OF_AUTHORITY,
 ];
 export const AFFIDAVIT_SLUGS = AFFIDAVIT_TEMPLATES.map((t) => t.slug) as [string, ...string[]];
+
+/** Short pill for a checklist rule (informational only: staff may generate any template for any student). */
+export const AFFIDAVIT_RULE_LABELS: Record<AffidavitTemplate["dmsRule"], { label: string; hint: string } | null> = {
+  none: null,
+  minor_only: { label: "Minors", hint: "The checklist asks for this for minor students." },
+  non_goa_only: { label: "Non-Goa", hint: "The checklist asks for this for students residing outside Goa." },
+  dmd_only: { label: "DMD", hint: "The checklist asks for this for DMD (not NEET-qualified) students." },
+};
+
+// ---------------------------------------------------------------------------------------------------------------
+// Generated versions (client-safe shapes: no storage paths).
+// ---------------------------------------------------------------------------------------------------------------
+export type AffidavitEndpoints = {
+  docx: { preview: string; download: string; stream: string };
+  pdf: { preview: string; download: string } | null;
+};
+
+/** Same-origin routes for one generated version (the route signs a 60 s URL or streams the bytes). */
+export function affidavitEndpoints(record: { id: string; pdf_status: string }): AffidavitEndpoints {
+  const base = `/api/affidavits/${record.id}/download`;
+  return {
+    docx: { preview: `${base}?format=docx&mode=preview`, download: `${base}?format=docx&mode=download`, stream: `${base}?format=docx&mode=stream` },
+    pdf: record.pdf_status === "ready" ? { preview: `${base}?format=pdf&mode=preview`, download: `${base}?format=pdf&mode=download` } : null,
+  };
+}
+
+/** One generated version as the Settings history and the preview read it (never the storage paths). */
+export type AffidavitHistoryEntry = {
+  id: string;
+  template_slug: string;
+  affidavit_name: string;
+  version: number;
+  pdf_status: "ready" | "unavailable" | "failed";
+  pdf_error: string | null;
+  docx_file_size: number;
+  pdf_file_size: number | null;
+  generated_by: string | null;
+  created_at: string;
+  /** Values used for that version (pre-fills Regenerate). Absent right after generating (the form state is used). */
+  input_snapshot?: Record<string, string>;
+  endpoints: AffidavitEndpoints;
+};
 
 export function getAffidavitTemplate(slug: string): AffidavitTemplate | null {
   return AFFIDAVIT_TEMPLATES.find((t) => t.slug === slug) ?? null;

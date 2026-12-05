@@ -14,6 +14,25 @@ import type {
 import { paymentPlan } from "@/lib/dms";
 import { dayKey } from "@/lib/utils";
 import { loadCourierTracking, type CourierTrackingData } from "@/lib/courier/loader";
+import { affidavitEndpoints, type AffidavitHistoryEntry } from "@/lib/affidavits/registry";
+
+const AFFIDAVIT_COLUMNS = "id, student_id, template_slug, affidavit_name, version, pdf_status, pdf_error, docx_file_size, pdf_file_size, generated_by, created_at, input_snapshot";
+
+/** 042: generated affidavit history of ONE student (RLS-scoped read; storage paths are never selected). */
+async function loadAffidavitHistory(supabase: Awaited<ReturnType<typeof createClient>>, studentId: string) {
+  const { data, error } = await supabase.from("student_generated_affidavits").select(AFFIDAVIT_COLUMNS)
+    .eq("student_id", studentId).order("created_at", { ascending: false }).order("version", { ascending: false });
+  if (error) {
+    console.error("[cockpit] affidavit history unavailable", error.message);
+    return { available: false, history: [] };
+  }
+  const history: AffidavitHistoryEntry[] = (data ?? []).filter((r) => r.student_id === studentId).map((r) => ({
+    id: r.id, template_slug: r.template_slug, affidavit_name: r.affidavit_name, version: r.version, pdf_status: r.pdf_status,
+    pdf_error: r.pdf_error, docx_file_size: Number(r.docx_file_size), pdf_file_size: r.pdf_file_size === null ? null : Number(r.pdf_file_size),
+    generated_by: r.generated_by, created_at: r.created_at, input_snapshot: r.input_snapshot ?? {}, endpoints: affidavitEndpoints(r),
+  }));
+  return { available: true, history };
+}
 
 export type CockpitStaff = { id: string; name: string; role: AppRole; isActive: boolean };
 
@@ -65,6 +84,11 @@ export type CockpitData = {
    * tables could not be read (e.g. migration 040 not applied yet) so the profile still renders.
    */
   courier: CourierTrackingData & { available: boolean };
+  /**
+   * 042: this student's generated affidavits, newest first (metadata, values used and same-origin endpoints; never
+   * storage paths). `available` is false when the table could not be read (migration 042 not applied yet).
+   */
+  affidavits: { available: boolean; history: AffidavitHistoryEntry[] };
 };
 
 /** The raw OCR payload stays on the server. */
@@ -91,7 +115,7 @@ export async function loadCockpit(studentId: string): Promise<CockpitData | null
   ]);
   if (!student.data || !overview.data) return null;
 
-  const [{ data: workflow }, { data: uni }, { data: ticket }, { data: visa }, { data: neet }, { data: neetHistory }, { data: neetCredentials }, courier] = await Promise.all([
+  const [{ data: workflow }, { data: uni }, { data: ticket }, { data: visa }, { data: neet }, { data: neetHistory }, { data: neetCredentials }, courier, affidavits] = await Promise.all([
     supabase.from("workflow_templates").select("name").eq("id", student.data.workflow_template_id).maybeSingle(),
     supabase.from("v_university_catalog").select("country_code").eq("id", student.data.university_id).maybeSingle(),
     supabase.from("student_flight_tickets").select("*").eq("student_id", studentId).eq("is_current", true).maybeSingle(),
@@ -105,6 +129,7 @@ export async function loadCockpit(studentId: string): Promise<CockpitData | null
         console.error("[cockpit] courier tracking unavailable", cause);
         return { shipments: [], trackableDocuments: [], liveProviders: [], available: false };
       }),
+    loadAffidavitHistory(supabase, studentId),
   ]);
   const now = new Date();
 
@@ -152,5 +177,6 @@ export async function loadCockpit(studentId: string): Promise<CockpitData | null
     neetHistory: neetHistory ?? [],
     neetCredentials: (neetCredentials ?? null) as import("./neet-credentials-model").NeetCredentials | null,
     courier: courier as CourierTrackingData & { available: boolean },
+    affidavits,
   };
 }
