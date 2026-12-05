@@ -1,9 +1,12 @@
-// Finance Master (/finance/master) shared model — a LEDGER of actual logged payment transactions, never a receivables list.
-// Types, category mapping, the loader's pure row builder and the consolidation / transaction grouping used by the sheets
-// AND the Excel export, so what is exported is exactly what is displayed (server + client safe, no I/O).
+// Finance Master (/finance/master) shared model. Types, category mapping, the loader's pure row builder and the
+// consolidation / transaction grouping used by the sheets AND the Excel export, so what is exported is exactly what is
+// displayed (server + client safe, no I/O).
 //
-// Core rule: a student exists on a sheet only when they have at least one actual, non-rejected payment record
-// (v_payment_records) in that sheet's categories. Unlogged components are blank (—); nothing is ever "Pending".
+// Two halves, deliberately different:
+//  - Main sheets (Admission Fee & First Instalment · Second Instalment Consolidated) = Paid + Partial + Pending tracking
+//    over every relevant student. Money shown is ONLY actual non-rejected records (v_payment_records); "Pending" and the
+//    remaining balance come straight from v_student_fee_balances (029/032). No record is ever fabricated for an unpaid fee.
+//  - Separate Payments = actual separately logged transactions only (never a Pending / placeholder row).
 import type { PaymentCategoryKey, PaymentChannel } from "@/lib/dms";
 
 /** Sheet 1 — Admission Fee & First Instalment. */
@@ -15,9 +18,15 @@ export const SHEET2_CATEGORIES = [...COURSE_CATEGORIES, "hostel_fee", "personal_
 export const ALL_MASTER_CATEGORIES = [...SHEET1_CATEGORIES, ...SHEET2_CATEGORIES] as const;
 export type MasterCategory = (typeof ALL_MASTER_CATEGORIES)[number];
 
-/** Row status over the actual logged records of a sheet (there is no unpaid state: unpaid students are not rows). */
-export type MasterStatus = "paid" | "partial" | "awaiting";
-export const STATUS_LABELS: Record<MasterStatus, string> = { paid: "Paid", partial: "Partial", awaiting: "Awaiting" };
+/** Main-sheet row / block status: Paid · Partial · Awaiting (logged, not yet verified) · Pending (due, nothing logged). */
+export type MasterStatus = "paid" | "partial" | "awaiting" | "pending";
+export const STATUS_LABELS: Record<MasterStatus, string> = { paid: "Paid", partial: "Partial", awaiting: "Awaiting", pending: "Pending" };
+/**
+ * One component's state for one student. na = excluded for the student (025/032) · optional = an optional component
+ * with no amount set and nothing logged (Russia Personal Expenses) · waived = settled without any money (fee waived).
+ */
+export type CellStatus = MasterStatus | "na" | "optional" | "waived";
+export const CELL_STATUS_LABELS: Record<CellStatus, string> = { ...STATUS_LABELS, na: "N/A", optional: "Optional", waived: "Waived" };
 /** Transaction status: every record verified → Paid, else Awaiting (logged, not yet verified). */
 export type TxnStatus = "paid" | "awaiting";
 export const TXN_STATUS_LABELS: Record<TxnStatus, string> = { paid: "Paid", awaiting: "Awaiting" };
@@ -49,8 +58,13 @@ export type MasterCell = {
   applicable: boolean;
   /** Applicable and billed (an optional, unbilled component — Russia Personal Expenses — is not). */
   billed: boolean;
-  /** The component's own DB status (v_student_fee_balances) is paid. Only used to tell Paid from Partial. */
+  /** The component's own DB status (v_student_fee_balances) is paid (or waived). */
   settled: boolean;
+  /** Derived from v_student_fee_balances + the actual records below (never stored, never fabricated). */
+  status: CellStatus;
+  /** Fee currency and the remaining balance exactly as v_student_fee_balances reports it (0 when not billed). */
+  currency: "USD" | "INR";
+  outstanding: number;
   /** Actual logged (non-rejected) records, oldest first. Empty = nothing logged → shown as —. */
   payments: MasterPayment[];
   /** Sums of those records as recorded (both sides kept, never converted). */
@@ -100,7 +114,10 @@ export type RawStudent = {
   id: string; student_code: string; full_name: string; status: string; intake: string | null; academic_year: string | null;
   university_id: string; university_name: string; university_short_name: string; country_name: string;
 };
-export type RawBalance = { student_id: string; fee_category: string; applicable_fee: Num; total_received: Num; payment_status: string | null; is_optional: boolean | null };
+export type RawBalance = {
+  student_id: string; fee_category: string; currency: string | null; applicable_fee: Num; total_received: Num;
+  outstanding_balance: Num; payment_status: string | null; is_optional: boolean | null;
+};
 export type RawPayment = {
   id: string; payment_ref: string; student_id: string; category: string | null; amount_usd: Num; amount_inr: Num;
   paid_on: string; paid_at: string | null; logged_at: string; payment_method: string; payment_channel: string | null;
@@ -115,10 +132,22 @@ export function payingStudentIds(payments: RawPayment[]) {
   return [...new Set(payments.filter((p) => p.status !== "rejected" && p.category && MASTER_SET.has(p.category)).map((p) => p.student_id))];
 }
 
+/** Students whose fees are tracked (Pending shown). Refunded / withdrawn students appear only with actual money logged. */
+export const TRACKED_STUDENT_STATUSES: readonly string[] = ["active", "on_hold", "completed"];
+/** A relevant student: tracked status, or any status with at least one actual Finance Master record. */
+export const isRelevantStudent = (status: string, hasPayment: boolean) => hasPayment || TRACKED_STUDENT_STATUSES.includes(status);
+
+function cellStatus(b: RawBalance | undefined, billed: boolean, settled: boolean, list: MasterPayment[]): CellStatus {
+  if (settled) return list.length || Number(b?.total_received ?? 0) > 0 ? "paid" : "waived";
+  if (list.length) return list.every((p) => p.status === "logged") ? "awaiting" : "partial";
+  if (!b) return "na";
+  return billed ? "pending" : "optional";
+}
+
 /**
- * Builds the Finance Master students from the actual payment records. A student without a single non-rejected record
- * in the master categories is never emitted; rejected records are dropped. Fee balances only say whether a component
- * applies (025/032) and whether it is settled (Paid vs Partial); they never create a row or a cell value.
+ * Builds the Finance Master students: every relevant student (see isRelevantStudent), rejected records dropped. Cell
+ * money is only the actual records; status / remaining balance come from v_student_fee_balances — a fee with nothing
+ * logged becomes "pending", never a fake record.
  */
 export function buildMasterStudents(students: RawStudent[], balances: RawBalance[], payments: RawPayment[]): MasterStudent[] {
   const paymentsOf = new Map<string, MasterPayment[]>();
@@ -139,18 +168,23 @@ export function buildMasterStudents(students: RawStudent[], balances: RawBalance
 
   const out: MasterStudent[] = [];
   for (const s of students) {
-    if (!ALL_MASTER_CATEGORIES.some((c) => paymentsOf.has(`${s.id}:${c}`))) continue;
+    if (!isRelevantStudent(s.status, ALL_MASTER_CATEGORIES.some((c) => paymentsOf.has(`${s.id}:${c}`)))) continue;
     const cells = {} as Record<MasterCategory, MasterCell>;
     for (const category of ALL_MASTER_CATEGORIES) {
       const b = balanceOf.get(`${s.id}:${category}`);
       const list = paymentsOf.get(`${s.id}:${category}`) ?? [];
       const expected = num(b?.applicable_fee);
       const notBilled = Boolean(b?.is_optional) && Number(b?.total_received ?? 0) <= 0 && (expected === null || expected <= 0);
+      const billed = Boolean(b) && !notBilled;
+      const settled = b?.payment_status === "paid";
       cells[category] = {
         category,
         applicable: Boolean(b),
-        billed: Boolean(b) && !notBilled,
-        settled: b?.payment_status === "paid",
+        billed,
+        settled,
+        status: cellStatus(b, billed, settled, list),
+        currency: b?.currency === "USD" ? "USD" : "INR",
+        outstanding: billed && !settled ? Math.max(0, num(b?.outstanding_balance) ?? 0) : 0,
         payments: list,
         usd: sumMoney(list.map((p) => p.amount_usd)),
         inr: sumMoney(list.map((p) => p.amount_inr)),
@@ -165,22 +199,61 @@ export function buildMasterStudents(students: RawStudent[], balances: RawBalance
   return out;
 }
 
-// ---------------------------------------------------------------- sheet rows (one per student with logged money)
+// ---------------------------------------------------------------- main-sheet rows (Paid + Partial + Pending)
 export const loggedPayments = (student: MasterStudent, cats: readonly MasterCategory[]) => cats.flatMap((c) => student.cells[c].payments);
 export const hasLogged = (student: MasterStudent, cats: readonly MasterCategory[]) => cats.some((c) => student.cells[c].payments.length > 0);
-/** Students with at least one actual logged record in `cats` — the only rows a student sheet ever has. */
-export const sheetRows = (students: MasterStudent[], cats: readonly MasterCategory[]) => students.filter((s) => hasLogged(s, cats));
 
 /**
- * Row status over the actual records in `cats` (null when nothing is logged — such a student is not a row):
- * Awaiting = every record is still awaiting verification · Paid = every applicable, billed component is settled ·
- * Partial = money logged but not every component settled.
+ * Row / block status over `cats` (null = nothing logged and nothing due — not applicable, optional or waived):
+ * Awaiting = every logged record still awaits verification · Paid = every billed component settled · Partial = money
+ * logged but something still due · Pending = billed and due, nothing logged.
  */
 export function rowStatus(student: MasterStudent, cats: readonly MasterCategory[]): MasterStatus | null {
   const live = loggedPayments(student, cats);
-  if (!live.length) return null;
+  const billed = cats.map((c) => student.cells[c]).filter((c) => c.billed);
+  if (!live.length) return billed.some((c) => !c.settled) ? "pending" : null;
   if (live.every((p) => p.status === "logged")) return "awaiting";
-  return cats.map((c) => student.cells[c]).filter((c) => c.billed).every((c) => c.settled) ? "paid" : "partial";
+  return billed.every((c) => c.settled) ? "paid" : "partial";
+}
+
+/** Main-sheet rows: every student with money logged or a fee due on the sheet (Paid, Partial, Awaiting and Pending). */
+export const sheetRows = (students: MasterStudent[], cats: readonly MasterCategory[]) => students.filter((s) => rowStatus(s, cats) !== null);
+
+/** Count of rows per status (header counters). */
+export function statusCounts(students: MasterStudent[], cats: readonly MasterCategory[]): Record<MasterStatus, number> {
+  const out: Record<MasterStatus, number> = { paid: 0, partial: 0, awaiting: 0, pending: 0 };
+  for (const s of students) { const st = rowStatus(s, cats); if (st) out[st] += 1; }
+  return out;
+}
+
+/** What is still owed on one component (straight from v_student_fee_balances). */
+export type Remaining = { category: MasterCategory; status: CellStatus; amount: number; currency: "USD" | "INR" };
+
+/** One sheet block for display / export: the actual money (Summary) + which components are still due. */
+export type BlockView = {
+  /** Block status; "na" / "optional" / "waived" when nothing is logged and nothing is due. */
+  status: CellStatus;
+  /** Actual logged money (null = nothing logged). */
+  sum: Summary | null;
+  /** Billed components with nothing logged at all. */
+  pending: MasterCategory[];
+  /** Components with money logged but not settled yet. */
+  partial: MasterCategory[];
+  /** Remaining balance per unsettled, billed component. */
+  remaining: Remaining[];
+};
+
+export function blockView(student: MasterStudent, cats: readonly MasterCategory[], modeOf: (p: MasterPayment) => string): BlockView {
+  const cells = cats.map((c) => student.cells[c]);
+  const row = rowStatus(student, cats);
+  const fallback: CellStatus = cells.some((c) => c.status === "waived") ? "waived" : cells.some((c) => c.status === "optional") ? "optional" : "na";
+  return {
+    status: row ?? fallback,
+    sum: summarize(student, cats, modeOf),
+    pending: cells.filter((c) => c.status === "pending").map((c) => c.category),
+    partial: cells.filter((c) => c.status === "partial" || c.status === "awaiting").map((c) => c.category),
+    remaining: cells.filter((c) => c.billed && !c.settled).map((c) => ({ category: c.category, status: c.status, amount: c.outstanding, currency: c.currency })),
+  };
 }
 
 /** One sheet block (a component or a consolidated group): its actual records summed; null when nothing is logged. */
@@ -215,12 +288,19 @@ export function summarize(student: MasterStudent, cats: readonly MasterCategory[
   };
 }
 
-/** Sheet 2 · Consolidated: the three blocks of one student. */
+/** Sheet 2 · Consolidated: the three blocks of one student (actual money only; see consolidatedView for status). */
 export type ConsolidatedRow = { course: Summary | null; hostel: Summary | null; personal: Summary | null };
 export const consolidatedRow = (s: MasterStudent, modeOf: (p: MasterPayment) => string): ConsolidatedRow => ({
   course: summarize(s, COURSE_CATEGORIES, modeOf),
   hostel: summarize(s, ["hostel_fee"], modeOf),
   personal: summarize(s, ["personal_expenses"], modeOf),
+});
+/** Sheet 2 · Consolidated: the three blocks with Paid / Partial / Pending state and the pending components. */
+export type ConsolidatedView = { course: BlockView; hostel: BlockView; personal: BlockView };
+export const consolidatedView = (s: MasterStudent, modeOf: (p: MasterPayment) => string): ConsolidatedView => ({
+  course: blockView(s, COURSE_CATEGORIES, modeOf),
+  hostel: blockView(s, ["hostel_fee"], modeOf),
+  personal: blockView(s, ["personal_expenses"], modeOf),
 });
 
 /** Logged USD / INR totals over students for `cats` (each record once; USD and INR never converted). */
@@ -232,6 +312,7 @@ export function categoryTotals(rows: MasterStudent[], cats: readonly MasterCateg
 }
 
 // ---------------------------------------------------------------- Sheet 2 · Separate Payments (transaction level)
+// Strictly actual transactions: built from logged records only, so an unpaid / Pending student can never appear here.
 export type MasterTransaction = {
   /** Stable row key. */
   key: string;

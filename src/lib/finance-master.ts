@@ -2,15 +2,15 @@ import "server-only";
 
 import { createClient } from "@/lib/supabase/server";
 import {
-  ALL_MASTER_CATEGORIES, buildMasterStudents, payingStudentIds,
+  ALL_MASTER_CATEGORIES, buildMasterStudents, isRelevantStudent, payingStudentIds,
   type FinanceMasterData, type MasterCategory, type RawBalance, type RawPayment, type RawStudent,
 } from "@/lib/finance-master-model";
 
 /**
- * Finance Master (/finance/master): a read-only LEDGER of actual logged payment transactions. It starts from the saved
- * records (v_payment_records, rejected ones excluded) and only then reads the students who own them; a student with no
- * logged payment is never fetched, so it can never become a row. Applicability / settled state comes from
- * v_student_fee_balances (029) for those students only — nothing is recomputed or stored separately.
+ * Finance Master (/finance/master), read-only. Reads (1) the actual non-rejected payment records (v_payment_records),
+ * (2) every relevant student (v_student_overview: tracked statuses, plus any student owning a record) and (3) their fee
+ * balances (v_student_fee_balances, 029/032). Main sheets show Paid / Partial / Pending from those balances; money is
+ * only ever the actual records — no record is fabricated for an unpaid fee and nothing is recomputed or stored.
  */
 
 const ALL_CATEGORIES: MasterCategory[] = [...ALL_MASTER_CATEGORIES];
@@ -40,19 +40,19 @@ export async function loadFinanceMaster(): Promise<{ ok: true; data: FinanceMast
       .in("category", ALL_CATEGORIES).neq("status", "rejected")
       .order("paid_on").order("logged_at").order("id").range(from, to));
 
-    // 2. Only the students who own at least one of them.
-    const ids = payingStudentIds(payments);
-    const parts = await Promise.all(chunks(ids).map((part) => Promise.all([
-      readAll((from, to) => db.from("v_student_overview")
-        .select("id, student_code, full_name, status, intake, academic_year, university_id, university_name, university_short_name, country_name")
-        .in("id", part).order("id").range(from, to)),
-      readAll((from, to) => db.from("v_student_fee_balances")
-        .select("student_id, fee_category, applicable_fee, total_received, payment_status, is_optional")
-        .in("student_id", part).in("fee_category", ALL_CATEGORIES).order("student_id").order("fee_category").range(from, to)),
-    ])));
-    const students = (parts.flatMap(([s]) => s) as RawStudent[])
+    // 2. Every relevant student: tracked statuses (Pending shown) + any student owning an actual record.
+    const paying = new Set(payingStudentIds(payments));
+    const overview: RawStudent[] = await readAll((from, to) => db.from("v_student_overview")
+      .select("id, student_code, full_name, status, intake, academic_year, university_id, university_name, university_short_name, country_name")
+      .order("full_name").order("id").range(from, to));
+    const students = overview.filter((s) => isRelevantStudent(s.status, paying.has(s.id)))
       .sort((a, b) => a.full_name.localeCompare(b.full_name) || a.id.localeCompare(b.id));
-    const balances = parts.flatMap(([, b]) => b) as RawBalance[];
+
+    // 3. Their fee balances (applicability, settled state, remaining balance) — the only source of "Pending".
+    const parts = await Promise.all(chunks(students.map((s) => s.id)).map((part) => readAll((from, to) => db.from("v_student_fee_balances")
+      .select("student_id, fee_category, currency, applicable_fee, total_received, outstanding_balance, payment_status, is_optional")
+      .in("student_id", part).in("fee_category", ALL_CATEGORIES).order("student_id").order("fee_category").range(from, to))));
+    const balances = parts.flat() as RawBalance[];
 
     return { ok: true, data: { generatedAt: new Date().toISOString(), students: buildMasterStudents(students, balances, payments) } };
   } catch (e) {

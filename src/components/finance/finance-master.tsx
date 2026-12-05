@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { ArrowUpRight, ChevronLeft, ChevronRight, FileSpreadsheet, LoaderCircle, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
@@ -17,15 +17,19 @@ import { PAYMENT_CHANNELS } from "@/lib/dms";
 import { studentPaymentsHref } from "@/lib/finance";
 import { downloadXlsx, exportFileName, type XlsxColumn, type XlsxSheet, type XlsxValue } from "@/lib/finance-master-export";
 import {
-  COURSE_CATEGORIES, MASTER_LABELS, SHEET1_CATEGORIES, SHEET2_CATEGORIES, SHORT_LABELS, STATUS_LABELS, TXN_STATUS_LABELS,
-  allSeparateTransactions, categoryTotals, consolidatedRow, loggedPayments, rowStatus, sheetRows, sumMoney, summarize, transactionTotals,
-  type FinanceMasterData, type MasterCategory, type MasterPayment, type MasterStatus, type MasterStudent, type MasterTransaction,
-  type Summary, type TxnStatus,
+  CELL_STATUS_LABELS, COURSE_CATEGORIES, MASTER_LABELS, SHEET1_CATEGORIES, SHEET2_CATEGORIES, SHORT_LABELS, STATUS_LABELS, TXN_STATUS_LABELS,
+  allSeparateTransactions, blockView, categoryTotals, consolidatedView, loggedPayments, rowStatus, sheetRows, statusCounts, sumMoney,
+  transactionTotals,
+  type BlockView, type CellStatus, type FinanceMasterData, type MasterCategory, type MasterPayment, type MasterStatus, type MasterStudent,
+  type MasterTransaction, type TxnStatus,
 } from "@/lib/finance-master-model";
 import { cn, formatDateIN, formatDateTimeIN, includesQuery } from "@/lib/utils";
 
-// Finance Master = a ledger of actual logged payment records. A student is a row only when they have saved money on
-// the active sheet; any component without a record shows a quiet "—". There is no unpaid / Pending state anywhere.
+// Finance Master has two halves:
+//  - Main sheets (Admission Fee & First Instalment · Second Instalment Consolidated): every relevant student — Paid,
+//    Partial, Awaiting and Pending. Amounts are only actual logged records; "Pending" and remaining balances come from
+//    v_student_fee_balances (never a fabricated record). N/A only when a fee genuinely does not apply.
+//  - Separate Payments: actual separately logged transactions only — never a Pending or placeholder row.
 
 type Sheet = "s1" | "s2";
 type SubView = "consolidated" | "separate";
@@ -45,7 +49,7 @@ const SHEETS = [
   { value: "s2" as const, label: "Second Instalment" },
 ];
 const SUB_VIEWS: [SubView, string][] = [["consolidated", "Consolidated Sheet"], ["separate", "Separate Payments"]];
-const STUDENT_STATUS: [MasterStatus, string][] = [["paid", "Paid"], ["partial", "Partial"], ["awaiting", "Awaiting"]];
+const STUDENT_STATUS: [MasterStatus, string][] = [["paid", "Paid"], ["partial", "Partial"], ["pending", "Pending"], ["awaiting", "Awaiting"]];
 const TXN_STATUS: [TxnStatus, string][] = [["paid", "Paid"], ["awaiting", "Awaiting"]];
 
 const scopeOf = (sheet: Sheet, sub: SubView): Scope => (sheet === "s1" ? "s1" : sub === "consolidated" ? "s2c" : "s2s");
@@ -67,7 +71,8 @@ const modeOf = (p: MasterPayment) =>
 const howOf = (p: MasterPayment) =>
   [p.payment_channel ? PAYMENT_CHANNELS[p.payment_channel] : null, p.payment_mode, methodLabel(p.payment_method)].filter(Boolean).join(" · ");
 const componentsLabel = (cats: MasterCategory[]) => cats.map((c) => MASTER_LABELS[c]).join(" + ");
-const sum1 = (s: MasterStudent, c: MasterCategory) => summarize(s, [c], modeOf);
+const view1 = (s: MasterStudent, c: MasterCategory) => blockView(s, [c], modeOf);
+const money = (n: number, currency: "USD" | "INR") => formatCurrency(n, currency);
 
 // ---------------------------------------------------------------- table vocabulary
 /** Row 1 — group band. Opaque so sticky headers never show rows scrolling underneath. */
@@ -131,39 +136,97 @@ function StudentCell({ s }: { s: MasterStudent }) {
   );
 }
 
-/** Hover text for a block: the logged records it sums. */
-function recordsTitle(student: MasterStudent, cats: readonly MasterCategory[]) {
-  return loggedPayments(student, cats).map((p) =>
-    `${MASTER_LABELS[p.category]} · ${formatDateIN(p.paid_on)} · ${[p.amount_usd ? usd(p.amount_usd) : null, p.amount_inr ? inr(p.amount_inr) : null].filter(Boolean).join(" + ") || "—"}${p.status === "logged" ? " (awaiting verification)" : ""}`,
-  ).join("\n") + "\nClick for the payment history";
+/** "TRC Fee · Pending · ₹12,000 remaining" lines for a block's unsettled components (from v_student_fee_balances). */
+function remainingLines(view: BlockView) {
+  return view.remaining.map((r) => `${MASTER_LABELS[r.category]} · ${CELL_STATUS_LABELS[r.status]}${r.amount > 0 ? ` · ${money(r.amount, r.currency)} remaining` : ""}`);
 }
 
-/** USD · INR · Date · Mode cells of one block (— everywhere when nothing is logged). */
-function BlockCells({ s, cats, sum, onOpen, chips = false }: {
-  s: MasterStudent; cats: readonly MasterCategory[]; sum: Summary | null; onOpen: () => void; chips?: boolean;
+/** Hover text for a block: the logged records it sums, then what is still due. */
+function recordsTitle(student: MasterStudent, cats: readonly MasterCategory[], view?: BlockView) {
+  const lines = loggedPayments(student, cats).map((p) =>
+    `${MASTER_LABELS[p.category]} · ${formatDateIN(p.paid_on)} · ${[p.amount_usd ? usd(p.amount_usd) : null, p.amount_inr ? inr(p.amount_inr) : null].filter(Boolean).join(" + ") || "—"}${p.status === "logged" ? " (awaiting verification)" : ""}`);
+  const due = view ? remainingLines(view) : [];
+  return [...lines, ...(due.length ? ["Still due:", ...due] : []), "Click for the payment history"].join("\n");
+}
+
+/** A block with nothing logged: quiet amber "Pending" (due — opens the panel) or muted N/A · Optional · Waived. */
+function StateText({ status, title, onOpen }: { status: CellStatus; title: string; onOpen: () => void }) {
+  if (status === "pending") {
+    return (
+      <button type="button" onClick={onOpen} title={title}
+        className="text-[12.5px] font-medium text-amber-600 decoration-amber-400/60 underline-offset-2 hover:text-amber-700 hover:underline">
+        Pending
+      </button>
+    );
+  }
+  const hint = status === "na" ? "Does not apply to this student" : status === "optional" ? "Optional — no amount set" : "Fee waived";
+  return <span className="text-[12px] text-slate-400" title={hint}>{CELL_STATUS_LABELS[status]}</span>;
+}
+
+/** Small note under the block amount: logged components (chips) and what is still due, in quiet amber. */
+function BlockNote({ view, chips }: { view: BlockView; chips: boolean }) {
+  const due = [...view.pending, ...view.partial.filter((c) => view.remaining.some((r) => r.category === c))];
+  const parts: ReactNode[] = [];
+  if (chips && view.sum) parts.push(<span key="paid">{view.sum.categories.map((c) => SHORT_LABELS[c]).join(" · ")}</span>);
+  if (chips && view.pending.length) parts.push(<span key="pending" className="text-amber-600">Pending: {view.pending.map((c) => SHORT_LABELS[c]).join(", ")}</span>);
+  else if (!chips && view.status === "partial") parts.push(<span key="partial" className="text-amber-600">Partial</span>);
+  if (!parts.length) return null;
+  return (
+    <span className="block max-w-full truncate text-[10.5px] font-medium leading-none text-slate-400"
+      title={[view.sum ? `Logged: ${componentsLabel(view.sum.categories)}` : null, ...(due.length ? remainingLines(view) : [])].filter(Boolean).join("\n")}>
+      {parts.flatMap((p, i) => (i ? [<span key={`sep${i}`}> · </span>, p] : [p]))}
+    </span>
+  );
+}
+
+/** [USD ·] INR · Date · Mode cells of one block: actual money, or one quiet state cell when nothing is logged. */
+function BlockCells({ s, cats, view, onOpen, chips = false, withUsd = true }: {
+  s: MasterStudent; cats: readonly MasterCategory[]; view: BlockView; onOpen: () => void; chips?: boolean; withUsd?: boolean;
 }) {
-  const title = sum ? recordsTitle(s, cats) : "";
-  const awaiting = Boolean(sum?.awaiting);
+  const sum = view.sum;
+  if (!sum) {
+    const title = [`${CELL_STATUS_LABELS[view.status]} — nothing logged yet`, ...remainingLines(view), "Click for details"].join("\n");
+    return <td colSpan={withUsd ? 4 : 3} className={cn(CELL, SEC)}><StateText status={view.status} title={title} onOpen={onOpen} /></td>;
+  }
+  const title = recordsTitle(s, cats, view);
+  const awaiting = sum.awaiting > 0;
+  const note = <BlockNote view={view} chips={chips} />;
   return (
     <>
-      <td className={cn(CELL, SEC, MONEY)}>
-        {sum ? (
-          <div className="flex flex-col items-end gap-0.5">
+      {withUsd ? (
+        <td className={cn(CELL, SEC, MONEY)}>
+          <div className="flex min-w-0 flex-col items-end gap-0.5">
             {sum.usd > 0 ? <Amount value={sum.usd} fmt={usd} awaiting={awaiting} count={sum.count} title={title} onOpen={onOpen} /> : <Dash />}
-            {chips ? (
-              <span className="text-[10.5px] font-medium leading-none text-slate-400" title={`Logged: ${componentsLabel(sum.categories)}`}>
-                {sum.categories.map((c) => SHORT_LABELS[c]).join(" · ")}
-              </span>
-            ) : null}
+            {note}
           </div>
-        ) : <Dash />}
+        </td>
+      ) : null}
+      <td className={cn(CELL, MONEY, !withUsd && SEC)}>
+        <div className="flex min-w-0 flex-col items-end gap-0.5">
+          <Amount value={sum.inr} fmt={inr} strong={!withUsd || sum.usd <= 0} awaiting={awaiting && (!withUsd || sum.usd <= 0)}
+            count={withUsd && sum.usd > 0 ? 0 : sum.count} title={title} onOpen={onOpen} />
+          {withUsd ? null : note}
+        </div>
       </td>
-      <td className={cn(CELL, MONEY)}>
-        {sum ? <Amount value={sum.inr} fmt={inr} strong={sum.usd <= 0} awaiting={awaiting && sum.usd <= 0} count={sum.usd > 0 ? 0 : sum.count} title={title} onOpen={onOpen} /> : <Dash />}
-      </td>
-      <td className={CELL}><DateText day={sum?.lastPaidOn} /></td>
-      <td className={CELL}><PlainText text={sum?.mode} title={sum?.modes.join(" · ")} /></td>
+      <td className={CELL}><DateText day={sum.lastPaidOn} /></td>
+      <td className={CELL}><PlainText text={sum.mode} title={sum.modes.join(" · ")} /></td>
     </>
+  );
+}
+
+/** Header counters (click = filter): rows per status among the rows matching every other filter. */
+function StatusCounters({ counts, active, onPick }: { counts: Record<MasterStatus, number>; active: string; onPick: (s: MasterStatus) => void }) {
+  const tone: Record<MasterStatus, string> = { paid: "text-emerald-700", partial: "text-amber-700", pending: "text-amber-600", awaiting: "text-slate-600" };
+  return (
+    <div role="group" aria-label="Status counts" className="flex items-center gap-1">
+      {STUDENT_STATUS.filter(([st]) => st !== "awaiting" || counts.awaiting > 0).map(([st, label]) => (
+        <button key={st} type="button" onClick={() => onPick(st)} aria-pressed={active === st}
+          className={cn("inline-flex h-6 items-center gap-1 rounded-full px-2 text-[12px] font-medium transition-colors",
+            active === st ? "bg-white shadow-pill ring-1 ring-slate-200" : "hover:bg-slate-100", tone[st])}>
+          {label}<span className="tabular-nums text-ink-2">{counts[st]}</span>
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -185,14 +248,14 @@ export function FinanceMaster({ data }: { data: FinanceMasterData }) {
   const set = (patch: Partial<Filters>) => setFilters((all) => ({ ...all, [scope]: { ...all[scope], page: 1, ...patch } }));
   const reset = () => setFilters((all) => ({ ...all, [scope]: { ...EMPTY, size: all[scope].size } }));
 
-  /** Unfiltered rows per view — only students / transfers with actual logged money. */
+  /** Unfiltered rows per view: main sheets = every student with money logged or a fee due; Separate = actual transfers only. */
   const universe = useMemo(() => ({
     s1: sheetRows(data.students, SHEET1_CATEGORIES),
     s2c: sheetRows(data.students, SHEET2_CATEGORIES),
     s2s: allSeparateTransactions(data.students, modeOf),
   }), [data.students]);
 
-  /** Filter choices come from the students on the active view, so no option ever leads to an unpaid student. */
+  /** Filter choices come from the rows of the active view (Separate Payments: only students with separate transfers). */
   const options = useMemo(() => {
     const people = scope === "s2s" ? [...new Map(universe.s2s.map((t) => [t.student.id, t.student])).values()] : universe[scope];
     const sorted = (m: Map<string, string>) => [...m].sort((a, b) => a[1].localeCompare(b[1]));
@@ -203,12 +266,13 @@ export function FinanceMaster({ data }: { data: FinanceMasterData }) {
     };
   }, [scope, universe]);
 
-  // Sheet 1 / Sheet 2 · Consolidated: one row per student with logged money on the sheet.
-  const studentRows = useMemo(() => scope === "s2s" ? [] : universe[scope].filter((s) =>
-    matchesStudent(f, s)
-    && (!f.status || rowStatus(s, cats) === f.status)
-    && (!f.date || loggedPayments(s, cats).some((p) => p.paid_on === f.date)),
+  // Sheet 1 / Sheet 2 · Consolidated: one row per relevant student (Paid, Partial, Awaiting, Pending). The counters
+  // read every filter except Status, so they always add up to the rows the Status filter chooses from.
+  const baseRows = useMemo(() => scope === "s2s" ? [] : universe[scope].filter((s) =>
+    matchesStudent(f, s) && (!f.date || loggedPayments(s, cats).some((p) => p.paid_on === f.date)),
   ), [scope, universe, f, cats]);
+  const studentRows = useMemo(() => baseRows.filter((s) => !f.status || rowStatus(s, cats) === f.status), [baseRows, f.status, cats]);
+  const counts = useMemo(() => statusCounts(baseRows, cats), [baseRows, cats]);
 
   // Sheet 2 · Separate Payments: one row per actual transfer (bundles grouped; every record once).
   const txnRows = useMemo(() => scope !== "s2s" ? [] : universe.s2s.filter((t) =>
@@ -237,7 +301,8 @@ export function FinanceMaster({ data }: { data: FinanceMasterData }) {
     if (f.intake) parts.push(`Intake: ${f.intake}`);
     if (f.status) parts.push(`Status: ${(scope === "s2s" ? TXN_STATUS : STUDENT_STATUS).find(([v]) => v === f.status)?.[1] ?? f.status}`);
     if (f.date) parts.push(`Payment date: ${formatDateIN(f.date)}`);
-    return `${parts.length ? `Filters — ${parts.join(" · ")}` : "All logged payments (no filters)"} · Exported ${formatDateTimeIN(new Date())} IST`;
+    const all = scope === "s2s" ? "All separately logged transactions (no filters)" : "All students — Paid, Partial & Pending (no filters)";
+    return `${parts.length ? `Filters — ${parts.join(" · ")}` : all} · Exported ${formatDateTimeIN(new Date())} IST`;
   };
 
   const exportExcel = async () => {
@@ -256,8 +321,8 @@ export function FinanceMaster({ data }: { data: FinanceMasterData }) {
   };
 
   const hidden = !total && universe[scope].length > 0 && isFiltered(f);
-  const emptyText = scope === "s1" ? "No Admission Fee or First Instalment payments recorded yet."
-    : scope === "s2c" ? "No Second Instalment payments recorded yet." : "No separate payments recorded yet.";
+  const emptyText = scope === "s1" ? "No students with an Admission Fee or First Instalment yet."
+    : scope === "s2c" ? "No students with Second Instalment fees yet." : "No separate payments recorded yet.";
 
   return (
     <div className="space-y-3">
@@ -267,12 +332,16 @@ export function FinanceMaster({ data }: { data: FinanceMasterData }) {
           <h1 className="text-[22px] font-bold leading-tight tracking-[-0.025em] text-ink">Finance Master</h1>
           <SegmentedControl items={SHEETS} value={sheet} onChange={(v) => { setSheet(v); setScrolledX(false); }} size="sm" ariaLabel="Sheet" />
         </div>
-        <span className="rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[12px] font-medium tabular-nums text-ink-2 shadow-pill"
-          title="Actual logged payment records only (rejected records excluded)">
-          Showing {scope === "s2s"
-            ? `${plural(total, "transaction", "transactions")} · ${plural(people, "student", "students")}`
-            : `${plural(people, "student", "students")} · ${plural(records, "payment record", "payment records")}`}
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          {scope !== "s2s" ? <StatusCounters counts={counts} active={f.status} onPick={(st) => set({ status: f.status === st ? "" : st })} /> : null}
+          <span className="rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[12px] font-medium tabular-nums text-ink-2 shadow-pill"
+            title={scope === "s2s" ? "Actual separately logged transactions only (rejected records excluded)"
+              : "Amounts are actual logged payment records (rejected excluded); Pending comes from each student's fee balance"}>
+            Showing {scope === "s2s"
+              ? `${plural(total, "transaction", "transactions")} · ${plural(people, "student", "students")}`
+              : `${plural(people, "student", "students")} · ${plural(records, "payment record", "payment records")}`}
+          </span>
+        </div>
       </header>
 
       {/* Filter toolbar (per sheet / view, one row) */}
@@ -363,7 +432,9 @@ function SubViewBar({ value, onChange }: { value: SubView; onChange: (v: SubView
         );
       })}
       <span className="ml-auto hidden pr-1 text-[11.5px] text-slate-400 lg:inline">
-        Course &amp; Processing · Hostel Fee · Personal Expenses — logged payments only
+        {value === "consolidated"
+          ? "Course & Processing · Hostel Fee · Personal Expenses — paid, partial & pending"
+          : "Actual separately logged transactions only"}
       </span>
     </div>
   );
@@ -400,17 +471,12 @@ function SheetOne({ rows, all, onOpen }: { rows: MasterStudent[]; all: MasterStu
       </thead>
       <tbody>
         {rows.map((s) => {
-          const a = sum1(s, "admission_fee");
           const open = (c: MasterCategory) => () => onOpen(s.id, [c], MASTER_LABELS[c]);
           return (
             <tr key={s.id} className="group">
               <td className={cn(CELL, PIN, "z-10")}><StudentCell s={s} /></td>
-              <td className={cn(CELL, SEC, MONEY)}>
-                {a ? <Amount value={a.inr} fmt={inr} awaiting={a.awaiting > 0} count={a.count} title={recordsTitle(s, ["admission_fee"])} onOpen={open("admission_fee")} /> : <Dash />}
-              </td>
-              <td className={CELL}><DateText day={a?.lastPaidOn} /></td>
-              <td className={CELL}><PlainText text={a?.mode} title={a?.modes.join(" · ")} /></td>
-              <BlockCells s={s} cats={["first_instalment"]} sum={sum1(s, "first_instalment")} onOpen={open("first_instalment")} />
+              <BlockCells s={s} cats={["admission_fee"]} view={view1(s, "admission_fee")} onOpen={open("admission_fee")} withUsd={false} />
+              <BlockCells s={s} cats={["first_instalment"]} view={view1(s, "first_instalment")} onOpen={open("first_instalment")} />
             </tr>
           );
         })}
@@ -439,10 +505,10 @@ const SHEET2_BLOCKS = [
 function SheetConsolidated({ rows, all, onOpen }: { rows: MasterStudent[]; all: MasterStudent[]; onOpen: OpenHistory }) {
   if (!rows.length) return null;
   return (
-    <table className="w-full min-w-[1360px] table-fixed border-separate border-spacing-0">
+    <table className="w-full min-w-[1410px] table-fixed border-separate border-spacing-0">
       <colgroup>
         <col className="w-[220px]" />
-        {SHEET2_BLOCKS.flatMap((b) => [<col key={`${b.key}u`} className="w-[100px]" />, <col key={`${b.key}i`} className="w-[110px]" />,
+        {SHEET2_BLOCKS.flatMap((b) => [<col key={`${b.key}u`} className={b.chips ? "w-[150px]" : "w-[100px]"} />, <col key={`${b.key}i`} className="w-[110px]" />,
           <col key={`${b.key}d`} className="w-[92px]" />, <col key={`${b.key}m`} className="w-[96px]" />])}
       </colgroup>
       <thead>
@@ -464,12 +530,12 @@ function SheetConsolidated({ rows, all, onOpen }: { rows: MasterStudent[]; all: 
       </thead>
       <tbody>
         {rows.map((s) => {
-          const row = consolidatedRow(s, modeOf);
+          const row = consolidatedView(s, modeOf);
           return (
             <tr key={s.id} className="group">
               <td className={cn(CELL, PIN, "z-10")}><StudentCell s={s} /></td>
               {SHEET2_BLOCKS.map((b) => (
-                <BlockCells key={b.key} s={s} cats={b.cats} sum={row[b.key]} chips={b.chips}
+                <BlockCells key={b.key} s={s} cats={b.cats} view={row[b.key]} chips={b.chips}
                   onOpen={() => onOpen(s.id, b.cats, b.label)} />
               ))}
             </tr>
@@ -561,31 +627,45 @@ const STUDENT_COLS: XlsxColumn[] = [
   { key: "intake", header: "Intake", kind: "text", width: 14 },
 ];
 const studentValues = (s: MasterStudent) => ({ name: s.name, code: s.code, university: s.university, country: s.country, intake: s.intake });
-/** Logged money as a number; an unlogged / zero side stays blank (never a status word). */
+/** Main sheets: the row status (Paid / Partial / Pending / Awaiting) right after the student columns. */
+const ROW_STATUS_COL: XlsxColumn = { key: "status", header: "Status", kind: "text", width: 11 };
+/** Logged money as a number; an unlogged / zero side stays blank, so the SUM row equals the CRM's Filtered Total. */
 const amountValue = (n: number | undefined): XlsxValue => (n && n > 0 ? n : null);
 const blockCols = (key: string, group: string, { withUsd = true, components = false } = {}): XlsxColumn[] => [
   ...(withUsd ? [{ key: `${key}_usd`, header: "USD", group, kind: "usd" as const, width: 13 }] : []),
   { key: `${key}_inr`, header: withUsd ? "INR" : "Amount", group, kind: "inr", width: 14 },
   { key: `${key}_date`, header: "Date", group, kind: "date", width: 12 },
   { key: `${key}_mode`, header: "Mode", group, kind: "text", width: 16 },
-  ...(components ? [{ key: `${key}_components`, header: "Components", group, kind: "text" as const, width: 40 }] : []),
+  { key: `${key}_status`, header: "Status", group, kind: "text", width: 11 },
+  ...(components ? [
+    { key: `${key}_components`, header: "Paid Components", group, kind: "text" as const, width: 36 },
+    { key: `${key}_pending`, header: "Pending Components", group, kind: "text" as const, width: 30 },
+  ] : []),
 ];
-const blockValues = (key: string, sum: Summary | null): Record<string, XlsxValue> => ({
-  [`${key}_usd`]: amountValue(sum?.usd), [`${key}_inr`]: amountValue(sum?.inr),
-  [`${key}_date`]: sum?.lastPaidOn ?? null, [`${key}_mode`]: sum?.mode ?? null,
-  [`${key}_components`]: sum ? componentsLabel(sum.categories) : null,
+/** One block's values: money numeric or blank (never a word), "Pending" / "N/A" … only in the text Status column. */
+const blockValues = (key: string, view: BlockView, components = false): Record<string, XlsxValue> => ({
+  [`${key}_usd`]: amountValue(view.sum?.usd), [`${key}_inr`]: amountValue(view.sum?.inr),
+  [`${key}_date`]: view.sum?.lastPaidOn ?? null, [`${key}_mode`]: view.sum?.mode ?? null,
+  [`${key}_status`]: CELL_STATUS_LABELS[view.status],
+  ...(components ? {
+    [`${key}_components`]: view.sum ? componentsLabel(view.sum.categories) : null,
+    [`${key}_pending`]: view.pending.length ? componentsLabel(view.pending) : null,
+  } : {}),
 });
+const rowStatusValue = (s: MasterStudent, cats: readonly MasterCategory[]): XlsxValue => {
+  const st = rowStatus(s, cats);
+  return st ? STATUS_LABELS[st] : null;
+};
 
 function exportSheetOne(rows: MasterStudent[]): Built {
   const apf = categoryTotals(rows, ["admission_fee"]);
   const first = categoryTotals(rows, ["first_instalment"]);
   return {
     name: "Admission & 1st Instalment",
-    columns: [...STUDENT_COLS, ...blockCols("apf", "APF", { withUsd: false }), ...blockCols("first", "1st Instalment")],
+    columns: [...STUDENT_COLS, ROW_STATUS_COL, ...blockCols("apf", "APF", { withUsd: false }), ...blockCols("first", "1st Instalment")],
     rows: rows.map((s) => {
-      const { apf_inr, apf_date, apf_mode } = blockValues("apf", sum1(s, "admission_fee"));
-      const { first_usd, first_inr, first_date, first_mode } = blockValues("first", sum1(s, "first_instalment"));
-      return { ...studentValues(s), apf_inr, apf_date, apf_mode, first_usd, first_inr, first_date, first_mode };
+      // The APF block has no USD column, so its apf_usd value is simply never written.
+      return { ...studentValues(s), status: rowStatusValue(s, SHEET1_CATEGORIES), ...blockValues("apf", view1(s, "admission_fee")), ...blockValues("first", view1(s, "first_instalment")) };
     }),
     totals: { apf_inr: apf.inr, first_usd: first.usd, first_inr: first.inr },
   };
@@ -596,15 +676,11 @@ function exportConsolidated(rows: MasterStudent[]): Built {
   for (const b of SHEET2_BLOCKS) { const t = categoryTotals(rows, b.cats); totals[`${b.key}_usd`] = t.usd; totals[`${b.key}_inr`] = t.inr; }
   return {
     name: "Second Instalment",
-    columns: [...STUDENT_COLS, ...SHEET2_BLOCKS.flatMap((b) => blockCols(b.key, b.label, { components: b.chips }))],
+    columns: [...STUDENT_COLS, ROW_STATUS_COL, ...SHEET2_BLOCKS.flatMap((b) => blockCols(b.key, b.label, { components: b.chips }))],
     rows: rows.map((s) => {
-      const row = consolidatedRow(s, modeOf);
-      const out: Record<string, XlsxValue> = { ...studentValues(s) };
-      for (const b of SHEET2_BLOCKS) {
-        const v = blockValues(b.key, row[b.key]);
-        if (!b.chips) delete v[`${b.key}_components`];
-        Object.assign(out, v);
-      }
+      const row = consolidatedView(s, modeOf);
+      const out: Record<string, XlsxValue> = { ...studentValues(s), status: rowStatusValue(s, SHEET2_CATEGORIES) };
+      for (const b of SHEET2_BLOCKS) Object.assign(out, blockValues(b.key, row[b.key], b.chips));
       return out;
     }),
     totals,
@@ -667,6 +743,8 @@ function PaymentHistory({ open, student, categories, title, onClose }: {
   const payments = student ? loggedPayments(student, categories)
     .sort((a, b) => a.paid_on.localeCompare(b.paid_on) || a.logged_at.localeCompare(b.logged_at)) : [];
   const status = student ? rowStatus(student, categories) : null;
+  // What is still due per component, straight from v_student_fee_balances (no fake transactions).
+  const due = student ? blockView(student, categories, modeOf).remaining : [];
   const groupSize = new Map<string, number>();
   for (const p of payments) if (p.group_id) groupSize.set(p.group_id, (groupSize.get(p.group_id) ?? 0) + 1);
   const totUsd = sumMoney(payments.map((p) => p.amount_usd));
@@ -699,6 +777,22 @@ function PaymentHistory({ open, student, categories, title, onClose }: {
             <p className="text-[12px] text-slate-500">{plural(payments.length, "payment record", "payment records")}</p>
             {status ? <StatusBadge size="xs" tone={status === "paid" ? "emerald" : "amber"} label={STATUS_LABELS[status]} /> : null}
           </div>
+          {due.length ? (
+            <div className="rounded-lg border border-amber-200/70 bg-amber-50/40">
+              <p className="border-b border-amber-200/60 px-3 py-1.5 text-[10.5px] font-medium uppercase tracking-wider text-amber-700">Still due</p>
+              <ul className="divide-y divide-amber-100">
+                {due.map((r) => (
+                  <li key={r.category} className="flex items-center justify-between gap-3 px-3 py-2 text-[12.5px]">
+                    <span className="min-w-0 truncate font-medium text-ink-2">{MASTER_LABELS[r.category]}</span>
+                    <span className="flex shrink-0 items-center gap-2">
+                      <span className="text-[11.5px] font-medium text-amber-700">{CELL_STATUS_LABELS[r.status]}</span>
+                      <span className="tabular-nums font-semibold text-ink">{r.amount > 0 ? `${money(r.amount, r.currency)} remaining` : "Amount not set"}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
           {payments.length ? (
             <div className="overflow-x-auto rounded-lg border border-slate-200/70">
               <table className="w-full border-separate border-spacing-0 text-[12.5px]">
@@ -731,7 +825,7 @@ function PaymentHistory({ open, student, categories, title, onClose }: {
               </table>
             </div>
           ) : (
-            <p className="rounded-lg border border-dashed border-slate-200 px-4 py-8 text-center text-[13px] text-slate-500">No payments logged for this selection.</p>
+            <p className="rounded-lg border border-dashed border-slate-200 px-4 py-8 text-center text-[13px] text-slate-500">No payments logged yet for this selection.</p>
           )}
         </div>
       ) : null}

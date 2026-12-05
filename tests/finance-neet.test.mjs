@@ -1,20 +1,19 @@
-// Node unit checks (no DB): Finance Master paid-records-only ledger (sheets, Separate Payments) and 039 AES-256-GCM handling.
+// Node unit checks (no DB): Finance Master (main sheets = Paid + Partial + Pending tracking; Separate Payments = actual
+// separately logged transactions only) and 039 AES-256-GCM handling.
 // Run: npm run test:unit  (node --test with TypeScript type stripping; react-server condition lets `server-only` load)
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import {
   ALL_MASTER_CATEGORIES, COURSE_CATEGORIES, SHEET1_CATEGORIES, SHEET2_CATEGORIES,
-  allSeparateTransactions, buildMasterStudents, categoryTotals, consolidatedRow, isSeparatePayer, payingStudentIds,
-  rowStatus, sheetRows, studentTransactions, transactionTotals,
+  allSeparateTransactions, blockView, buildMasterStudents, categoryTotals, consolidatedRow, consolidatedView, isSeparatePayer,
+  payingStudentIds, rowStatus, sheetRows, statusCounts, studentTransactions, transactionTotals,
 } from "../src/lib/finance-master-model.ts";
 import {
   NeetCredentialsKeyError, assertNeetKey, decryptNeetPassword, encryptNeetPassword,
 } from "../src/lib/neet-credentials.ts";
 
 // ---------------------------------------------------------------- fixtures (raw loader rows → buildMasterStudents)
-// Finance Master is a ledger of actual logged transactions: students come from v_student_overview, but only those with
-// a non-rejected v_payment_records row in the master categories ever become rows.
 const modeOf = (p) => p.payment_mode ?? p.payment_method;
 let seq = 0;
 const pay = (student_id, category, { group = null, usd = 100, inr = 0, ref = null, day = "2026-11-01", status = "confirmed" } = {}) => ({
@@ -22,61 +21,173 @@ const pay = (student_id, category, { group = null, usd = 100, inr = 0, ref = nul
   paid_on: day, paid_at: null, logged_at: `${day}T10:00:00Z`, payment_method: "bank_transfer", payment_channel: "wsfx",
   payment_mode: "SWIFT", transaction_reference: ref, remarks: null, status, payment_group_id: group,
 });
-const overview = (id) => ({
-  id, student_code: `TRV-${id}`, full_name: id, status: "active", intake: "Sept", academic_year: "2026",
+const overview = (id, status = "active") => ({
+  id, student_code: `TRV-${id}`, full_name: id, status, intake: "Sept", academic_year: "2026",
   university_id: "u1", university_name: "Uni", university_short_name: "U", country_name: "Georgia",
 });
-/** Fee rows for every master category (excluded ones omitted, as v_student_fee_balances does); status from the payments. */
-const balances = (id, payments, { excluded = [], fee = 1000 } = {}) => ALL_MASTER_CATEGORIES.filter((c) => !excluded.includes(c)).map((c) => {
-  const paid = payments.filter((p) => p.student_id === id && p.category === c && p.status === "confirmed").reduce((n, p) => n + p.amount_usd + p.amount_inr, 0);
-  return { student_id: id, fee_category: c, applicable_fee: fee, total_received: paid, payment_status: paid >= fee ? "paid" : paid > 0 ? "partial" : "pending", is_optional: false };
-});
-/** cohort({ name: [payments…] }, { name: { excluded } }) → MasterStudent[] exactly as loadFinanceMaster builds them. */
+/**
+ * v_student_fee_balances rows for every master category, as the view computes them: excluded categories omitted (025/032),
+ * optional ones unbilled (032), waived ones settled with nothing received; status / outstanding from confirmed money.
+ */
+const balances = (id, payments, { excluded = [], optional = [], waived = [], fee = 1000 } = {}) =>
+  ALL_MASTER_CATEGORIES.filter((c) => !excluded.includes(c)).map((c) => {
+    const paid = payments.filter((p) => p.student_id === id && p.category === c && p.status === "confirmed").reduce((n, p) => n + p.amount_usd + p.amount_inr, 0);
+    const applicable = optional.includes(c) ? null : fee;
+    const isWaived = waived.includes(c);
+    return {
+      student_id: id, fee_category: c, currency: "USD", applicable_fee: applicable, total_received: paid,
+      outstanding_balance: isWaived ? 0 : Math.max((applicable ?? 0) - paid, 0),
+      payment_status: isWaived || (paid > 0 && paid >= (applicable ?? 0)) ? "paid" : paid > 0 ? "partial" : "pending",
+      is_optional: optional.includes(c),
+    };
+  });
+/** cohort({ name: [payments…] }, { name: { excluded, optional, waived, status } }) → MasterStudent[] exactly as loadFinanceMaster builds them. */
 function cohort(byStudent, opts = {}) {
   const payments = Object.entries(byStudent).flatMap(([id, list]) => list.map((make) => make(id)));
   const ids = Object.keys(byStudent);
-  return buildMasterStudents(ids.map(overview), ids.flatMap((id) => balances(id, payments, opts[id])), payments);
+  return buildMasterStudents(ids.map((id) => overview(id, opts[id]?.status)), ids.flatMap((id) => balances(id, payments, opts[id])), payments);
 }
 const P = (category, o) => (id) => pay(id, category, o);
+const FULL_COURSE = (g) => [P("second_instalment", { group: g, usd: 1000 }), P("documents_processing_fee", { group: g, usd: 1000 }), P("trc_fee", { group: g, usd: 1000 })];
+
 const names = (rows) => rows.map((r) => r.name ?? r.student.name);
+const ids = (payments) => payments.map((p) => p.id);
 const noPending = (value) => assert.ok(!JSON.stringify(value, (k, v) => (k === "student" ? undefined : v)).includes("pending"), "no Pending anywhere");
 
 const sheet1 = (students) => sheetRows(students, SHEET1_CATEGORIES);
 const sheet2 = (students) => sheetRows(students, SHEET2_CATEGORIES);
 const separate = (students) => allSeparateTransactions(students, modeOf);
 
-// ---------------------------------------------------------------- the 8 required scenarios
-test("1. a student with no payment logged appears on no sheet at all", () => {
-  const students = cohort({ none: [], other: [P("admission_fee", { usd: 0, inr: 50000 })] });
-  assert.deepEqual(names(students), ["other"], "the loader never emits an unpaid student");
-  assert.ok(!names(sheet1(students)).includes("none"));
-  assert.ok(!names(sheet2(students)).includes("none"));
-  assert.ok(!names(separate(students)).includes("none"));
-  assert.deepEqual(payingStudentIds([pay("x", "trc_fee", { status: "rejected" })]), [], "rejected records do not make a student");
-});
-
-test("2. Admission Fee only → Sheet 1 only, the 1st Instalment slot blank, no Pending", () => {
-  const students = cohort({ apf: [P("admission_fee", { usd: 0, inr: 50000 })] });
-  assert.deepEqual(names(sheet1(students)), ["apf"]);
-  assert.deepEqual(names(sheet2(students)), []);
-  assert.deepEqual(separate(students), []);
+// ================================================================ Half 1 · main sheets = Paid + Partial + Pending
+test("main sheets: an unpaid active student is a Pending row on both sheets — with zero fabricated records", () => {
+  const students = cohort({ unpaid: [] });
+  assert.deepEqual(names(sheet1(students)), ["unpaid"]);
+  assert.deepEqual(names(sheet2(students)), ["unpaid"]);
   const [s] = students;
-  assert.equal(s.cells.first_instalment.payments.length, 0, "unlogged slot → —");
-  assert.deepEqual(categoryTotals(sheet1(students), ["admission_fee"]), { usd: 0, inr: 50000 });
-  assert.equal(rowStatus(s, SHEET1_CATEGORIES), "partial");
-  noPending(s.cells);
+  assert.equal(rowStatus(s, SHEET1_CATEGORIES), "pending");
+  assert.equal(rowStatus(s, SHEET2_CATEGORIES), "pending");
+  for (const c of ALL_MASTER_CATEGORIES) {
+    assert.equal(s.cells[c].status, "pending", c);
+    assert.deepEqual(s.cells[c].payments, [], "no fake record for an unpaid fee");
+    assert.equal(s.cells[c].outstanding, 1000, "remaining balance straight from v_student_fee_balances");
+  }
+  const course = blockView(s, COURSE_CATEGORIES, modeOf);
+  assert.equal(course.status, "pending");
+  assert.equal(course.sum, null, "nothing logged → no money shown");
+  assert.deepEqual(course.pending, [...COURSE_CATEGORIES]);
+  assert.deepEqual(categoryTotals(sheet2(students), SHEET2_CATEGORIES), { usd: 0, inr: 0 }, "Pending never adds to the Filtered Total");
 });
 
-test("3. a separately logged Documentation Fee → Sheet 2 Consolidated AND Separate Payments with that exact transaction", () => {
+test("main sheets: relevance — refunded / withdrawn students only appear with actual money; rejected records count for nothing", () => {
+  const students = cohort({
+    active: [], onHold: [], refundedPaid: [P("admission_fee", { usd: 0, inr: 50000 })], refundedNone: [], withdrawn: [P("trc_fee", { status: "rejected" })],
+  }, { onHold: { status: "on_hold" }, refundedPaid: { status: "refunded" }, refundedNone: { status: "refunded" }, withdrawn: { status: "withdrawn" } });
+  assert.deepEqual(names(students), ["active", "onHold", "refundedPaid"]);
+  assert.deepEqual(payingStudentIds([pay("x", "trc_fee", { status: "rejected" })]), []);
+});
+
+test("Sheet 1: Paid, Partial (APF only) and Pending students, each slot honest", () => {
+  const students = cohort({
+    paid: [P("admission_fee", { usd: 0, inr: 1000 }), P("first_instalment", { usd: 1000 })],
+    apfOnly: [P("admission_fee", { usd: 0, inr: 1000, day: "2026-10-01" })],
+    half: [P("admission_fee", { usd: 0, inr: 400 })],
+    none: [],
+  });
+  assert.deepEqual(names(sheet1(students)), ["paid", "apfOnly", "half", "none"]);
+  const [paid, apfOnly, half, none] = students;
+  assert.equal(rowStatus(paid, SHEET1_CATEGORIES), "paid");
+  assert.equal(rowStatus(apfOnly, SHEET1_CATEGORIES), "partial");
+  assert.equal(apfOnly.cells.admission_fee.status, "paid");
+  assert.equal(apfOnly.cells.first_instalment.status, "pending", "unlogged, due slot → Pending");
+  assert.equal(blockView(apfOnly, ["admission_fee"], modeOf).sum.lastPaidOn, "2026-10-01");
+  assert.equal(half.cells.admission_fee.status, "partial");
+  assert.deepEqual(blockView(half, ["admission_fee"], modeOf).remaining, [{ category: "admission_fee", status: "partial", amount: 600, currency: "USD" }]);
+  assert.equal(rowStatus(none, SHEET1_CATEGORIES), "pending");
+  assert.deepEqual(statusCounts(sheet1(students), SHEET1_CATEGORIES), { paid: 1, partial: 2, awaiting: 0, pending: 1 });
+  assert.deepEqual(categoryTotals(sheet1(students), ["admission_fee"]), { usd: 0, inr: 2400 }, "actual received only");
+  assert.deepEqual(categoryTotals(sheet1(students), ["first_instalment"]), { usd: 1000, inr: 0 });
+});
+
+test("Sheet 2 Consolidated: actual paid amount + exactly which Course / Docs / TRC components are still pending", () => {
   const students = cohort({ docs: [P("documents_processing_fee", { usd: 400, ref: "UTR-D1", day: "2026-10-05" })] });
+  const [s] = students;
   assert.deepEqual(names(sheet2(students)), ["docs"]);
+  assert.equal(rowStatus(s, SHEET2_CATEGORIES), "partial");
+  const view = consolidatedView(s, modeOf);
+  assert.equal(view.course.status, "partial");
+  assert.equal(view.course.sum.usd, 400, "actual logged amount");
+  assert.deepEqual(view.course.sum.categories, ["documents_processing_fee"]);
+  assert.deepEqual(view.course.pending, ["second_instalment", "trc_fee"], "Pending: Course, TRC");
+  assert.deepEqual(view.course.partial, ["documents_processing_fee"], "$400 of $1000 logged");
+  assert.deepEqual(view.course.remaining.map((r) => [r.category, r.amount]), [["second_instalment", 1000], ["documents_processing_fee", 600], ["trc_fee", 1000]]);
+  assert.equal(view.hostel.status, "pending");
+  assert.equal(view.hostel.sum, null);
+  assert.equal(view.personal.status, "pending");
+});
+
+test("Sheet 2 Consolidated: N/A for excluded components, Optional for Russia Personal Expenses, Waived never Pending", () => {
+  const students = cohort({
+    dtmu: [P("documents_processing_fee", { group: "g3", usd: 1000 }), P("trc_fee", { group: "g3", usd: 1000 })],
+    russia: [...FULL_COURSE("gr"), P("hostel_fee", { usd: 1000 })],
+    waived: [...FULL_COURSE("gw")],
+  }, {
+    dtmu: { excluded: ["second_instalment"] },
+    russia: { optional: ["personal_expenses"] },
+    waived: { waived: ["hostel_fee", "personal_expenses"] },
+  });
+  const [dtmu, russia, waived] = students;
+  assert.equal(dtmu.cells.second_instalment.status, "na");
+  assert.equal(consolidatedView(dtmu, modeOf).course.status, "paid", "excluded component never makes the block Pending");
+  assert.deepEqual(consolidatedView(dtmu, modeOf).course.pending, []);
+  assert.equal(russia.cells.personal_expenses.status, "optional");
+  assert.equal(consolidatedView(russia, modeOf).personal.status, "optional");
+  assert.equal(rowStatus(russia, SHEET2_CATEGORIES), "paid", "an unbilled optional component is not Pending");
+  assert.equal(consolidatedView(waived, modeOf).hostel.status, "waived");
+  assert.equal(rowStatus(waived, SHEET2_CATEGORIES), "paid");
+});
+
+test("Sheet 2 Consolidated: bundled payments are summed once; totals equal the actual records (no duplicates)", () => {
+  const students = cohort({
+    multi: [
+      P("second_instalment", { group: "g4", usd: 3000, day: "2026-09-01" }), P("trc_fee", { group: "g4", usd: 200, day: "2026-09-01" }),
+      P("documents_processing_fee", { usd: 400, inr: 1000, day: "2026-10-01" }),
+      P("hostel_fee", { usd: 250, day: "2026-11-01" }), P("personal_expenses", { usd: 100, day: "2026-11-02", status: "logged" }),
+      P("trc_fee", { usd: 999, status: "rejected" }),
+    ],
+    unpaid: [],
+  });
   const row = consolidatedRow(students[0], modeOf);
-  assert.deepEqual(row.course.categories, ["documents_processing_fee"]);
-  assert.equal(row.course.usd, 400);
-  assert.equal(row.hostel, null);
-  assert.equal(row.personal, null);
+  assert.equal(row.course.usd, 3600);
+  assert.equal(row.course.inr, 1000);
+  assert.equal(row.course.mode, "SWIFT");
+  assert.equal(row.hostel.usd, 250);
+  assert.equal(row.personal.usd, 100);
+  assert.equal(consolidatedView(students[0], modeOf).personal.status, "awaiting");
+  const totals = categoryTotals(sheet2(students), SHEET2_CATEGORIES);
+  assert.deepEqual(totals, { usd: 3950, inr: 1000 }, "the unpaid row adds nothing; rejected excluded");
+  assert.deepEqual(totals, transactionTotals(separate(students)), "Consolidated and Separate totals agree");
+});
+
+test("a record awaiting verification → Awaiting; a rejected one never shows", () => {
+  const students = cohort({ s: [P("first_instalment", { status: "logged", usd: 500 }), P("admission_fee", { status: "rejected" })] });
+  assert.equal(students[0].cells.admission_fee.payments.length, 0);
+  assert.equal(students[0].cells.admission_fee.status, "pending");
+  assert.equal(rowStatus(students[0], SHEET1_CATEGORIES), "awaiting");
+});
+
+// ================================================================ Half 2 · Separate Payments = actual separate transactions only
+test("Separate Payments: unpaid students never appear and no Pending row is ever generated", () => {
+  const students = cohort({ A: [], B: [], C: [P("trc_fee", { status: "rejected" })] });
+  assert.equal(sheet2(students).length, 3, "they ARE Pending on the main sheet…");
+  assert.deepEqual(separate(students), [], "…but never in Separate Payments (empty state: No separate payments recorded yet.)");
+  assert.deepEqual(transactionTotals([]), { usd: 0, inr: 0 });
+});
+
+test("Separate Payments: a separately logged Documentation Fee → exactly that transaction", () => {
+  const students = cohort({ docs: [P("documents_processing_fee", { usd: 400, ref: "UTR-D1", day: "2026-10-05" })], unpaid: [] });
   const txns = separate(students);
   assert.equal(txns.length, 1, "exactly the saved transaction, no synthetic rows");
+  assert.deepEqual(names(txns), ["docs"]);
   assert.deepEqual(txns[0].categories, ["documents_processing_fee"]);
   assert.equal(txns[0].usd, 400);
   assert.equal(txns[0].reference, "UTR-D1");
@@ -85,101 +196,46 @@ test("3. a separately logged Documentation Fee → Sheet 2 Consolidated AND Sepa
   noPending(txns);
 });
 
-test("4. a student with no separate transaction is not in Separate Payments", () => {
-  const students = cohort({
-    apfOnly: [P("admission_fee", { usd: 0, inr: 50000 })],
-    combined: [P("second_instalment", { group: "g1" }), P("documents_processing_fee", { group: "g1" }), P("trc_fee", { group: "g1" })],
-  });
-  assert.deepEqual(separate(students), []);
-});
-
-test("5. one consolidated Second Instalment transfer → Consolidated only, never Separate Payments", () => {
+test("Separate Payments: one combined course transfer (grouped, historical or DTMU subset) is excluded", () => {
   const students = cohort({
     grouped: [P("second_instalment", { group: "g2", usd: 3000 }), P("documents_processing_fee", { group: "g2", usd: 400 }), P("trc_fee", { group: "g2", usd: 200 })],
     historical: [P("second_instalment", { ref: "UTR9" }), P("documents_processing_fee", { ref: "UTR9" }), P("trc_fee", { ref: "utr9" })],
     dtmu: [P("documents_processing_fee", { group: "g3" }), P("trc_fee", { group: "g3" })],
+    apfOnly: [P("admission_fee", { usd: 0, inr: 50000 })],
   }, { dtmu: { excluded: ["second_instalment"] } });
-  assert.deepEqual(names(sheet2(students)), ["grouped", "historical", "dtmu"]);
   assert.equal(consolidatedRow(students[0], modeOf).course.usd, 3600, "bundle split across records, summed once");
-  assert.deepEqual(consolidatedRow(students[0], modeOf).course.categories, [...COURSE_CATEGORIES]);
-  for (const s of students) assert.equal(isSeparatePayer(s, studentTransactions(s, SHEET2_CATEGORIES, modeOf)), false, s.name);
+  for (const s of students.slice(0, 3)) assert.equal(isSeparatePayer(s, studentTransactions(s, SHEET2_CATEGORIES, modeOf)), false, s.name);
   assert.deepEqual(separate(students), []);
 });
 
-test("6. Prags' Hostel Fee $250 is the only Sheet 2 row; the 4 unpaid students are excluded", () => {
-  const students = cohort({ Prags: [P("hostel_fee", { usd: 250 })], A: [], B: [], C: [], D: [] });
-  assert.deepEqual(names(students), ["Prags"]);
-  assert.deepEqual(names(sheet2(students)), ["Prags"]);
-  assert.deepEqual(names(sheet1(students)), []);
-  const row = consolidatedRow(students[0], modeOf);
-  assert.equal(row.course, null, "Course & Processing → — (never Pending)");
-  assert.equal(row.personal, null);
-  assert.equal(row.hostel.usd, 250);
-  assert.deepEqual(categoryTotals(sheet2(students), ["hostel_fee"]), { usd: 250, inr: 0 });
-  assert.deepEqual(categoryTotals(sheet2(students), COURSE_CATEGORIES), { usd: 0, inr: 0 });
+test("Separate Payments: Hostel Fee alone, bundled subset, and combined + hostel are actual separate transfers", () => {
+  const students = cohort({
+    hostel: [P("hostel_fee", { usd: 250 })],
+    subset: [P("second_instalment", { group: "g5", usd: 1000 }), P("trc_fee", { group: "g5", usd: 1000 })],
+    both: [...FULL_COURSE("g6"), P("hostel_fee", { usd: 250 })],
+    pendingOnly: [],
+  });
   const txns = separate(students);
-  assert.equal(txns.length, 1, "a separately logged Hostel Fee is a separate payment");
-  assert.deepEqual(txns[0].categories, ["hostel_fee"]);
+  assert.deepEqual([...new Set(names(txns))].sort(), ["both", "hostel", "subset"]);
+  assert.equal(txns.filter((t) => t.student.name === "subset").length, 1, "bundle kept as one row");
+  assert.equal(txns.filter((t) => t.student.name === "both").length, 2);
+  noPending(txns);
 });
 
-test("7. multiple genuine transfers: every transaction listed, Consolidated sums each record once", () => {
+test("Separate Payments: multiple genuine transfers — each record in exactly one row, latest first", () => {
   const students = cohort({
     multi: [
-      P("second_instalment", { group: "g4", usd: 3000, day: "2026-09-01" }), P("trc_fee", { group: "g4", usd: 200, day: "2026-09-01" }),
+      P("second_instalment", { group: "g7", usd: 3000, day: "2026-09-01" }), P("trc_fee", { group: "g7", usd: 200, day: "2026-09-01" }),
       P("documents_processing_fee", { usd: 400, inr: 1000, day: "2026-10-01" }),
       P("hostel_fee", { usd: 250, day: "2026-11-01" }), P("personal_expenses", { usd: 100, day: "2026-11-02", status: "logged" }),
-      P("trc_fee", { usd: 999, status: "rejected" }),
     ],
   });
   const txns = separate(students);
-  assert.deepEqual(txns.map((t) => t.categories), [["personal_expenses"], ["hostel_fee"], ["documents_processing_fee"], ["second_instalment", "trc_fee"]], "latest first");
-  assert.equal(txns.find((t) => t.categories.length === 2).bundled, true);
+  assert.deepEqual(txns.map((t) => t.categories), [["personal_expenses"], ["hostel_fee"], ["documents_processing_fee"], ["second_instalment", "trc_fee"]]);
   assert.equal(txns[0].status, "awaiting");
-  assert.equal(new Set(txns.flatMap((t) => t.payments.map((p) => p.id))).size, 5, "each record in exactly one row; rejected excluded");
-  assert.deepEqual(transactionTotals(txns), { usd: 3950, inr: 1000 });
-  const row = consolidatedRow(students[0], modeOf);
-  assert.equal(row.course.usd, 3600);
-  assert.equal(row.course.inr, 1000);
-  assert.equal(row.course.mode, "SWIFT");
-  assert.equal(row.hostel.usd, 250);
-  assert.equal(row.personal.usd, 100);
-  const totals = categoryTotals(sheet2(students), SHEET2_CATEGORIES);
-  assert.deepEqual(totals, transactionTotals(txns), "Consolidated and Separate totals agree — no duplicate totals");
-});
-
-test("8. empty state: zero rows and zero Pending entries when nothing is logged or nothing matches", () => {
-  const empty = cohort({ A: [], B: [], C: [P("trc_fee", { status: "rejected" })] });
-  assert.deepEqual(empty, []);
-  assert.deepEqual(sheet1(empty), []);
-  assert.deepEqual(sheet2(empty), []);
-  assert.deepEqual(separate(empty), [], "No separate payments recorded yet.");
-  assert.deepEqual(transactionTotals([]), { usd: 0, inr: 0 });
-  // Filters hiding existing rows (e.g. a payment date nobody paid on) leave an empty, Pending-free result.
-  const some = cohort({ X: [P("hostel_fee", { day: "2026-11-01" })] });
-  assert.deepEqual(sheet2(some).filter((s) => s.cells.hostel_fee.payments.some((p) => p.paid_on === "2026-01-01")), []);
-});
-
-// ---------------------------------------------------------------- qualification edge cases
-test("bundled subset (Second Course Fee + TRC, no Documentation Fee) → separate, bundle kept as one row", () => {
-  const students = cohort({ s: [P("second_instalment", { group: "g5", usd: 1000 }), P("trc_fee", { group: "g5", usd: 1000 })] });
-  const txns = separate(students);
-  assert.equal(txns.length, 1);
-  assert.deepEqual(txns[0].categories, ["second_instalment", "trc_fee"]);
-  assert.equal(txns[0].usd, 2000);
-});
-
-test("one consolidated course transfer + a Hostel Fee transfer → both actual transfers listed", () => {
-  const students = cohort({
-    s: [P("second_instalment", { group: "g6" }), P("documents_processing_fee", { group: "g6" }), P("trc_fee", { group: "g6" }), P("hostel_fee", { usd: 250 })],
-  });
-  assert.equal(separate(students).length, 2);
-});
-
-test("a record awaiting verification is shown (Awaiting), a rejected one never", () => {
-  const students = cohort({ s: [P("first_instalment", { status: "logged", usd: 500 }), P("admission_fee", { status: "rejected" })] });
-  assert.deepEqual(names(sheet1(students)), ["s"]);
-  assert.equal(students[0].cells.admission_fee.payments.length, 0);
-  assert.equal(rowStatus(students[0], SHEET1_CATEGORIES), "awaiting");
+  assert.equal(txns.find((t) => t.categories.length === 2).bundled, true);
+  assert.deepEqual(new Set(txns.flatMap((t) => ids(t.payments))).size, 5);
+  assert.ok(txns.every((t) => t.status === "paid" || t.status === "awaiting"), "only real transaction statuses");
 });
 
 // ---------------------------------------------------------------- 039 AES-256-GCM
