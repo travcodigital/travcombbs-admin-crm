@@ -228,9 +228,32 @@ export function studentTransactions(student: MasterStudent, cats: readonly Maste
   return rows;
 }
 
-/** Transactions of many students: latest payments first, Pending rows after them (by student name). */
+/**
+ * Separate Payments qualification, read from the student's actual (non-rejected) transactions:
+ *  - no transaction at all → not separate (never a Pending-only row);
+ *  - exactly ONE transaction covering every applicable, billed component → a combined payment, not separate;
+ *  - otherwise (a transaction covering only a subset, or 2+ distinct transactions) → separate.
+ */
+export function isSeparatePayer(student: MasterStudent, cats: readonly MasterCategory[], txns: MasterTransaction[]) {
+  const paid = txns.filter((t) => t.status !== "pending");
+  if (!paid.length) return false;
+  if (paid.length > 1) return true;
+  const applicable = cats.filter((c) => student.cells[c].applicable && !student.cells[c].notBilled);
+  return !applicable.every((c) => paid[0].categories.includes(c));
+}
+
+/** Rows of one student for the Separate Payments view: empty unless the student genuinely paid separately. */
+export function separateTransactions(student: MasterStudent, cats: readonly MasterCategory[], modeOf: (p: MasterPayment) => string) {
+  const txns = studentTransactions(student, cats, modeOf);
+  return isSeparatePayer(student, cats, txns) ? txns : [];
+}
+
+/**
+ * Separate Payments rows of many students (only students who paid separately, see isSeparatePayer): latest payments
+ * first, Pending rows (the components still open for those students) after them, by student name.
+ */
 export function allTransactions(students: MasterStudent[], cats: readonly MasterCategory[], modeOf: (p: MasterPayment) => string) {
-  const rows = students.flatMap((s) => studentTransactions(s, cats, modeOf));
+  const rows = students.flatMap((s) => separateTransactions(s, cats, modeOf));
   return rows.sort((a, b) => {
     if ((a.status === "pending") !== (b.status === "pending")) return a.status === "pending" ? 1 : -1;
     if (a.paidOn !== b.paidOn) return (b.paidOn ?? "").localeCompare(a.paidOn ?? "");

@@ -2616,3 +2616,107 @@ const purged038 = (await as('exec','select delete_student_permanently($1) p',[s0
 ok('038: delete_student_permanently returns current and replaced scorecards', [p1, p2].every(p => purged038.includes('student-documents/'+p)));
 ok('038: deleting the student removes the NEET record and history', (await db.query('select (select count(*)::int from student_neet_records where student_id=$1) + (select count(*)::int from student_neet_history where student_id=$1) n',[s038])).rows[0].n===0);
 }
+
+// ---------------------------------------------------------------- 039 NEET credentials (encrypted password) + audit
+{
+const sql039 = readSql(laterMigrations.find(name => name.startsWith('039')));
+const snapshot039 = async () => JSON.stringify((await db.query(`select
+  (select count(*)::int from activity_logs) logs,
+  (select jsonb_agg(to_jsonb(s) order by s.id) from students s) students,
+  (select jsonb_agg(to_jsonb(r) order by r.id) from student_neet_records r) neet`)).rows[0]);
+const before039 = await snapshot039();
+await db.exec(sql039);
+console.log('applied 039');
+ok('039: zero data loss (students, NEET records and activity unchanged)', before039 === await snapshot039());
+await db.exec(sql039);
+ok('039 is idempotent (second run changes nothing)', before039 === await snapshot039());
+
+const s039 = (await as('exec',"insert into students(first_name,university_id,state) values('NEET 039',$1,'Goa') returning id",[uni]))[0].id;
+// Shaped like the server's AES-256-GCM output (base64; 12-byte IV, 16-byte tag). The DB never sees plaintext.
+const secret = (c) => ({ ciphertext: Buffer.from(c).toString('base64'), iv: Buffer.alloc(12, 7).toString('base64'), auth_tag: Buffer.alloc(16, 9).toString('base64'), key_version: 1 });
+const saveC = (user, fields, pw=null, student=s039) =>
+  as(user,'select save_neet_credentials($1,$2::jsonb,$3::jsonb) r',[student, JSON.stringify(fields), pw && JSON.stringify(pw)]).then(r => r[0].r);
+const raw = async () => (await db.query('select * from student_neet_credentials where student_id=$1',[s039])).rows[0];
+const audit = async () => (await db.query('select * from student_neet_credentials_audit where student_id=$1 order by created_at, action',[s039])).rows;
+const cActs = async action => (await db.query('select count(*)::int n from activity_logs where student_id=$1 and action=$2',[s039,action])).rows[0].n;
+async function asService(sql, params=[]) {
+  await db.exec('reset role'); await db.query("select set_config('request.jwt.claim.sub','',false)"); await db.exec('set role service_role');
+  try { return (await db.query(sql, params)).rows; } finally { await db.exec('reset role'); }
+}
+
+ok('039: no credentials before the first save', (await as('exec','select get_neet_credentials($1) r',[s039]))[0].r === null);
+await expectErr('039: an empty first save is refused','exec','select save_neet_credentials($1,$2::jsonb)',[s039,'{}'],'VALIDATION_FAILED');
+await expectErr('039: an invalid email is refused','exec','select save_neet_credentials($1,$2::jsonb)',[s039,JSON.stringify({ email:'not-an-email' })],'INVALID_FIELD');
+await expectErr('039: a malformed encrypted password is refused','exec','select save_neet_credentials($1,$2::jsonb,$3::jsonb)',
+  [s039,JSON.stringify({ candidate_name:'A' }),JSON.stringify({ ciphertext:'plain text!', iv:'x', auth_tag:'y', key_version:1 })],'VALIDATION_FAILED');
+await expectErr('039: a missing student is refused','exec','select save_neet_credentials($1,$2::jsonb)',[crypto.randomUUID(),JSON.stringify({ candidate_name:'A' })],'NOT_FOUND');
+await expectErr('039: anon cannot save','anon','select save_neet_credentials($1,$2::jsonb)',[s039,JSON.stringify({ candidate_name:'A' })],'permission denied');
+await expectErr('039: anon cannot read','anon','select get_neet_credentials($1)',[s039],'permission denied');
+
+const pw1 = secret('ciphertext-one');
+const c1 = await saveC('exec', { candidate_name:'  Aarav   Sharma ', application_number:'240411234567', email:'aarav@example.com', registration_number:'' }, pw1);
+ok('039: the first save stores the cleaned fields and reports has_password only', c1.candidate_name==='Aarav Sharma' && c1.registration_number===null
+  && c1.has_password===true && c1.updated_by===U.exec && c1.updated_by_name==='exec');
+ok('039: the safe shape never contains ciphertext, IV or tag', !Object.keys(c1).some(k => k.startsWith('password_')) && !JSON.stringify(c1).includes(pw1.ciphertext));
+let r = await raw();
+ok('039: only the encrypted parts are stored', r.password_ciphertext===pw1.ciphertext && r.password_iv===pw1.iv && r.password_auth_tag===pw1.auth_tag && r.password_key_version===1);
+let a = await audit();
+ok('039: the first save is audited as created with field names only', a.length===1 && a[0].action==='created' && a[0].actor_id===U.exec
+  && a[0].changed_fields.join()==='candidate_name,application_number,email,password');
+ok('039: the save is logged in activity without any secret', await cActs('neet.credentials_created')===1
+  && !(await db.query("select details::text d from activity_logs where student_id=$1 and action like 'neet.credentials_%'",[s039])).rows.some(x => x.d.includes(pw1.ciphertext)));
+
+const c2 = await saveC('exec2', { email:'new@example.com' });
+r = await raw();
+ok('039: editing a field without a password keeps the encrypted password untouched', c2.email==='new@example.com' && c2.has_password
+  && r.password_ciphertext===pw1.ciphertext && r.password_iv===pw1.iv && r.password_auth_tag===pw1.auth_tag && c2.updated_by===U.exec2);
+a = await audit();
+ok('039: the edit is audited as updated with only the changed field', a.length===2 && a[1].action==='updated' && a[1].changed_fields.join()==='email' && a[1].actor_id===U.exec2);
+await saveC('exec', { email:'new@example.com', candidate_name:'Aarav Sharma' });
+ok('039: a no-op save writes no audit and no activity', (await audit()).length===2 && await cActs('neet.credentials_updated')===1);
+const pw2 = { ...secret('ciphertext-two'), iv: Buffer.alloc(12, 3).toString('base64') };
+await saveC('fin', {}, pw2);
+r = await raw();
+a = await audit();
+ok('039: a new password replaces ciphertext, IV and tag and is audited as a password change', r.password_ciphertext===pw2.ciphertext && r.password_iv===pw2.iv
+  && a.length===3 && a[2].changed_fields.join()==='password');
+ok('039: one credentials row per student', (await db.query('select count(*)::int n from student_neet_credentials where student_id=$1',[s039])).rows[0].n===1);
+ok('039: every signed-in user reads the safe fields', (await as('fin','select get_neet_credentials($1) r',[s039]))[0].r.email==='new@example.com');
+
+// Zero client access to the credentials table (ciphertext can never reach PostgREST / the browser).
+await expectErr('039: clients cannot select the credentials table','exec','select password_ciphertext from student_neet_credentials',[],'permission denied');
+await expectErr('039: anon cannot select the credentials table','anon','select * from student_neet_credentials',[],'permission denied');
+await expectErr('039: clients cannot insert credentials','exec','insert into student_neet_credentials(student_id) values($1)',[s039],'permission denied');
+await expectErr('039: clients cannot update credentials','exec',"update student_neet_credentials set email='x@y.z'",[],'permission denied');
+await expectErr('039: clients cannot delete credentials','exec','delete from student_neet_credentials',[],'permission denied');
+await expectErr('039: signed-in users cannot call the reveal RPC','exec','select reveal_neet_credential_secret($1,$2)',[s039,U.exec],'permission denied');
+await expectErr('039: anon cannot call the reveal RPC','anon','select reveal_neet_credential_secret($1,$2)',[s039,U.exec],'permission denied');
+await expectErr('039: internal helpers are not callable','exec','select fn_neet_credentials_safe($1)',[s039],'permission denied');
+
+// Reveal (service role, after the Server Action checked the staff session): audited, returns ciphertext only.
+try { await asService('select reveal_neet_credential_secret($1,$2)',[s039, crypto.randomUUID()]); ok('039: reveal needs an active staff actor', false); }
+catch (e) { ok('039: reveal needs an active staff actor', e.hint==='FORBIDDEN'); }
+const rev = (await asService('select reveal_neet_credential_secret($1,$2) r',[s039, U.mgr]))[0].r;
+a = await audit();
+ok('039: reveal returns the encrypted parts for server-side decryption', rev.ciphertext===pw2.ciphertext && rev.iv===pw2.iv && rev.auth_tag===pw2.auth_tag && rev.key_version===1);
+ok('039: reveal is audited as password_revealed with the actor and no values', a.length===4 && a[3].action==='password_revealed' && a[3].actor_id===U.mgr && a[3].changed_fields.length===0);
+const s039b = (await as('exec',"insert into students(first_name,university_id,state) values('NEET 039 B',$1,'Goa') returning id",[uni]))[0].id;
+await saveC('exec', { candidate_name:'No Password' }, null, s039b);
+try { await asService('select reveal_neet_credential_secret($1,$2)',[s039b, U.exec]); ok('039: reveal without a stored password is refused', false); }
+catch (e) { ok('039: reveal without a stored password is refused', e.hint==='NOT_FOUND'); }
+
+// Audit: readable, never writable, immutable even for the owner.
+ok('039: signed-in users can read the audit trail', (await as('exec2','select count(*)::int n from student_neet_credentials_audit where student_id=$1',[s039]))[0].n===4);
+await expectErr('039: clients cannot insert audit rows','exec',"insert into student_neet_credentials_audit(student_id,action) values($1,'created')",[s039],'permission denied');
+await expectErr('039: clients cannot delete audit rows','exec','delete from student_neet_credentials_audit where student_id=$1',[s039],'permission denied');
+try { await db.query("update student_neet_credentials_audit set action='updated' where student_id=$1",[s039]); ok('039: audit rows are immutable (owner update refused)', false); }
+catch (e) { ok('039: audit rows are immutable (owner update refused)', e.hint==='IMMUTABLE'); }
+try { await db.query('delete from student_neet_credentials_audit where student_id=$1',[s039]); ok('039: audit rows cannot be deleted while the student exists', false); }
+catch (e) { ok('039: audit rows cannot be deleted while the student exists', e.hint==='IMMUTABLE'); }
+
+// Cascade: deleting the student removes the credentials and their audit trail.
+await as('exec','select delete_student_permanently($1)',[s039]);
+ok('039: deleting the student cascades to credentials and audit', (await db.query('select (select count(*)::int from student_neet_credentials where student_id=$1) + (select count(*)::int from student_neet_credentials_audit where student_id=$1) n',[s039])).rows[0].n===0);
+await as('fin','select delete_student_permanently($1)',[s039b]);
+ok('039: deleting a student without a password cascades too', (await db.query('select count(*)::int n from student_neet_credentials where student_id=$1',[s039b])).rows[0].n===0);
+}

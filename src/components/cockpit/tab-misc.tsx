@@ -62,6 +62,8 @@ function describe(a: ActivityLogRow): string {
     case "neet.scorecard_uploaded": return `NEET scorecard uploaded ${str("file")}`;
     case "neet.scorecard_replaced": return `NEET scorecard replaced with ${str("file")}${str("previous_file") ? ` (was ${str("previous_file")})` : ""}`;
     case "neet.record_updated": return `NEET details edited (${Array.isArray(d.fields) ? (d.fields as string[]).map((f) => humanize(f).toLowerCase()).join(", ") : "fields"})`;
+    case "neet.credentials_created":
+    case "neet.credentials_updated": return `NEET credentials ${a.action.endsWith("created") ? "saved" : "updated"} (${Array.isArray(d.fields) ? (d.fields as string[]).map((f) => humanize(f).toLowerCase()).join(", ") : "fields"})`;
     case "guardrail.blocked": return `Blocked: ${activationMessage(str("message"))}`;
     default: return humanize(a.action.replace(".", " "));
   }

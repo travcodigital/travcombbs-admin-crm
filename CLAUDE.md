@@ -5,15 +5,15 @@ Internal CRM tracking MBBS students (Georgia, Russia) from admission fee → int
 **UI/UX quality is priority #1. Workflow guardrail correctness is non-negotiable.**
 
 > **No RBAC / No Role Restrictions:** Every authenticated user has full access to all CRM features, including deleting students, managing payments/documents, and editing settings. Never add role-based or ownership-based access checks; require authentication (`auth.uid() IS NOT NULL`) only.
-Full details (migrations 001–038, UI standard, per-feature rules): `docs/reference.md` — read the relevant section on demand, don't preload.
+Full details (migrations 001–039, UI standard, per-feature rules): `docs/reference.md` — read the relevant section on demand, don't preload.
 
 ## Stack
 Next.js 16.4 App Router (Turbopack), React 19, strict TS, Tailwind v4 (tokens in `src/app/globals.css` `@theme`), Supabase (Postgres/Auth/Storage via `@supabase/ssr`), zod v4, lucide-react, sonner, cmdk, `cn()` (clsx+tailwind-merge).
 `cacheComponents` is OFF deliberately (session-scoped routes); use `loading.tsx` for skeletons.
 
 ## Commands (all must pass before reporting done)
-`npm run dev` · `npm run build` · `npm run lint` · `npx tsc --noEmit` · `npm run test:db` (PGlite; applies ALL migrations)
-- Restart dev server after editing `@theme` in globals.css. Env: copy `.env.example` → `.env.local`; `NEXT_PUBLIC_*` inlined at build.
+`npm run dev` · `npm run build` · `npm run lint` · `npx tsc --noEmit` · `npm run test:db` (PGlite; applies ALL migrations) · `npm run test:unit` (Node: Finance Master model + NEET crypto)
+- Restart dev server after editing `@theme` in globals.css. Env: copy `.env.example` → `.env.local`; `NEXT_PUBLIC_*` inlined at build. `NEET_CREDENTIALS_KEY` (64 hex, server-only) is required to save/reveal NEET passwords.
 
 ## Architecture rules
 - Templates (countries, workflows, document/fee templates, universities) are snapshotted per student on insert (DB triggers). Editing a template never changes existing students. Cross-reference by stable **codes**, not ids. Never hardcode step codes in UI; use milestones.
@@ -33,7 +33,8 @@ Next.js 16.4 App Router (Turbopack), React 19, strict TS, Tailwind v4 (tokens in
 - Storage is private; use 60-second signed URLs. Dates render in Asia/Kolkata via `src/lib/utils.ts` as DD/MM/YYYY (`formatDateIN` / `formatDateTimeIN`); date fields use `IndianDateInput` (Monday-first, emits ISO). Never use native `type="date"` inputs or month-name formats.
 - 037: Passport Status = No Passport · Applied · Active · Renewal Required (`normalizePassportStatus` for legacy values). After activation, No Passport / Renewal Required show "No Passport" in the /students STAGE column + Stage filter (display only; never touch the workflow). Guardian field is now Alternative Number (`alternate_phone`; read-fallback `guardian_phone`).
 - 038: NEET tab (between Activity and Settings): `student_neet_records` (one per student, five fields + original scorecard at `ocr/<id>/neet_scorecard/`) + immutable `student_neet_history` (uploaded · replaced · edited). Writes only via `save_neet_scorecard` / `update_neet_record`; `/api/ocr/extract` `neet_scorecard` only reads (unsure fields → null + "Needs review", never guessed).
-- Finance Master (`/finance/master`): 3 sheets (Admission & 1st · Second Instalment [Consolidated | Separate Payments] · Accommodation), read-only over the payment views. Bundles are grouped by `payment_group_id` (030), every record counted once; consolidated Paid only when every applicable component is paid. Excel export (`exceljs`) = exact filtered rows + on-screen totals. Details: `docs/reference.md` → Finance Master.
+- 039: NEET Credentials card (NEET tab, below the scorecard): `student_neet_credentials` has NO client grant (password = AES-256-GCM ciphertext/IV/tag only, encrypted in `src/lib/neet-credentials.ts` with `NEET_CREDENTIALS_KEY`; never plaintext, never a fallback) + immutable `student_neet_credentials_audit` (created · updated · password_revealed, field names only). Read via `get_neet_credentials` (safe fields + `has_password`), write via `save_neet_credentials` (null password = keep). Reveal = `revealNeetCredentialPassword` → `requireStaff()` → service-role-only `reveal_neet_credential_secret` (the one sanctioned admin-client call for a user). Never put the password or ciphertext in RSC props, logs, activity, exports or Veco.
+- Finance Master (`/finance/master`): 3 sheets (Admission & 1st · Second Instalment [Consolidated | Separate Payments] · Accommodation), read-only over the payment views. Bundles are grouped by `payment_group_id` (030), every record counted once; consolidated Paid only when every applicable component is paid. Separate Payments lists only students who paid separately (`isSeparatePayer`: excluded when no transaction, or one transaction covering every applicable component). Excel export (`exceljs`) = exact filtered rows + on-screen totals. Details: `docs/reference.md` → Finance Master.
 - Payment loggers: USD | INR side by side + `ForexCalcButton` (in-place calculator; writes amounts only). Russia (country RU) shows the live Remaining breakdown; Georgia payment logic unchanged.
 
 ## Conventions

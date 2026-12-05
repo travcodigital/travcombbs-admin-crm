@@ -56,6 +56,8 @@ export type CockpitData = {
   /** 038: current NEET record (null until a scorecard is saved) and its upload / replace / edit history, newest first. */
   neetRecord: import("./neet").NeetRecord | null;
   neetHistory: import("./neet").NeetHistoryEntry[];
+  /** 039: the safe NEET credentials (four fields + has_password); never the password or its ciphertext. */
+  neetCredentials: import("./neet-credentials-model").NeetCredentials | null;
 };
 
 /** The raw OCR payload stays on the server. */
@@ -82,13 +84,14 @@ export async function loadCockpit(studentId: string): Promise<CockpitData | null
   ]);
   if (!student.data || !overview.data) return null;
 
-  const [{ data: workflow }, { data: uni }, { data: ticket }, { data: visa }, { data: neet }, { data: neetHistory }] = await Promise.all([
+  const [{ data: workflow }, { data: uni }, { data: ticket }, { data: visa }, { data: neet }, { data: neetHistory }, { data: neetCredentials }] = await Promise.all([
     supabase.from("workflow_templates").select("name").eq("id", student.data.workflow_template_id).maybeSingle(),
     supabase.from("v_university_catalog").select("country_code").eq("id", student.data.university_id).maybeSingle(),
     supabase.from("student_flight_tickets").select("*").eq("student_id", studentId).eq("is_current", true).maybeSingle(),
     supabase.from("student_visa_records").select("*").eq("student_id", studentId).eq("is_current", true).maybeSingle(),
     supabase.from("student_neet_records").select("*").eq("student_id", studentId).maybeSingle(),
     supabase.from("student_neet_history").select("*").eq("student_id", studentId).order("created_at", { ascending: false }).limit(100),
+    supabase.rpc("get_neet_credentials", { p_student: studentId }),
   ]);
   const now = new Date();
 
@@ -134,5 +137,6 @@ export async function loadCockpit(studentId: string): Promise<CockpitData | null
     visaRecord: visa ? withoutRaw(visa) : null,
     neetRecord: neet ? withoutRaw(neet) : null,
     neetHistory: neetHistory ?? [],
+    neetCredentials: (neetCredentials ?? null) as import("./neet-credentials-model").NeetCredentials | null,
   };
 }

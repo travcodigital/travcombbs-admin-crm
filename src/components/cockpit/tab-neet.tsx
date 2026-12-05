@@ -22,12 +22,14 @@ import { Modal } from "@/components/ui/modal";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { openStoredFile } from "@/components/dms/file-actions";
 import { relativeTime, useCockpit } from "./context";
+import { NeetCredentialsCard } from "./neet-credentials-card";
 import { BentoCard, BentoHeader } from "./primitives";
 
 /**
  * 038 · NEET tab. Upload (drag & drop or click) → private storage → OCR (POST /api/ocr/extract, read-only) →
  * inline Review & Save → save_neet_scorecard. The original scorecard is kept; a replacement keeps the earlier
- * file in the immutable history, and manual edits are logged there too.
+ * file in the immutable history, and manual edits are logged there too. 039: the NEET Credentials card sits below
+ * the scorecard (neet-credentials-card.tsx).
  */
 
 const ACCEPT = "application/pdf,image/jpeg,image/png,image/webp";
@@ -226,6 +228,8 @@ export function NeetTab() {
           </div>
         ) : null}
       </BentoCard>
+
+      <NeetCredentialsCard key={studentId} studentId={studentId} initial={data.neetCredentials} />
 
       <HistoryCard entries={data.neetHistory} staffName={staffName}
         onOpen={(path, name, mime) => void openFile(path, name, mime)} onDownload={downloadFile} />

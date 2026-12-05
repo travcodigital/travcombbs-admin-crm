@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test:db": "node supabase/tests/workflow.test.mjs"
+    "test:db": "node supabase/tests/workflow.test.mjs",
+    "test:unit": "node --conditions=react-server --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test tests/finance-neet.test.mjs"
   },
   "dependencies": {
     "@google/genai": "^3.7.0",

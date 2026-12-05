@@ -27,6 +27,8 @@ import type { AppRole, Database, Json } from "@/types/database";
 import { PAYMENT_CATEGORY_KEYS, PAYMENT_GROUP_KEYS } from "@/lib/dms";
 import { MAX_SEGMENTS, VISA_ENTRIES, type TravelDocRecord, type TravelDocType } from "@/lib/travel-docs";
 import { NEET_FIELD_KEYS, NEET_FIELD_MAX, type NeetRecord } from "@/lib/neet";
+import { NEET_CREDENTIAL_MAX, NEET_PASSWORD_MAX, type NeetCredentials } from "@/lib/neet-credentials-model";
+import { NeetCredentialsKeyError, assertNeetKey, decryptNeetPassword, encryptNeetPassword, type EncryptedSecret } from "@/lib/neet-credentials";
 import { onboardStudentInput, optional, updateStudentInput, type OnboardStudentInput, type UpdateStudentInput } from "@/lib/schemas/student";
 
 // ---------------------------------------------------------------------------
@@ -1121,4 +1123,81 @@ export async function updateNeetRecord(input: UpdateNeetRecordInput) {
     execute: (sb, i) => sb.rpc("update_neet_record", { p_student: i.studentId, p_fields: i.fields as Json }),
     parse: parseNeetRecord,
   });
+}
+
+// ---------------------------------------------------------------------------
+// 039: NEET Credentials (the password is encrypted here, on the server; the DB only ever sees ciphertext)
+// ---------------------------------------------------------------------------
+const credValue = (max: number) => z.string().trim().max(max, `At most ${max} characters.`).nullable().optional();
+const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+export const saveNeetCredentialsInput = z.object({
+  studentId: z.uuid(),
+  fields: z.object({
+    candidate_name: credValue(NEET_CREDENTIAL_MAX.candidate_name),
+    application_number: credValue(NEET_CREDENTIAL_MAX.application_number),
+    email: credValue(NEET_CREDENTIAL_MAX.email).refine((v) => !v || EMAIL_RE.test(v), "Enter a valid email address."),
+    registration_number: credValue(NEET_CREDENTIAL_MAX.registration_number),
+  }).strict(),
+  /** null / "" = keep the stored password untouched; anything else replaces it. Never trimmed, never logged. */
+  password: z.string().max(NEET_PASSWORD_MAX, `At most ${NEET_PASSWORD_MAX} characters.`)
+    .refine((v) => v === "" || v.trim().length > 0, "The password cannot be only spaces.").nullable().optional(),
+});
+export type SaveNeetCredentialsInput = z.input<typeof saveNeetCredentialsInput>;
+
+const neetCredentialsSchema = z.looseObject({ student_id: z.uuid(), has_password: z.boolean(), updated_at: z.string() });
+const parseNeetCredentials = (data: unknown) => neetCredentialsSchema.parse(data) as unknown as NeetCredentials;
+
+/** Upserts the five NEET credentials; a new password is encrypted (AES-256-GCM, fresh IV) before it leaves this server. */
+export async function saveNeetCredentials(input: SaveNeetCredentialsInput): Promise<EngineResult<NeetCredentials>> {
+  const parsed = saveNeetCredentialsInput.safeParse(input);
+  if (!parsed.success) return validationFailure(parsed.error);
+  let secret: EncryptedSecret | null = null;
+  if (parsed.data.password) {
+    try {
+      secret = encryptNeetPassword(parsed.data.password, parsed.data.studentId);
+    } catch (e) {
+      if (e instanceof NeetCredentialsKeyError) return fail(e.code, e.message);
+      console.error("[workflow-engine] save_neet_credentials: encryption failed");
+      return fail("ENCRYPTION_FAILED", "The password could not be encrypted. Please retry.");
+    }
+  }
+  return run({
+    operation: "save_neet_credentials", schema: saveNeetCredentialsInput, input: parsed.data, entityType: "student_neet_credentials",
+    entity: (i) => ({ studentId: i.studentId }),
+    execute: (sb, i) => sb.rpc("save_neet_credentials", { p_student: i.studentId, p_fields: i.fields as Json, p_password: secret as Json | null }),
+    parse: parseNeetCredentials,
+  });
+}
+
+const encryptedSecretSchema = z.object({ ciphertext: z.string(), iv: z.string(), auth_tag: z.string(), key_version: z.number().int().positive() });
+
+/**
+ * Decrypts the stored NEET password for an already-verified staff member (the caller MUST have run requireStaff()).
+ * The ciphertext is readable by the service role only (reveal_neet_credential_secret is not granted to signed-in
+ * users), so this is the one deliberate admin-client call made for a user; the RPC itself records the actor in
+ * the immutable audit ('password_revealed'). The plaintext is returned to the caller and never logged.
+ */
+export async function revealNeetPassword(studentId: string, actorId: string): Promise<EngineResult<string>> {
+  const ids = z.object({ studentId: z.uuid(), actorId: z.uuid() }).safeParse({ studentId, actorId });
+  if (!ids.success) return validationFailure(ids.error);
+  // Fail before logging a reveal when the key is not configured.
+  try { assertNeetKey(); } catch (e) {
+    if (e instanceof NeetCredentialsKeyError) return fail(e.code, e.message);
+    throw e;
+  }
+  let admin: ReturnType<typeof createAdminClient>;
+  try { admin = createAdminClient(); } catch {
+    return fail("CONFIG_MISSING", "Revealing NEET passwords needs SUPABASE_SECRET_KEY (or SUPABASE_SERVICE_ROLE_KEY) on the server.");
+  }
+  const { data, error } = await admin.rpc("reveal_neet_credential_secret", { p_student: ids.data.studentId, p_actor: ids.data.actorId });
+  if (error) return { ok: false, error: mapDbError(error) };
+  const secret = encryptedSecretSchema.safeParse(data);
+  if (!secret.success) return fail("CONTRACT_MISMATCH", "The server returned an unexpected response. Refresh and retry.");
+  try {
+    return ok(decryptNeetPassword(secret.data, ids.data.studentId));
+  } catch (e) {
+    if (e instanceof NeetCredentialsKeyError) return fail(e.code, e.message);
+    console.error("[workflow-engine] reveal_neet_credential_secret: decryption failed (wrong key or tampered record)");
+    return fail("DECRYPT_FAILED", "The saved password could not be decrypted (the encryption key may have changed). Enter it again to replace it.");
+  }
 }

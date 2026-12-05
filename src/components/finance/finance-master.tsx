@@ -230,6 +230,10 @@ export function FinanceMaster({ data }: { data: FinanceMasterData }) {
     return true;
   }), [scope, base, f.status, f.date]);
 
+  /** Whether any student at all paid separately (decides the unfiltered vs filtered empty state). */
+  const anySeparate = useMemo(() => scope === "s2s" && data.students.some((s) => allTransactions([s], SHEET2_CATEGORIES, modeOf).length > 0),
+    [scope, data.students]);
+
   const counts = useMemo(() => {
     if (scope === "s2s") {
       const out = { paid: 0, awaiting: 0, pending: 0 };
@@ -340,9 +344,16 @@ export function FinanceMaster({ data }: { data: FinanceMasterData }) {
               : scope === "s2s" ? <SheetSeparate rows={slice(txnRows)} all={txnRows} onOpen={openSecond} />
                 : <SheetAccommodation rows={slice(studentRows)} all={studentRows} onOpen={openOne} />}
           {!total ? (
-            <p className="px-6 py-14 text-center text-[13px] text-slate-500">
-              {data.students.length ? `No ${scope === "s2s" ? "transactions" : "students"} match these filters.` : "No students yet."}
-            </p>
+            scope === "s2s" && !anySeparate ? (
+              <p className="px-6 py-14 text-center text-[13px] text-slate-500">No separate payments recorded yet.</p>
+            ) : data.students.length && isFiltered(f) ? (
+              <div className="flex flex-col items-center gap-2.5 px-6 py-14 text-center">
+                <p className="text-[13px] text-slate-500">No {scope === "s2s" ? "transactions" : "students"} match these filters.</p>
+                <button type="button" onClick={reset} className={cn(buttonClasses("secondary", "xs"), "h-8")}><RotateCcw /> Reset filters</button>
+              </div>
+            ) : (
+              <p className="px-6 py-14 text-center text-[13px] text-slate-500">No students yet.</p>
+            )
           ) : null}
         </div>
         <Pager total={total} page={page} pages={pages} size={f.size}

@@ -562,6 +562,10 @@ export type Database = {
       // save_neet_scorecard and update_neet_record only).
       student_neet_records: Table<import("@/lib/neet").NeetRecordRow, never, never>;
       student_neet_history: Table<import("@/lib/neet").NeetHistoryEntry, never, never>;
+      // 039: NEET credentials audit (immutable). student_neet_credentials itself is deliberately NOT typed here:
+      // clients have no grant on it (ciphertext never leaves the server); use get_neet_credentials / save_neet_credentials.
+      student_neet_credentials_audit: Table<{ id: string; student_id: string; action: "created" | "updated" | "password_revealed";
+        changed_fields: string[]; actor_id: string | null; created_at: string }, never, never>;
       // 032: layout registry, per-layout stage lists and Payments-tab configuration (read-only for clients).
       dms_layouts: Table<{ code: import("@/lib/dms").DmsLayout; name: string; is_step_layout: boolean; created_at: string }, never, never>;
       dms_layout_stages: Table<{ layout: import("@/lib/dms").DmsLayout; stage_number: number; short_name: string; full_name: string; stage_kind: import("@/lib/dms").StageKind | null }, never, never>;
@@ -618,6 +622,10 @@ export type Database = {
       /** 038: returns the saved NeetRecord as JSON. */
       save_neet_scorecard: { Args: { p_student:string; p_path:string; p_name:string; p_mime:string; p_size:number|null; p_fields:Json; p_confidence?:Json|null; p_raw?:Json|null }; Returns:Json };
       update_neet_record: { Args: { p_student:string; p_fields:Json }; Returns:Json };
+      get_neet_credentials: { Args: { p_student:string }; Returns:Json };
+      save_neet_credentials: { Args: { p_student:string; p_fields:Json; p_password?:Json|null }; Returns:Json };
+      /** service_role only (called by revealNeetPassword after requireStaff()). */
+      reveal_neet_credential_secret: { Args: { p_student:string; p_actor:string }; Returns:Json };
       can_delete_students: { Args: Record<PropertyKey, never>; Returns:boolean };
       set_usd_to_inr_rate: { Args: { p_rate:number }; Returns:number };
       can_manage_payments: { Args: Record<PropertyKey, never>; Returns:boolean };
