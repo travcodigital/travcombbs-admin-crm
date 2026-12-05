@@ -1386,38 +1386,39 @@ export async function recordStudentAffidavit(input: RecordStudentAffidavitInput)
 }
 
 // ---------------------------------------------------------------------------
-// 043: Name Diversion Details — one person's names as recorded on Passport / Aadhaar / PAN / Bank Statement.
-// Only student_name_diversion_profiles is written (never `students`); blank = null (not recorded).
+// 044: Saved Person Details — one person's (student / mother / father) details read by the affidavit generator.
+// Full replace per person (blank = not recorded); only student_name_diversion_profiles is written (never `students`).
 // ---------------------------------------------------------------------------
-const documentName = z.string().max(120).nullable().optional()
+const PERSON_DETAIL_FIELDS = [
+  "passport_name", "aadhaar_name", "pan_name", "bank_statement_name", "marksheet_name", "aadhaar_number", "pan_number", "nationality",
+  "date_of_birth", "passport_number", "passport_issue_date", "passport_expiry_date", "passport_issuing_authority", "passport_address",
+] as const;
+const personText = z.string().max(400).nullable().optional()
   .transform((v) => { const t = (v ?? "").replace(/\s+/g, " ").trim(); return t ? t : null; })
   .refine((v) => v === null || !/[{}<>]/.test(v), "Remove { } < > characters.");
 
-export const saveNameDiversionProfileInput = z.object({
+export const saveAffidavitPersonProfileInput = z.object({
   studentId: z.uuid(),
-  personRole: z.enum(["student", "mother", "father", "sponsor"]),
-  passportName: documentName,
-  aadhaarName: documentName,
-  panName: documentName,
-  bankStatementName: documentName,
+  personRole: z.enum(["student", "mother", "father"]),
+  details: z.object(Object.fromEntries(PERSON_DETAIL_FIELDS.map((k) => [k, personText])) as Record<(typeof PERSON_DETAIL_FIELDS)[number], typeof personText>).strict(),
 });
-export type SaveNameDiversionProfileInput = z.input<typeof saveNameDiversionProfileInput>;
+export type SaveAffidavitPersonProfileInput = z.input<typeof saveAffidavitPersonProfileInput>;
 
-const nameDiversionRowSchema = z.looseObject({
-  id: z.uuid(), student_id: z.uuid(), person_role: z.enum(["student", "mother", "father", "sponsor"]),
-  passport_name: z.string().nullable(), aadhaar_name: z.string().nullable(), pan_name: z.string().nullable(),
-  bank_statement_name: z.string().nullable(), updated_by: z.string().nullable(), created_at: z.string(), updated_at: z.string(),
+const personProfileRowSchema = z.looseObject({
+  id: z.uuid(), student_id: z.uuid(), person_role: z.enum(["student", "mother", "father"]),
+  ...Object.fromEntries(PERSON_DETAIL_FIELDS.map((k) => [k, z.string().nullable()])),
+  updated_by: z.string().nullable(), created_at: z.string(), updated_at: z.string(),
 });
 
-/** Saves one person's document-wise names for a student (upsert per (student, person)). */
-export async function saveNameDiversionProfile(input: SaveNameDiversionProfileInput) {
+/** Saves one person's details for a student (upsert per (student, person); the RPC validates and cleans every value). */
+export async function saveAffidavitPersonProfile(input: SaveAffidavitPersonProfileInput) {
   return run({
-    operation: "save_name_diversion_profile", schema: saveNameDiversionProfileInput, input, entityType: "student_name_diversion_profile",
+    operation: "save_affidavit_person_profile", schema: saveAffidavitPersonProfileInput, input, entityType: "student_name_diversion_profile",
     entity: (i) => ({ studentId: i.studentId, entityId: null }),
-    execute: (sb, i) => sb.rpc("save_name_diversion_profile", {
-      p_student: i.studentId, p_person_role: i.personRole, p_passport_name: i.passportName, p_aadhaar_name: i.aadhaarName,
-      p_pan_name: i.panName, p_bank_statement_name: i.bankStatementName,
+    execute: (sb, i) => sb.rpc("save_affidavit_person_profile", {
+      p_student: i.studentId, p_person_role: i.personRole,
+      p_details: Object.fromEntries(PERSON_DETAIL_FIELDS.map((k) => [k, i.details[k] ?? null])) as Json,
     }),
-    parse: (data) => nameDiversionRowSchema.parse(data) as unknown as StudentNameDiversionProfileRow,
+    parse: (data) => personProfileRowSchema.parse(data) as unknown as StudentNameDiversionProfileRow,
   });
 }

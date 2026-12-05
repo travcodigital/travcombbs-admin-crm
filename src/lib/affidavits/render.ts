@@ -34,27 +34,42 @@ const isLoop = (name: string) => name.endsWith("_rows");
 export type { AffidavitRenderData } from "@/lib/affidavits/registry";
 import type { AffidavitRenderData } from "@/lib/affidavits/registry";
 
-type TemplateTags = { values: string[]; flags: string[]; loops: Record<string, string[]> };
+type Condition = { flag: string; inverted: boolean };
+type TemplateTags = {
+  values: string[];
+  flags: string[];
+  loops: Record<string, string[]>;
+  /** Per value: the conditions around each of its occurrences ([] = printed unconditionally). */
+  occurrences: Record<string, Condition[][]>;
+};
 
 function templateTags(text: string): TemplateTags {
   const values = new Set<string>(), flags = new Set<string>(), loops: Record<string, Set<string>> = {};
-  const stack: string[] = [];
+  const occurrences: Record<string, Condition[][]> = {};
+  const stack: { name: string; inverted: boolean }[] = [];
   for (const [, kind, name] of text.matchAll(TAG)) {
     if (kind === "#" || kind === "^") {
       if (isLoop(name)) loops[name] ??= new Set();
       else flags.add(name);
-      stack.push(name);
+      stack.push({ name, inverted: kind === "^" });
     } else if (kind === "/") {
-      if (stack.pop() !== name) throw new AffidavitRenderError("TEMPLATE_INVALID", `The affidavit template has an unbalanced {/${name}} tag.`);
+      if (stack.pop()?.name !== name) throw new AffidavitRenderError("TEMPLATE_INVALID", `The affidavit template has an unbalanced {/${name}} tag.`);
     } else {
-      const loop = [...stack].reverse().find(isLoop);
-      if (loop) loops[loop].add(name);
-      else values.add(name);
+      const loop = [...stack].reverse().find((s) => isLoop(s.name));
+      if (loop) loops[loop.name].add(name);
+      else {
+        values.add(name);
+        (occurrences[name] ??= []).push(stack.map((s) => ({ flag: s.name, inverted: s.inverted })));
+      }
     }
   }
-  if (stack.length) throw new AffidavitRenderError("TEMPLATE_INVALID", `The affidavit template leaves {#${stack.at(-1)}} open.`);
-  return { values: [...values], flags: [...flags], loops: Object.fromEntries(Object.entries(loops).map(([k, v]) => [k, [...v]])) };
+  if (stack.length) throw new AffidavitRenderError("TEMPLATE_INVALID", `The affidavit template leaves {#${stack.at(-1)!.name}} open.`);
+  return { values: [...values], flags: [...flags], loops: Object.fromEntries(Object.entries(loops).map(([k, v]) => [k, [...v]])), occurrences };
 }
+
+/** A value is needed when at least one of its occurrences is printed with these flags. */
+const printed = (tags: TemplateTags, data: AffidavitRenderData, key: string) =>
+  (tags.occurrences[key] ?? [[]]).some((conds) => conds.every((c) => data[c.flag] === !c.inverted));
 
 function compile(template: Uint8Array, nullGetter?: (tag: string) => never): Docxtemplater<PizZip> {
   let zip: PizZip;
@@ -101,15 +116,16 @@ const flatValues = (data: AffidavitRenderData) => Object.values(data).flatMap((v
   typeof v === "string" ? [v] : Array.isArray(v) ? v.flatMap((row) => Object.values(row)) : []);
 
 /**
- * Fills the template with `data`. Every value must be a non-empty string, every flag a boolean, every loop row a
- * record with a non-empty string for each of the loop's keys; the output must be a valid, re-openable .docx whose
- * text contains no leftover tag or "undefined".
+ * Fills the template with `data`. Every flag must be a boolean; every value that is printed (outside a condition, or
+ * inside one that is on) must be a non-empty string; every loop row a record with a non-empty string for each of the
+ * loop's keys. The output must be a valid, re-openable .docx whose text contains no leftover tag or "undefined".
  */
 export function renderAffidavitDocx(template: Uint8Array, data: AffidavitRenderData): Buffer {
   const tags = inspectTemplate(template);
+  const badFlags = tags.flags.filter((k) => typeof data[k] !== "boolean");
   const missing = [
-    ...tags.values.filter((k) => typeof data[k] !== "string" || (data[k] as string).trim() === ""),
-    ...tags.flags.filter((k) => typeof data[k] !== "boolean"),
+    ...tags.values.filter((k) => !badFlags.length && printed(tags, data, k) && (typeof data[k] !== "string" || (data[k] as string).trim() === "")),
+    ...badFlags,
     ...Object.entries(tags.loops).filter(([k, keys]) => {
       const rows = data[k];
       return !Array.isArray(rows) || rows.some((row) => keys.some((key) => typeof row[key] !== "string" || row[key].trim() === ""));
@@ -121,9 +137,10 @@ export function renderAffidavitDocx(template: Uint8Array, data: AffidavitRenderD
   const doc = compile(template, (tag) => {
     throw new AffidavitRenderError("PLACEHOLDER_UNRESOLVED", `No value for: ${tag}.`, [tag]);
   });
+  // A value that is not printed (its condition is off) is passed as "" so docxtemplater never sees undefined.
   const used = [...tags.values, ...tags.flags, ...Object.keys(tags.loops)];
   try {
-    doc.render(Object.fromEntries(used.map((k) => [k, data[k]])));
+    doc.render(Object.fromEntries(used.map((k) => [k, data[k] ?? ""])));
   } catch (e) {
     if (e instanceof AffidavitRenderError) throw e;
     throw new AffidavitRenderError("TEMPLATE_INVALID", `The affidavit could not be rendered: ${describeDocxtemplaterError(e)}`);

@@ -3093,3 +3093,93 @@ ok('043: deleting the student removes its name details (cascade)', (await db.que
 ok('043: the other student\'s details are untouched', (await db.query('select count(*)::int n from student_name_diversion_profiles where student_id=$1',[sB])).rows[0].n===1);
 await as('exec','select delete_student_permanently($1)',[sB]);
 }
+
+// ---------------------------------------------------------------- 044 Saved Person Details (student / mother / father)
+{
+const sql044 = readSql(laterMigrations.find(name => name.startsWith('044')));
+// Rows that exist before 044: a sponsor row (must be removed) and a father row (must survive with its names).
+const pre = (await as('exec',"insert into students(first_name,university_id,state) values('Profile Pre',$1,'Goa') returning id",[uni]))[0].id;
+await as('exec','select save_name_diversion_profile($1,$2,$3,null,null,null)',[pre,'sponsor','UNCLE SPONSOR']);
+await as('exec','select save_name_diversion_profile($1,$2,$3,$4,null,null)',[pre,'father','RAMESH NAIK','RAMESH K NAIK']);
+const snap044 = async () => JSON.stringify((await db.query(`select (select jsonb_agg(to_jsonb(s) order by s.id) from students s) students,
+  (select jsonb_agg(to_jsonb(a) order by a.id) from student_generated_affidavits a) affidavits`)).rows[0]);
+const before044 = await snap044();
+await db.exec(sql044);
+console.log('applied 044');
+ok('044: students and generated affidavits unchanged', before044 === await snap044());
+const afterFirst = JSON.stringify((await db.query('select * from student_name_diversion_profiles order by id')).rows);
+await db.exec(sql044);
+ok('044 is idempotent (second run changes nothing)', afterFirst === JSON.stringify((await db.query('select * from student_name_diversion_profiles order by id')).rows));
+const preRows = (await db.query('select * from student_name_diversion_profiles where student_id=$1 order by person_role',[pre])).rows;
+ok('044: sponsor rows are deleted, other persons keep their names', preRows.length===1 && preRows[0].person_role==='father'
+  && preRows[0].passport_name==='RAMESH NAIK' && preRows[0].aadhaar_name==='RAMESH K NAIK' && preRows[0].passport_number===null);
+ok('044: the old 043 save function is dropped', (await db.query("select count(*)::int n from pg_proc where proname='save_name_diversion_profile'")).rows[0].n===0);
+try { await db.query("insert into student_name_diversion_profiles(student_id,person_role) values($1,'sponsor')",[pre]); ok('044: sponsor is rejected by the check constraint', false); }
+catch (e) { ok('044: sponsor is rejected by the check constraint', /check/i.test(e.message)); }
+
+const sA = (await as('exec',"insert into students(first_name,university_id,state,passport_number) values('Profile A',$1,'Goa','Z1234567') returning id",[uni]))[0].id;
+const sB = (await as('exec',"insert into students(first_name,university_id,state) values('Profile B',$1,'Goa') returning id",[uni]))[0].id;
+const save = (user, student, role, details) => as(user,'select save_affidavit_person_profile($1,$2,$3::jsonb) r',[student, role, JSON.stringify(details)]).then(r => r[0].r);
+const rowOf = async (student, role) => (await db.query('select * from student_name_diversion_profiles where student_id=$1 and person_role=$2',[student, role])).rows[0];
+
+const father = await save('exec', sA, 'father', {
+  passport_name: '  RAMESH   NAIK ', aadhaar_name: 'Ramesh Krishna Naik', pan_name: 'RAMESH K NAIK', bank_statement_name: 'R K NAIK',
+  marksheet_name: 'RAMESH NAIK', passport_number: 'n 1234567', passport_issue_date: '2018-04-02', passport_expiry_date: '2028-04-01',
+  passport_issuing_authority: 'Passport Office, Panaji', date_of_birth: '1975-06-15', nationality: 'Indian',
+  aadhaar_number: '1234 5678 9012', pan_number: 'abcde1234f', passport_address: 'H No 12, Margao, Goa' });
+ok('044: saves every detail, cleaned (whitespace, Aadhaar digits, upper-case PAN / passport)', father.passport_name==='RAMESH NAIK'
+  && father.aadhaar_number==='123456789012' && father.pan_number==='ABCDE1234F' && father.passport_number==='N1234567'
+  && father.passport_issue_date==='2018-04-02' && father.date_of_birth==='1975-06-15' && father.marksheet_name==='RAMESH NAIK');
+await save('exec', sA, 'mother', { aadhaar_name: 'SUNITA NAIK' });
+await save('fin', sA, 'student', {});
+const three = (await db.query('select person_role from student_name_diversion_profiles where student_id=$1 order by person_role',[sA])).rows.map(r => r.person_role);
+ok('044: student, mother and father are stored separately (an empty row is allowed)', JSON.stringify(three)===JSON.stringify(['father','mother','student']));
+const student = await rowOf(sA, 'student');
+ok('044: every detail is nullable', ['passport_name','aadhaar_name','pan_name','bank_statement_name','marksheet_name','passport_number','passport_issue_date',
+  'passport_expiry_date','passport_issuing_authority','date_of_birth','nationality','aadhaar_number','pan_number','passport_address'].every(k => student[k]===null));
+
+// Full replace: keys left out are cleared; a save without changes keeps updated_at / updated_by.
+const replaced = await save('exec', sA, 'father', { aadhaar_name: 'Ramesh Krishna Naik', passport_number: 'N1234567' });
+ok('044: a save replaces the person\'s details (missing keys cleared)', replaced.id===father.id && replaced.pan_name===null && replaced.date_of_birth===null && replaced.passport_number==='N1234567');
+const unchanged = await rowOf(sA, 'father');
+await save('mgr', sA, 'father', { aadhaar_name: 'Ramesh Krishna Naik', passport_number: 'N1234567' });
+ok('044: a save without changes keeps updated_at / updated_by', JSON.stringify(unchanged)===JSON.stringify(await rowOf(sA, 'father')));
+
+// Isolation: another student's father is a separate row; students is never written.
+await save('exec', sB, 'father', { aadhaar_name: 'VIJAY RAO' });
+ok('044: another student\'s details are a separate row', (await rowOf(sA, 'father')).aadhaar_name==='Ramesh Krishna Naik' && (await rowOf(sB, 'father')).aadhaar_name==='VIJAY RAO');
+const crm = (await db.query('select first_name, passport_number, aadhaar_number, father_name from students where id=$1',[sA])).rows[0];
+ok('044: the student\'s CRM profile is never written', crm.first_name==='Profile A' && crm.passport_number==='Z1234567' && crm.aadhaar_number===null && crm.father_name===null);
+
+// Validation.
+await expectErr('044: sponsor is refused by the RPC','exec','select save_affidavit_person_profile($1,$2,$3::jsonb)',[sA,'sponsor','{}'],'VALIDATION_FAILED');
+await expectErr('044: unknown person is refused','exec','select save_affidavit_person_profile($1,$2,$3::jsonb)',[sA,'uncle','{}'],'VALIDATION_FAILED');
+await expectErr('044: unknown detail keys are refused','exec','select save_affidavit_person_profile($1,$2,$3::jsonb)',[sA,'father','{"full_name":"X"}'],'VALIDATION_FAILED');
+await expectErr('044: non-text values are refused','exec','select save_affidavit_person_profile($1,$2,$3::jsonb)',[sA,'father','{"aadhaar_number":123}'],'VALIDATION_FAILED');
+await expectErr('044: missing student is refused','exec','select save_affidavit_person_profile($1,$2,$3::jsonb)',[crypto.randomUUID(),'father','{}'],'NOT_FOUND');
+await expectErr('044: a bad Aadhaar number is refused','exec','select save_affidavit_person_profile($1,$2,$3::jsonb)',[sA,'father','{"aadhaar_number":"1234"}'],'VALIDATION_FAILED');
+await expectErr('044: a bad PAN is refused','exec','select save_affidavit_person_profile($1,$2,$3::jsonb)',[sA,'father','{"pan_number":"12345ABCDE"}'],'VALIDATION_FAILED');
+await expectErr('044: a bad date is refused','exec','select save_affidavit_person_profile($1,$2,$3::jsonb)',[sA,'father','{"date_of_birth":"15/06/1975"}'],'VALIDATION_FAILED');
+await expectErr('044: expiry before issue is refused','exec','select save_affidavit_person_profile($1,$2,$3::jsonb)',[sA,'father','{"passport_issue_date":"2020-01-01","passport_expiry_date":"2019-01-01"}'],'VALIDATION_FAILED');
+await expectErr('044: braces are refused','exec','select save_affidavit_person_profile($1,$2,$3::jsonb)',[sA,'father','{"aadhaar_name":"{student_name}"}'],'VALIDATION_FAILED');
+
+// Activity: field names only, never values.
+const acts044 = (await db.query("select details from activity_logs where student_id=$1 and action='affidavit_profile.saved' order by created_at, id",[sA])).rows;
+ok('044: changes are logged with field names only', acts044.length===3 && acts044[0].details.person==='father'
+  && acts044[0].details.fields.includes('aadhaar_number') && !JSON.stringify(acts044).includes('123456789012') && !JSON.stringify(acts044).includes('RAMESH'));
+
+// RLS: every signed-in user reads; anon nothing; no direct writes.
+ok('044: every signed-in user reads the details', (await as('fin','select count(*)::int n from student_name_diversion_profiles where student_id=$1',[sA]))[0].n===3);
+await expectErr('044: anon cannot read','anon','select * from student_name_diversion_profiles',[],'permission denied');
+await expectErr('044: anon cannot save','anon','select save_affidavit_person_profile($1,$2,$3::jsonb)',[sA,'father','{}'],'permission denied');
+await expectErr('044: clients cannot insert directly','exec',"insert into student_name_diversion_profiles(student_id,person_role) values($1,'mother')",[sB],'permission denied');
+await expectErr('044: clients cannot update directly','exec',"update student_name_diversion_profiles set passport_number='X1234567' where student_id=$1",[sA],'permission denied');
+await expectErr('044: clients cannot delete directly','exec','delete from student_name_diversion_profiles where student_id=$1',[sA],'permission denied');
+
+// Cascade.
+await as('exec','select delete_student_permanently($1)',[sA]);
+ok('044: deleting the student removes its saved details (cascade)', (await db.query('select count(*)::int n from student_name_diversion_profiles where student_id=$1',[sA])).rows[0].n===0);
+ok('044: the other student\'s details are untouched', (await db.query('select count(*)::int n from student_name_diversion_profiles where student_id=$1',[sB])).rows[0].n===1);
+await as('exec','select delete_student_permanently($1)',[sB]);
+await as('exec','select delete_student_permanently($1)',[pre]);
+}

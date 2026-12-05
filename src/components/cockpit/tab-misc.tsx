@@ -69,6 +69,8 @@ function describe(a: ActivityLogRow): string {
     case "courier.status_changed": return `Courier ${str("tracking_number")}: ${humanize(str("from"))} → ${humanize(str("to"))} (live tracking)`;
     case "courier.manual_update": return `Courier ${str("tracking_number")}: ${humanize(str("to"))} — ${str("title")} (manual update)`;
     case "affidavit.generated": return `${str("name") || "Affidavit"} generated (v${str("version") || "1"})${d.pdf_status === "ready" ? " — DOCX + PDF" : " — DOCX only"}`;
+    case "name_diversion.saved":
+    case "affidavit_profile.saved": return `${humanize(str("person")) || "Person"} details saved for affidavits (${Array.isArray(d.fields) ? (d.fields as string[]).map((f) => humanize(f).toLowerCase()).join(", ") : "fields"})`;
     case "guardrail.blocked": return `Blocked: ${activationMessage(str("message"))}`;
     default: return humanize(a.action.replace(".", " "));
   }

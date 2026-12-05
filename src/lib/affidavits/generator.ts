@@ -3,12 +3,15 @@ import "server-only";
 /**
  * Student Affidavit Generator (server-only).
  *
- *   prepareAffidavit  — the template's fields pre-filled from the student's CRM data (read under the user's RLS),
- *                       with the required fields the CRM cannot supply flagged for manual entry.
- *   generateAffidavit — validate every required value → fill the exact Word template (docxtemplater) → convert to
+ *   prepareAffidavit  — the template's fields pre-filled (Saved Person Details → the student's CRM columns, read under
+ *                       the user's RLS), the required fields still empty flagged for manual entry, and — for a
+ *                       template with a person selector — every option's pre-fills (`presets`).
+ *   generateAffidavit — every submitted review value is used as sent (edits win; unsent keys fall back to the pre-fill of
+ *                       the chosen person) → validate → fill the exact Word template (docxtemplater) → convert to
  *                       PDF with a real office engine when one is available → upload both to the private bucket
  *                       (affidavits/<student>/<id>/, insert-only policy) → record_student_affidavit (next version +
- *                       activity line, via the workflow engine). The student's CRM profile is never written.
+ *                       activity line, via the workflow engine). Edited values live only in that version's
+ *                       input_snapshot: neither `students` nor the saved person details are ever written here.
  *
  * Student isolation: the student is loaded by id from the database on every call (no mutable student state is
  * cached between requests); only the immutable template files are cached.
@@ -22,10 +25,9 @@ import { purgeStorageObjects } from "@/lib/storage-purge";
 import { recordStudentAffidavit, type EngineResult } from "@/lib/workflow-engine";
 import type { StudentGeneratedAffidavitRow } from "@/types/database";
 import {
-  AFFIDAVIT_TEMPLATES, affidavitEndpoints, applySavedNames, buildAffidavitRenderData, getAffidavitTemplate, nameDiversionPresets,
-  nameDiversionProfilesFrom, nameDiversionRoleFrom, resolveAffidavitFields, templateAppliesTo, validateAffidavitValues,
-  type AffidavitEndpoints, type AffidavitStudentContext, type AffidavitTemplate, type NameDiversionPresets, type NameDiversionProfiles,
-  type ResolvedAffidavitField,
+  AFFIDAVIT_TEMPLATES, PERSON_DETAIL_KEYS, affidavitEndpoints, affidavitPresets, affidavitSelection, buildAffidavitRenderData,
+  getAffidavitTemplate, personProfilesFrom, resolveAffidavitFields, templateAppliesTo, validateAffidavitValues,
+  type AffidavitEndpoints, type AffidavitPresets, type AffidavitStudentContext, type AffidavitTemplate, type ResolvedAffidavitField,
 } from "@/lib/affidavits/registry";
 import { dayKey } from "@/lib/utils";
 import { AffidavitRenderError, DOCX_MIME, renderAffidavitDocx } from "@/lib/affidavits/render";
@@ -52,21 +54,28 @@ export function loadTemplateFile(template: AffidavitTemplate): Promise<Buffer> {
 }
 
 // ------------------------------------------------------------------------------------------------ Student context
-const STUDENT_COLUMNS = "id, full_name, gender, date_of_birth, nationality, passport_number, address, city, state, course, intake, academic_year, " +
-  "father_name, mother_name, father_phone, mother_phone, aadhaar_number, university_id";
+const STUDENT_COLUMNS = "id, full_name, gender, date_of_birth, nationality, passport_number, address, course, " +
+  "father_name, mother_name, aadhaar_number, father_passport_no, mother_passport_no, university_id";
 
-type LoadedStudent = { ctx: AffidavitStudentContext; countryCode: string | null; studentName: string; profiles: NameDiversionProfiles };
+type LoadedStudent = { ctx: AffidavitStudentContext; countryCode: string | null; studentName: string };
+type Supabase = Awaited<ReturnType<typeof createClient>>;
 
-/** 043: this student's saved Name Diversion Details (all empty when none are saved or 043 is not applied yet). */
-async function loadNameDiversionProfiles(supabase: Awaited<ReturnType<typeof createClient>>, studentId: string): Promise<NameDiversionProfiles> {
+/** 044: this student's Saved Person Details (all empty when none are saved). */
+async function loadPersonProfiles(supabase: Supabase, studentId: string) {
   const { data, error } = await supabase.from("student_name_diversion_profiles")
-    .select("person_role, passport_name, aadhaar_name, pan_name, bank_statement_name").eq("student_id", studentId);
-  if (error) console.error("[affidavits] name diversion details unavailable", error.message);
-  return nameDiversionProfilesFrom(error ? [] : (data ?? []).filter(Boolean));
+    .select(`person_role, ${PERSON_DETAIL_KEYS.join(", ")}`).eq("student_id", studentId);
+  if (error) console.error("[affidavits] saved person details unavailable", error.message);
+  return personProfilesFrom(error ? [] : ((data ?? []) as unknown as { person_role: string }[]));
+}
+
+/** The NEET category recorded on the NEET tab (only pre-fills the Undertaking when it is an exact category). */
+async function loadNeetCategory(supabase: Supabase, studentId: string): Promise<string | null> {
+  const { data } = await supabase.from("student_neet_records").select("category").eq("student_id", studentId).maybeSingle();
+  return data?.category ?? null;
 }
 
 /** Fresh read of one student (and their university) under the caller's RLS. null = not found / not visible. */
-async function loadStudentContext(supabase: Awaited<ReturnType<typeof createClient>>, studentId: string): Promise<LoadedStudent | null> {
+async function loadStudentContext(supabase: Supabase, studentId: string): Promise<LoadedStudent | null> {
   const { data: student, error } = await supabase.from("students").select(STUDENT_COLUMNS).eq("id", studentId).maybeSingle();
   if (error || !student) return null;
   const row = student as unknown as AffidavitStudentContext["student"] & { university_id: string };
@@ -74,12 +83,11 @@ async function loadStudentContext(supabase: Awaited<ReturnType<typeof createClie
     .eq("id", row.university_id).maybeSingle();
   const { university_id: _u, ...studentFields } = row;
   void _u;
-  const profiles = await loadNameDiversionProfiles(supabase, studentId);
+  const [profiles, neetCategory] = await Promise.all([loadPersonProfiles(supabase, studentId), loadNeetCategory(supabase, studentId)]);
   return {
-    ctx: { student: studentFields, university: uni ?? null, today: dayKey(new Date()), nameDiversion: { role: "student", profiles } },
+    ctx: { student: studentFields, university: uni ?? null, today: dayKey(new Date()), profiles, neetCategory },
     countryCode: uni?.country_code ?? null,
     studentName: row.full_name ?? "",
-    profiles,
   };
 }
 
@@ -89,15 +97,15 @@ export type AffidavitTemplateSummary = Pick<AffidavitTemplate, "slug" | "name" |
 export type PreparedAffidavit = {
   template: Pick<AffidavitTemplate, "slug" | "name" | "description" | "countryScope">;
   studentId: string;
-  /** All fields in template order, with the CRM suggestion (value "" + source "manual" when the CRM has none). */
+  /** All fields in template order, pre-filled for the default selector option (value "" + source "manual" when nothing is known). */
   fields: ResolvedAffidavitField[];
-  /** Required fields still empty after CRM pre-fill (must be entered before generating). */
+  /** Required fields still empty after the pre-fill (must be entered before generating). */
   missingRequiredFields: string[];
   optionalFields: string[];
   /** Earlier versions of this template for the student, newest first. */
   history: AffidavitVersionSummary[];
-  /** 043, Name Diversion only: the saved names and every person's / deponent's suggestions. */
-  nameDiversion: NameDiversionPresets | null;
+  /** Templates with a person selector: every option's pre-fills, sources, labels and active fields. */
+  presets: AffidavitPresets | null;
 };
 
 export type AffidavitVersionSummary = Omit<StudentGeneratedAffidavitRow, "input_snapshot" | "docx_storage_path" | "pdf_storage_path"> & {
@@ -143,10 +151,10 @@ export async function prepareAffidavit(studentId: string, templateSlug: string):
       template: { slug: template.slug, name: template.name, description: template.description, countryScope: template.countryScope },
       studentId: parsed.data.studentId,
       fields,
-      missingRequiredFields: fields.filter((f) => f.required && !f.value).map((f) => f.key),
+      missingRequiredFields: fields.filter((f) => f.active && f.required && !f.value).map((f) => f.key),
       optionalFields: fields.filter((f) => !f.required).map((f) => f.key),
       history: ((history ?? []) as StudentGeneratedAffidavitRow[]).map(summarize),
-      nameDiversion: template.slug === "name-diversion" ? nameDiversionPresets(loaded.ctx, loaded.profiles) : null,
+      presets: affidavitPresets(template, loaded.ctx),
     },
   };
 }
@@ -181,14 +189,12 @@ export async function generateAffidavit(input: GenerateAffidavitInput): Promise<
     return fail("TEMPLATE_NOT_APPLICABLE", `${template.name} is only for students of ${scopeLabel(template)}.`);
   }
 
-  // A key that is not sent falls back to the CRM suggestion; a key sent as "" / null stays empty (staff cleared it).
-  // Name Diversion: suggestions follow the chosen person, and the document names are always that person's SAVED names.
-  const role = nameDiversionRoleFrom(typeof values.subject_role === "string" ? values.subject_role : null) ?? "student";
-  const ctx: AffidavitStudentContext = { ...loaded.ctx, nameDiversion: { role, profiles: loaded.profiles } };
-  const resolved = Object.fromEntries(resolveAffidavitFields(template, ctx).map((f) => [f.key, f.value]));
-  let merged: Record<string, unknown> = { ...resolved };
+  // Every submitted value is used exactly as sent (review edits always win; "" / null = staff cleared it). A key that
+  // is not sent falls back to the pre-fill for the chosen person (the selector value sent, else the template default).
+  const sentSelection = template.selector ? values[template.selector.key] : undefined;
+  const ctx: AffidavitStudentContext = { ...loaded.ctx, selection: affidavitSelection(template, sentSelection) };
+  const merged: Record<string, unknown> = Object.fromEntries(resolveAffidavitFields(template, ctx).map((f) => [f.key, f.value]));
   for (const [key, value] of Object.entries(values)) merged[key] = value ?? "";
-  merged = applySavedNames(template, merged, loaded.profiles);
   const check = validateAffidavitValues(template, merged);
   if (check.unknownKeys.length) {
     return fail("VALIDATION_FAILED", `Unknown fields for ${template.name}: ${check.unknownKeys.join(", ")}.`,

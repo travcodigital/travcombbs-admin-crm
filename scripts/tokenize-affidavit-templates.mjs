@@ -1,339 +1,616 @@
-// Builds the six tokenized affidavit templates in templates/affidavits/ from ONE shared, publication-grade legal layout
-// (programmatic DOCX via the `docx` package). Run: node scripts/tokenize-affidavit-templates.mjs
+// Builds the six affidavit Word templates in templates/affidavits/<slug>.docx, EACH from its OWN original PDF in
+// templates/affidavits/originals/ (read-only archive). Run: node scripts/tokenize-affidavit-templates.mjs
 //
-// templates/affidavits/originals/FINANCIAL SPONSORSHIP DUPLICATE.docx is an untouched archive: it is the reference for
-// the Financial Sponsorship legal wording (reproduced word for word below) and is never read or written by this build.
+//   financial-sponsorship ← "FINANCIAL SPONSORSHIP .pdf"              visa-noc            ← "NOC Father.pdf"
+//   name-diversion        ← "Affidavit of Name Divergence -Father.pdf" power-of-attorney   ← "POA FATHER.pdf"
+//   undertaking           ← "UNDERTAKING .pdf"                         letter-of-authority ← "Affidavit of Authority.pdf"
 //
-// Layout (identical for every template):
-//   · A4 (210 × 297 mm); margins 1" left / right / bottom, 1.1" top. Natural pagination: keepNext / keepLines /
-//     cantSplit keep headings, the name table and the verification + signature block together (no "Cont'd" text).
-//   · Times New Roman. Title 15 pt bold caps, tracked, centred, 1 pt #1E293B rule. Body 11.5 pt, 1.35 line spacing,
-//     justified, 7 pt after. Every `{value}` is a bold run (no highlights, no underlined blanks).
-//   · Borderless 2-column header table: the deponent's / executant's declaration on the left, a fixed 35 × 45 mm photo
-//     box (0.75 pt #475569, 8.5 pt muted label) on the right — a nested table, so it never floats during conversion.
-//   · Numbered clauses with a hanging indent. Name Diversion adds a bordered "Official Document | Name Recorded" table
-//     whose single body row is a docxtemplater loop ({#name_rows} … {/name_rows}): only recorded names are printed.
-//   · VERIFICATION (EXECUTION for the POA / LOA, which are executed, not sworn) + a borderless 2-column signature table:
-//     Place / Date / notary attestation on the left; signing room, signature line, role and printed name on the right.
-//   · Footer: centred 9 pt muted "Page X of Y".
-// Tags: `{key}` = a value (src/lib/affidavits/registry.ts field or derived key), `{#flag}` / `{^flag}` / `{/flag}` =
-// docxtemplater conditions on a boolean derived key, `{#name_rows}` = the table loop. A stray brace fails the build.
+// A PDF cannot be "tokenized" in place, so each original is transcribed below into a declarative spec. The spec holds
+// that PDF's exact wording and paragraph order, page setup (A4 + margins measured from the PDF), the page-1 title page
+// ("Cont'd page 2"), line spacing, alignment, indents, Word list numbering, fonts (Times New Roman / Calibri / Sylfaen /
+// Arial runs where the original uses them), sizes, bold / underline / superscript, tab positions, signature block and
+// photo box (geometry measured from the PDF). Vertical positions are reproduced from the measured first-line position
+// of every paragraph (`y`, PDF points) with Word's line model, so blank lines become paragraph spacing. Every yellow
+// fill-in is a field: `F(key, "original label")`. Only the highlight / blank fill line is stripped.
+//
+// Nothing is cloned from another template, and no template falls back to another: a missing original fails the build.
+//
+// Parity check (also run by tests/affidavits.test.mjs): the template is rendered in "original" mode — every field
+// prints its ORIGINAL label and conditions take the original's branch — and its text must equal the original PDF's
+// text (pdftotext -raw, stored in originals/text/<slug>.txt) character for character, ignoring whitespace only.
 import fs from "node:fs";
 import path from "node:path";
-import {
-  AlignmentType, BorderStyle, Document, Footer, HeightRule, LevelFormat, Packer, PageNumber, Paragraph, ShadingType, Table,
-  TableCell, TableLayoutType, TableRow, TextRun, VerticalAlign, WidthType,
-} from "docx";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import PizZip from "pizzip";
+import Docxtemplater from "docxtemplater";
 
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
-const DIR = path.join(ROOT, "templates", "affidavits");
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+export const TEMPLATE_DIR = path.join(ROOT, "templates", "affidavits");
+export const ORIGINALS_DIR = path.join(TEMPLATE_DIR, "originals");
+export const ORIGINAL_TEXT_DIR = path.join(ORIGINALS_DIR, "text");
 
-// ------------------------------------------------------------------------------------------------ Measurements
-const MM = 56.6929; // twips per millimetre
-const A4 = { width: 11906, height: 16838 };
-const MARGIN = { top: 1584, right: 1440, bottom: 1440, left: 1440, header: 708, footer: 600 };
-const CONTENT = A4.width - MARGIN.left - MARGIN.right; // 9026 twips
-const PHOTO = { width: Math.round(35 * MM), height: Math.round(45 * MM) }; // 1984 × 2551
-const PHOTO_COL = PHOTO.width + 284; // the box + a 5 mm gutter
-const HANG = 504; // clause hanging indent (0.35")
+// ------------------------------------------------------------------------------------------------ Units & line model
+const tw = (pt) => Math.round(pt * 20);         // twips
+const emu = (pt) => Math.round(pt * 12700);      // EMU
+/** Word's single line height per point of font size (hhea ascender + descender + lineGap). */
+const LINE = { "Times New Roman": 1.1499, Calibri: 1.2207, Arial: 1.1499, Sylfaen: 1.3 };
+/** PDF text top (pdftotext yMin) minus Word's line top, per point of size (Times New Roman). */
+const TOP_OFFSET = 0.0973;
 
-const FONT = "Times New Roman";
-const BODY = 23; // half-points: 11.5 pt
-const INK = "111827";
-const MUTED = "64748B";
-const LINE = { line: 324, lineRule: "auto" }; // 1.35
-const AFTER = 140; // 7 pt
+// ------------------------------------------------------------------------------------------------ Spec DSL
+/** Text run. f: { b, u, sup, font, size } */
+const R = (text, f = {}) => ({ kind: "text", text, ...f });
+const B = (text, f = {}) => R(text, { b: true, ...f });
+const BU = (text, f = {}) => R(text, { b: true, u: true, ...f });
+/** Field: `{key}` in the template, the original's highlighted `label` in original mode. Same formatting options. */
+const F = (key, label, f = {}) => ({ kind: "field", key, label, ...f });
+const FB = (key, label, f = {}) => F(key, label, { b: true, ...f });
+const FBU = (key, label, f = {}) => F(key, label, { b: true, u: true, ...f });
+const BR = { kind: "br" };
+const TAB = { kind: "tab" };
+/** Inline docxtemplater tags (a condition inside one paragraph, or a loop over runs). */
+const IF = (flag) => ({ kind: "tag", tag: `{#${flag}}` });
+const END = (flag) => ({ kind: "tag", tag: `{/${flag}}` });
+/** A whole-paragraph condition: the tag paragraphs are removed by docxtemplater's paragraphLoop. */
+const WHEN = (flag, ...paras) => ({ when: flag, paras });
 
-const NONE = { style: BorderStyle.NONE, size: 0, color: "FFFFFF" };
-const NO_BORDERS = { top: NONE, bottom: NONE, left: NONE, right: NONE, insideHorizontal: NONE, insideVertical: NONE };
-const CELL_NONE = { top: NONE, bottom: NONE, left: NONE, right: NONE };
-const thin = (color, size = 4) => ({ style: BorderStyle.SINGLE, size, color });
+const SUP = { sup: true };
+const LINDA = (th) => [B("Ms. Linda Marenich (Georgian Citizen, born on: 1"), B("ST", SUP), B(" January, 2001, Personal number: 01019084967, issued by Ministry of Justice of Georgia on 12"), B(th, SUP), B(" March, 2020)")];
+const BIJIN = (tail) => [B("Mr. Bijin Binu Suganthi Bai "), R("(Indian Citizen, born on 01st May, 2001, Passport number: C0020888, issued by Regional Passport Office of India on 19th August 2024)"), R(" ", { font: "Arial" }), R(tail)];
 
-// ------------------------------------------------------------------------------------------------ Text helpers
-/** Derived values printed in regular weight (descriptions, not legal values). */
-const PLAIN_KEYS = new Set(["subject_description"]);
-const TAG = /(\{[#^/]?[a-z][a-z0-9_]*\})/;
+// ------------------------------------------------------------------------------------------------ The six originals
+/**
+ * Spec fields: original (PDF file name) · page {left,right,top,bottom} pt · size (body pt) · title {text,y} ·
+ * cont {x,y,size} · numbering {text, size, left, hanging} · box {x,y,w,h,label} (outer edge of the drawn rectangle) ·
+ * body: paragraphs { y (pdftotext yMin of the first line) | top, n (lines), mult (1 | 1.15 | 1.5), jc, ind {left,hanging},
+ *       num, tabs [pt], size, extra (pt added to the paragraph height), box (anchor the photo box here), runs } ·
+ * original: { data } — the original's branch for conditions / loops in the parity check.
+ */
+export const TEMPLATE_SPECS = [
+  // ---------------------------------------------------------------------------------------- Financial Sponsorship
+  {
+    slug: "financial-sponsorship",
+    original: "FINANCIAL SPONSORSHIP .pdf",
+    page: { left: 92.15, right: 92.05, top: 72, bottom: 72 },
+    size: 11,
+    title: { text: "AFFIDAVIT OF FINANCIAL SUPPORT", y: 635.70 },
+    cont: { x: 441.52, y: 747.95, size: 11 },
+    numbering: { text: "%1.", size: 11, left: 36, hanging: 18 },
+    box: { x: 108.2, y: 607, w: 83.5, h: 79, label: "PHOTO OF    PARENT" },
+    body: [
+      { y: 73.07, jc: "center", box: true, runs: [B("-2-")] },
+      { y: 100.53, n: 4, extra: 1.15, runs: [
+        R("I, ", { u: true }), FB("sponsor_name", "Fathers Name (as per Aadhar card)"), R(","), R(" ", { size: 12 }),
+        FB("sponsor_nationality", "(Nationality)"), R(" National, residing at "), FB("sponsor_address", "Address (as per students passport)"),
+        R(" bearing Aadhaar Card no "), FBU("sponsor_aadhaar_number", "Fathers Aadhar Card No"), R(". I am the "),
+        FB("sponsor_role", "Father"), R(" of  "), FB("student_name", "(Students Name)"), B(","),
+        R(" who is seeking admission to the Course "), FB("course_name", "(Course MBBS / M.D. Medical Doctor)"), R(" Program at "),
+        FB("university_name", "(University)"), R(", located in "), F("university_location", "Tbilisi, Georgia"), R("."),
+      ] },
+      { y: 179.15, n: 5, mult: 1.5, num: true, runs: [
+        R("That I hereby undertake to provide full financial support to my "), FB("child_relation", "(daughter/son)"), B(","), R(" of "),
+        FB("student_name", "(Students Name)"),
+        R(", towards all educational expenses, including university tuition fees, accommodation/hostel fees, living expenses, travel expenses, medical insurance, and any other costs incurred during the entire duration of "),
+        FB("pronoun_possessive", "(her/his)"), R(" studies at "), FB("university_name", "(University name)"), R("."),
+      ] },
+      { y: 292.91, n: 3, mult: 1.5, num: true, runs: [
+        R("That I possess sufficient financial means and resources to bear all such expenses necessary for "), FB("pronoun_possessive", "(her/his)"),
+        R(" education, maintenance, and welfare while pursuing "), FB("pronoun_possessive", "(her/his)"), R(" studies abroad."),
+      ] },
+      { y: 368.75, n: 4, mult: 1.5, num: true, runs: [
+        R("That this Affidavit is executed in good faith to confirm my commitment to financially support my "), FB("child_relation", "(daughter/son)"),
+        R(" and is being submitted to the concerned authorities in connection with "), F("pronoun_possessive", "her"),
+        R(" admission, student visa application, and any other related requirements."),
+      ] },
+      { y: 485.39, runs: [
+        R("Solemnly affirmed and signed before me on "), FBU("notary_date", "date of the notary"), R(" at "), FBU("notary_place", "place of notary"), R("."),
+      ] },
+      { top: 549.6, tabs: [187.0, 312.2], runs: [
+        TAB, FB("signature_name", "(Fathers  Name)", { font: "Calibri" }), TAB, R("DEPONENT"),
+      ] },
+    ],
+  },
 
-/** "text {key} text {#flag}…{/flag}" → runs: values bold, condition tags plain (they vanish when rendered). */
-function runs(line, base = {}) {
-  return line.split(TAG).filter(Boolean).map((part) => {
-    const m = /^\{([#^/]?)([a-z][a-z0-9_]*)\}$/.exec(part);
-    const bold = !!m && !m[1] && !PLAIN_KEYS.has(m[2]);
-    return new TextRun({ text: part, font: FONT, size: BODY, color: INK, ...base, ...(bold ? { bold: true } : {}) });
-  });
-}
-
-const body = (line, extra = {}) => new Paragraph({
-  children: runs(line), alignment: AlignmentType.JUSTIFIED, spacing: { ...LINE, after: AFTER }, ...extra,
-});
-const clause = (line, extra = {}) => body(line, { numbering: { reference: "clauses", level: 0 }, ...extra });
-const spacer = (after = 0, size = 8) => new Paragraph({ children: [new TextRun({ text: "", size })], spacing: { before: 0, after, line: 240 } });
-
-function title(text) {
-  return new Paragraph({
-    alignment: AlignmentType.CENTER,
-    spacing: { before: 0, after: 320 },
-    border: { bottom: { style: BorderStyle.SINGLE, size: 8, color: "1E293B", space: 8 } },
-    keepNext: true,
-    children: [new TextRun({ text: text.toUpperCase(), font: FONT, size: 30, bold: true, characterSpacing: 40, color: INK })],
-  });
-}
-
-// ------------------------------------------------------------------------------------------------ Blocks
-/** Fixed 35 × 45 mm photo box (a nested one-cell table: its size and position never change on conversion). */
-function photoBox(label) {
-  const border = thin("475569", 6);
-  return new Table({
-    width: { size: PHOTO.width, type: WidthType.DXA },
-    columnWidths: [PHOTO.width],
-    layout: TableLayoutType.FIXED,
-    alignment: AlignmentType.RIGHT,
-    borders: { top: border, bottom: border, left: border, right: border, insideHorizontal: NONE, insideVertical: NONE },
-    rows: [new TableRow({
-      height: { value: PHOTO.height, rule: HeightRule.EXACT },
-      cantSplit: true,
-      children: [new TableCell({
-        width: { size: PHOTO.width, type: WidthType.DXA },
-        verticalAlign: VerticalAlign.CENTER,
-        margins: { left: 120, right: 120, top: 80, bottom: 80 },
-        borders: { top: border, bottom: border, left: border, right: border },
-        children: [new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: { before: 0, after: 0, line: 252, lineRule: "auto" },
-          children: [new TextRun({ text: `AFFIX PASSPORT SIZE PHOTOGRAPH OF ${label}`, font: FONT, size: 17, color: MUTED, characterSpacing: 6 })],
-        })],
-      })],
-    })],
-  });
-}
-
-/** Borderless header: the declaration (left) and the photo box (right, top-aligned). */
-function header(intro, photoLabel) {
-  const left = CONTENT - PHOTO_COL;
-  return new Table({
-    width: { size: CONTENT, type: WidthType.DXA },
-    columnWidths: [left, PHOTO_COL],
-    layout: TableLayoutType.FIXED,
-    borders: NO_BORDERS,
-    rows: [new TableRow({
-      cantSplit: true,
-      children: [
-        new TableCell({ width: { size: left, type: WidthType.DXA }, borders: CELL_NONE, margins: { left: 0, right: 284, top: 0, bottom: 0 },
-          children: [body(intro, { spacing: { ...LINE, after: 0 } })] }),
-        new TableCell({ width: { size: PHOTO_COL, type: WidthType.DXA }, borders: CELL_NONE, margins: { left: 0, right: 0, top: 40, bottom: 0 },
-          children: [photoBox(photoLabel), spacer(0, 2)] }),
-      ],
-    })],
-  });
-}
-
-/** Name Diversion: bordered "Official Document | Name Recorded" table; the body row repeats per recorded name. */
-function nameTable() {
-  const width = CONTENT - HANG;
-  const cols = [Math.round(width * 0.42), width - Math.round(width * 0.42)];
-  const border = thin("CBD5E1", 4);
-  const borders = { top: border, bottom: border, left: border, right: border };
-  const cell = (text, w, opts = {}) => new TableCell({
-    width: { size: w, type: WidthType.DXA }, borders, verticalAlign: VerticalAlign.CENTER,
-    margins: { top: 100, bottom: 100, left: 160, right: 160 }, ...opts.cell,
-    children: [new Paragraph({ spacing: { before: 0, after: 0, line: 276, lineRule: "auto" }, keepNext: true, keepLines: true,
-      children: opts.head ? [new TextRun({ text, font: FONT, size: 21, bold: true, color: "1E293B", characterSpacing: 10 })] : runs(text) })],
-  });
-  return new Table({
-    width: { size: width, type: WidthType.DXA },
-    columnWidths: cols,
-    layout: TableLayoutType.FIXED,
-    indent: { size: HANG, type: WidthType.DXA },
-    borders: { top: border, bottom: border, left: border, right: border, insideHorizontal: border, insideVertical: border },
-    rows: [
-      new TableRow({ tableHeader: true, cantSplit: true, children: [
-        cell("OFFICIAL DOCUMENT", cols[0], { head: true, cell: { shading: { fill: "F1F5F9", type: ShadingType.CLEAR, color: "auto" } } }),
-        cell("NAME RECORDED", cols[1], { head: true, cell: { shading: { fill: "F1F5F9", type: ShadingType.CLEAR, color: "auto" } } }),
+  // ---------------------------------------------------------------------------------------- Name Divergence
+  {
+    slug: "name-diversion",
+    original: "Affidavit of Name Divergence -Father.pdf",
+    page: { left: 99.2, right: 67.7, top: 63.8, bottom: 63.8 },
+    size: 12,
+    title: { text: "AFFIDAVIT OF NAME DIVERGENCE", y: 625.86 },
+    cont: { x: 456.01, y: 727.41, size: 12 },
+    numbering: { text: "%1.", size: 12, left: 36, hanging: 18 },
+    box: { x: 115.2, y: 680, w: 83.5, h: 79, label: "PHOTO" },
+    body: [
+      { y: 64.77, jc: "center", box: true, runs: [R("-2-")] },
+      { y: 92.37, n: 3, runs: [
+        R("I, "), FB("deponent_title", "Mr."), B(" "), FB("name_aadhaar", "Fathers Name (as per fathers Aadhar card)"), R(" "),
+        FB("deponent_nationality", "(Nationality)"), R(" National, R/o"), B(" "), FB("deponent_address", "Address( as per the students passport)"),
+        B(", "), R("do hereby solemnly affirm and declare as follows:"),
+      ] },
+      { y: 147.81, n: 3, extra: 0.85, num: true, runs: [
+        R("That my name is mentioned as "), FB("name_passport", "Fathers Name (as per students passport )"), R(" on the "),
+        FB("passport_nationality", "(Nationality)"), R(" Passport bearing No. "),
+        FB("student_passport_number", "(students passport no.)", { font: "Calibri" }),
+        IF("is_parent"), R(" ", { font: "Calibri" }), R("of my "), FB("child_relation", "(daughter/son)"), R(" "), FB("student_name", "(Students Name)"), END("is_parent"),
+        R("."),
+      ] },
+      { y: 203.73, n: 3, num: true, runs: [
+        R("That my name is mentioned as "), FB("name_aadhaar", "Fathers Name (as per fathers Aadhar card)"),
+        R(" on my Government Identity Document, namely Aadhaar Card bearing No"), B("."), R(" "), FB("aadhaar_number", "(Fathers Aadhar Card No.)"),
+      ] },
+      WHEN("has_pan", { y: 258.93, n: 2, num: true, runs: [
+        R("That my name is mentioned as "), FB("name_pan", "Fathers Name (as per fathers PAN card)"), R(" on my PAN Card bearing No. "),
+        FB("pan_number", "Fathers PAN Card No"), R("."),
       ] }),
-      // {document} stays regular, {name} bold: a loop row (docxtemplater repeats the whole row per entry).
-      new TableRow({ cantSplit: true, children: [
-        new TableCell({ width: { size: cols[0], type: WidthType.DXA }, borders, verticalAlign: VerticalAlign.CENTER,
-          margins: { top: 100, bottom: 100, left: 160, right: 160 },
-          children: [new Paragraph({ spacing: { before: 0, after: 0, line: 276, lineRule: "auto" }, keepLines: true,
-            children: [new TextRun({ text: "{#name_rows}{document}", font: FONT, size: BODY, color: INK })] })] }),
-        cell("{name}{/name_rows}", cols[1]),
+      WHEN("has_marksheet", { y: 300.45, n: 4, num: true, runs: [
+        R("That my name is mentioned as "), FB("name_marksheet", "Fathers name (as per Students Marksheets)"),
+        R(" in the Secondary School Certificate Examination Mark Sheet and Higher Secondary School Certificate Examination Mark Sheet"),
+        IF("is_parent"), R(" of my "), F("child_relation", "daughter/son"), R(" "), FB("student_name", "Students Name"), END("is_parent"), B("."),
       ] }),
+      WHEN("has_bank_statement", { y: 369.33, n: 2, num: true, runs: [
+        R("That my name is mentioned as "), FB("name_bank_statement", "Fathers Name (as per the Bank statement)"), R(" on the Bank Statement."),
+      ] }),
+      { y: 410.85, n: 8, num: true, runs: [
+        R("That I hereby declare and confirm that the above-mentioned names:"),
+        { kind: "tag", tag: "{#name_rows}" }, BR, { kind: "tag", tag: "{letter}" }, R(")"), B("{name}"), { kind: "tag", tag: "{/name_rows}" },
+        BR, R("refer to one and the same person, that is myself, and there is no difference or discrepancy in the identity of the person mentioned under the aforesaid names."),
+      ] },
+      { y: 534.93, n: 3, num: true, runs: [
+        R("That I further declare and confirm that henceforth, for all official, legal, and identification purposes, I shall be known and identified by my full name as per my Aadhaar Card, i.e., "),
+        FB("name_aadhaar", "Fathers Name (as per fathers Aadhar card)"), B("."),
+      ] },
+      { y: 590.13, n: 2, num: true, runs: [
+        R("That the contents of this Affidavit are true and correct to the best of my knowledge and belief, and nothing material has been concealed therein."),
+      ] },
+      { y: 645.57, runs: [
+        B("Solemnly affirmed and signed before me on this "), FBU("notary_date", "(Date)"), B(" at "), FBU("notary_place", "(place of notary)"), BU("."),
+      ] },
+      { y: 701.97, ind: { left: 327.14 }, runs: [R("DEPONENT")] },
     ],
-  });
-}
-
-/** VERIFICATION / EXECUTION heading + clause, then the signature table — all kept on one page. */
-function closing(doc) {
-  const heading = new Paragraph({
-    alignment: AlignmentType.CENTER, keepNext: true, keepLines: true, spacing: { before: 280, after: 120 },
-    children: [new TextRun({ text: doc.closingHeading, font: FONT, size: BODY, bold: true, characterSpacing: 60, color: INK })],
-  });
-  const text = body(doc.closingText, { keepNext: true, keepLines: true, spacing: { ...LINE, after: 200 } });
-  const half = Math.round(CONTENT / 2);
-  const line = (t, extra = {}) => new Paragraph({ children: runs(t, extra.run), spacing: { before: 0, after: extra.after ?? 60, line: 276, lineRule: "auto" },
-    alignment: extra.align ?? AlignmentType.LEFT, keepNext: true, keepLines: true });
-  const leftCell = new TableCell({
-    width: { size: half, type: WidthType.DXA }, borders: CELL_NONE, verticalAlign: VerticalAlign.BOTTOM, margins: { left: 0, right: 200, top: 0, bottom: 0 },
-    children: [
-      line("Place: {notary_place}"),
-      line("Date: {notary_date}", { after: 360 }),
-      line(doc.attestation, { run: { italics: true }, after: 0 }),
-    ],
-  });
-  const rightCell = new TableCell({
-    width: { size: CONTENT - half, type: WidthType.DXA }, borders: CELL_NONE, verticalAlign: VerticalAlign.BOTTOM, margins: { left: 200, right: 0, top: 0, bottom: 0 },
-    children: [
-      spacer(0), spacer(0), spacer(0), spacer(720),
-      line("________________________________", { align: AlignmentType.CENTER, after: 40 }),
-      new Paragraph({ alignment: AlignmentType.CENTER, keepNext: true, keepLines: true, spacing: { before: 0, after: 40 },
-        children: [new TextRun({ text: doc.signatureLabel, font: FONT, size: BODY, bold: true, characterSpacing: 40, color: INK })] }),
-      line("{signature_name}", { align: AlignmentType.CENTER, after: 0 }),
-    ],
-  });
-  const signatures = new Table({
-    width: { size: CONTENT, type: WidthType.DXA }, columnWidths: [half, CONTENT - half], layout: TableLayoutType.FIXED, borders: NO_BORDERS,
-    rows: [new TableRow({ cantSplit: true, children: [leftCell, rightCell] })],
-  });
-  return [heading, text, signatures];
-}
-
-function footer() {
-  return new Footer({ children: [new Paragraph({
-    alignment: AlignmentType.CENTER, spacing: { before: 0, after: 0 },
-    children: [new TextRun({ children: ["Page ", PageNumber.CURRENT, " of ", PageNumber.TOTAL_PAGES], font: FONT, size: 18, color: MUTED })],
-  })] });
-}
-
-function buildDocument(doc) {
-  const clauses = doc.clauses.flatMap((c, i) => {
-    const isLast = i === doc.clauses.length - 1;
-    const p = clause(c, doc.tableAfterClause === i ? { keepNext: true, keepLines: true } : isLast ? { keepLines: true } : {});
-    return doc.tableAfterClause === i ? [p, nameTable(), spacer(AFTER)] : [p];
-  });
-  return new Document({
-    creator: "Travco Ops Portal",
-    title: doc.title,
-    description: "Affidavit template (docxtemplater placeholders).",
-    styles: {
-      default: {
-        document: { run: { font: FONT, size: BODY, color: INK }, paragraph: { spacing: { ...LINE, after: AFTER } } },
-      },
-    },
-    numbering: {
-      config: [{
-        reference: "clauses",
-        levels: [{ level: 0, format: LevelFormat.DECIMAL, text: "%1.", alignment: AlignmentType.LEFT,
-          style: { paragraph: { indent: { left: HANG, hanging: HANG } }, run: { font: FONT, size: BODY, bold: true } } }],
-      }],
-    },
-    sections: [{
-      properties: { page: { size: A4, margin: MARGIN } },
-      footers: { default: footer() },
-      children: [
-        title(doc.title),
-        header(doc.intro, doc.photoLabel),
-        spacer(200),
-        ...clauses,
-        ...closing(doc),
+    original_data: {
+      is_parent: true, has_pan: true, has_marksheet: true, has_bank_statement: true,
+      name_rows: [
+        { letter: "a", name: "Fathers Name (as per students passport )" },
+        { letter: "b", name: "Fathers Name (as per fathers Aadhar card) and" },
+        { letter: "c", name: "Fathers Name (as per fathers PAN card)" },
+        { letter: "d", name: "Fathers name (as per Students Marksheets)" },
+        { letter: "e", name: " Fathers Name (as per the Bank statement)" },
       ],
-    }],
-  });
-}
+    },
+  },
 
-// ------------------------------------------------------------------------------------------------ Wording
-const SUBMITTED = "student visa application, and any other related requirements.";
-const AFFIRM = "do hereby solemnly affirm and declare as under:";
-const SWORN = "Solemnly affirmed and signed before me";
-const EXECUTED = "Signed and executed before me";
-const verified = (n) => `Verified at {notary_place} on this {notary_date} that the contents of paragraphs 1 to ${n} of the above Affidavit are true and correct to the best of my knowledge and belief, and that nothing material has been concealed therefrom.`;
-const executed = (what) => `Executed at {notary_place} on this {notary_date}. I confirm that the contents of this ${what} have been read over and explained to me, that I have understood them, and that I have signed it of my own free will.`;
+  // ---------------------------------------------------------------------------------------- Undertaking
+  {
+    slug: "undertaking",
+    original: "UNDERTAKING .pdf",
+    page: { left: 85.05, right: 72, top: 72, bottom: 72 },
+    size: 11,
+    title: { text: "AFFIDAVIT CUM UNDERTAKING", y: 639.7 },
+    cont: { x: 461.47, y: 750.59, size: 11 },
+    numbering: { text: "%1", size: 11, left: 39.2, hanging: 18 },
+    pageTwoSpacer: 23.76,
+    body: [
+      { y: 96.93, size: 12, jc: "center", runs: [R("-2-")] },
+      { y: 120.83, n: 4, mult: 1.15, jc: "both", runs: [
+        R("I, "), F("student_title", "Ms"), R(" "), FB("student_name", "(Students Name)"), B(" "), FB("child_relation", "(daughter/Son)"), R(" of "),
+        B("Mr. "), FB("father_name", "Fathers Name (as per Aadhar)"), R(" and Mrs "), FB("mother_name", "Mothers Name (as per Aadhar)"), R(", "),
+        FB("student_nationality", "(Nationality)"), R(" National, "), FB("student_age_status", "(Major/Minor)"), R(" of age, R/O "),
+        FB("student_address", "Students Address"), R(", holding "), FB("student_nationality", "(Nationality)"), R(" Passport Bearing no:"),
+        F("student_passport_number", "____________"), R(", do hereby Solemnly affirm and State as under:"),
+      ] },
+      { y: 187.07, n: 3, mult: 1.15, jc: "both", num: true, runs: [
+        R("That I am a student who appeared for the National Eligibility cum Entrance Test Examination (NEET) held by the National Testing Agency (NTA) in "),
+        FB("neet_year", "(Year of Answer)"), B(","), R(" in pursuit of admission to the MBBS Program in Medical Colleges."),
+      ] },
+      { y: 230.75, n: 3, mult: 1.15, jc: "both", num: true, runs: [
+        R("That I was unable to secure a Passing Grade/Qualifying NEET Score of Minimum "), FB("neet_percentile", "50"), B("th", SUP), B(" "),
+        B("Percentile ("), FB("neet_category", "General"), B(" Category)"), R(" in the NEET Examination conducted by NTA in the year "),
+        F("neet_year", "2026"),
+      ] },
+      { y: 274.19, n: 3, mult: 1.15, jc: "both", num: true, runs: [
+        R("That I have approached Travco Educational Consultants Pvt. Ltd. for Educational Consultation with the aim of pursuing MBBS/M.D. (Medical Doctor) at "),
+        FBU("university_name", "(University)"), R(" in"), B(" "), FBU("university_location", "(University Location)"),
+      ] },
+      { y: 317.87, n: 8, mult: 1.15, jc: "both", num: true, runs: [
+        R("That I have been informed by the Management of Travco Educational Consultants Pvt. Ltd. and fully made aware that on completion of 6 years MBBS/M.D (Medical Doctor) Undergraduate Degree Programme that I will "),
+        B("NOT"), R(" have ‘Eligibility Certification’ since I have not secured a passing grade in my NEET Examination "), FB("neet_year", "(Year of Answer)"), B(","),
+        R(" which is mandatory requirement to apply for the Permanent Registration and Licence to Practice from Indian Medical Regulatory Board nor will I be able to pursue the Post Graduate Medical Programme in India as per the norms mentioned in The Gazette of India Ref no: CG-DL-E-22112021-231275 dated 18"),
+        R("th", SUP), R(" November 2021 and the circulars published by the Indian Medical Regulatory Board."),
+      ] },
+      { y: 448.91, n: 7, mult: 1.15, jc: "both", num: true, runs: [
+        R("That I have also understood the Eligibility and Rules & Regulations as per the norms mentioned in The Gazette of India Ref no: CG-DL-E-30062023-246874 dated 28"),
+        R("th", SUP), R(" June 2023 and the circulars published by the Indian Medical Regulatory Board that are required for appearing in the Foreign Medical Graduate Examination (FMGE) / National Exit Test (NEXT) conducted by the Indian Medical Regulatory Board to obtain Permanent Registration and Licence to Practice and also pursue the Post Graduate Medical Programme in India."),
+      ] },
+      { y: 550.67, n: 3, mult: 1.15, jc: "both", num: true, runs: [
+        R("That despite being aware of these limitations, I still wish to pursue my ambition of Medical profession by enrolling in the MBBS/M.D. (Medical Doctor) programme at "),
+        FB("university_name", "(University)"), R(" in"), B(" "), FB("university_location", "(University Location)"),
+      ] },
+      { y: 594.35, n: 2, mult: 1.15, jc: "both", num: true, runs: [
+        R("I hereby declare that all the information provided herein above is true and correct to the best of my knowledge and belief."),
+      ] },
+      { y: 653.87, ind: { left: 38.4 }, runs: [
+        R("Solemnly affirmed on "), FB("notary_date", "(date)"), R(" at "), FB("notary_place", "(place of notary)"),
+      ] },
+      { y: 698.99, tabs: [41.14, 341.41], runs: [TAB, R("PHOTO"), TAB, R("DEPONENT")] },
+    ],
+  },
 
-const affidavit = (doc) => ({ signatureLabel: "DEPONENT", closingHeading: "VERIFICATION", closingText: verified(doc.clauses.length), attestation: SWORN, ...doc });
-const deed = (doc, what) => ({ signatureLabel: "EXECUTANT", photoLabel: "EXECUTANT", closingHeading: "EXECUTION", closingText: executed(what), attestation: EXECUTED, ...doc });
+  // ---------------------------------------------------------------------------------------- Affidavit cum NOC
+  {
+    slug: "visa-noc",
+    original: "NOC Father.pdf",
+    page: { left: 72, right: 72, top: 72, bottom: 72 },
+    size: 11,
+    title: { text: "AFFIDAVIT CUM NOC", y: 654.7 },
+    cont: { x: 461.56, y: 742.91, size: 11 },
+    box: { x: 82, y: 524, w: 79, h: 73, label: "PHOTO OF    PARENT" },
+    body: [
+      { y: 73.07, jc: "center", box: true, runs: [R("-2-")] },
+      { top: 106, n: 2, mult: 1.15, jc: "both", extra: 4.9, runs: [
+        R("I, "), FB("deponent_name", "Fathers Name (as per fathers Aadhar card)"), R(" bearing Aadhaar Card no: "),
+        F("deponent_aadhaar_number", "(Father Aadhar Card No)", { font: "Sylfaen" }), B(", "), R("Major of age R/o"), R(" ", { font: "Sylfaen" }),
+        F("deponent_address", "(Students Address as per Passport)", { font: "Sylfaen" }), R(", ", { font: "Sylfaen" }),
+        R(" do hereby Solemnly affirm and Declare as under:"),
+      ] },
+      { y: 158.99, n: 3, mult: 1.15, jc: "both", runs: [
+        R("1. I am the Parent of "), FB("student_name", "(Student Name as Per Passport)"), B(","), R(" Minor of age, born on "),
+        FB("student_dob", "(Student DOB)"), R(" "), FB("student_nationality", "(Nationality)"), R(" National with Passport No: "),
+        FB("student_passport_number", "(Student Passport Number)"), R(" , Date of issue: "), FB("student_passport_issue_date", "(Student Passport Issuing Date)"),
+        B(", "), R("Date of   Expiry: "), FB("student_passport_expiry_date", "(Student Passport Expiry Date)"),
+      ] },
+      { y: 217.07, n: 6, mult: 1.15, jc: "both", runs: [
+        R("2. I state that my "), FB("child_relation", "(Daughter/Son)"), R("  "), FB("student_name", "(Student Name as Per Passport)"), B("."),
+        R(" is under age and thereby authorize "), ...LINDA("th"), R(" to represent my "), FB("child_relation", "(Daughter/Son)"),
+        R(" with the National Center for Educational Quality Enhancement, Ministry of Education and Science of Georgia in order to enroll "),
+        FB("pronoun_object", "(her/him)"), R(" at the "), FB("university_name", "(University Name)"),
+        R(" through the Ministry of Education and Science of Georgia, or with any other governmental or non-         governmental bodies, sign any necessary applications and documents, submit and collect documents  and act in my capacity."),
+      ] },
+      { y: 333.4, n: 4, mult: 1.15, jc: "both", runs: [
+        R("3. I also authorize "), ...LINDA("TH"),
+        R(" to fill Residency Permit application in Justice House, Tbilisi on behalf of me and also give authority to my "),
+        FB("child_relation", "(Daughter/Son)"), R(" to take residence permit in Tbilisi, Georgia."),
+      ] },
+      { y: 406.19, mult: 1.15, jc: "both", runs: [
+        R("4. I have no objection to my "), FB("child_relation", "(Daughter/Son)"), R("  travelling to Georgia for study."),
+      ] },
+      { y: 441.23, mult: 1.15, jc: "both", runs: [
+        R("5. I will be responsible for my "), FB("child_relation", "(Daughter/Son)"), R("  "), FB("student_name", "(Student Name as Per Passport)"), B("."),
+      ] },
+      // The original stretches this single line to the right margin: justified + a trailing line break.
+      { y: 478.43, n: 2, mult: 1.15, jc: "both", ind: { left: 11 }, runs: [
+        R("Solemnly affirmed and signed before me on "), FB("notary_date", "(Date)"), R(" at "), FB("notary_place", "(Place of Notary)"), B("."), BR,
+      ] },
+      { y: 571.31, mult: 1.15, ind: { left: 280.49 }, runs: [R("1.   DEPONENT")] },
+    ],
+  },
 
-/** Document text per template. Keys are src/lib/affidavits/registry.ts fields (+ the template's derived keys). */
-const TEMPLATES = [
-  affidavit({
-    // The archived master's wording, word for word (only the fill-in blanks became {values}).
-    output: "financial-sponsorship.docx",
-    title: "Affidavit of Financial Support",
-    photoLabel: "PARENT",
-    intro: "I, {sponsor_name}, {sponsor_nationality} National, residing at {sponsor_address} bearing Aadhaar Card no {sponsor_aadhaar_number}. I am the {sponsor_relation} of {student_name}, who is seeking admission to the {course_name} Program at {university_name}, located in {university_location}.",
-    clauses: [
-      "That I hereby undertake to provide full financial support to my {child_relation}, of {student_name}, towards all educational expenses, including university tuition fees, accommodation/hostel fees, living expenses, travel expenses, medical insurance, and any other costs incurred during the entire duration of {pronoun_possessive} studies at {university_name}.",
-      "That I possess sufficient financial means and resources to bear all such expenses necessary for {pronoun_possessive} education, maintenance, and welfare while pursuing {pronoun_possessive} studies abroad.",
-      "That this Affidavit is executed in good faith to confirm my commitment to financially support my {child_relation} and is being submitted to the concerned authorities in connection with {pronoun_possessive} admission, student visa application, and any other related requirements.",
+  // ---------------------------------------------------------------------------------------- Power of Attorney
+  {
+    slug: "power-of-attorney",
+    original: "POA FATHER.pdf",
+    page: { left: 72, right: 72, top: 72, bottom: 72 },
+    size: 11,
+    title: { text: "POWER OF ATTORNEY", y: 644.34 },
+    cont: { x: 461.71, y: 749.87, size: 11 },
+    body: [
+      { y: 73.07, jc: "center", runs: [R("-2-")] },
+      { y: 100.19, n: 4, mult: 1.15, runs: [
+        R("I, "), FB("executant_name", "Fathers Name (as per fathers Aadhar card)"), R(" "), F("executant_age_status", "Minor"),
+        R(" of age residing at "), FB("executant_address", "(Students Address as per passport)"), R(" born on "),
+        FB("executant_dob", "(Father’s DOB)"), B(", "), FB("executant_nationality", "(Nationality)"), R(" Citizen with Passport No: "),
+        FB("executant_passport_number", "(Fathers Passport Number)"), R(" Issued by "), FB("executant_passport_authority", "(Fathers Passport Issuing Authority)"),
+        R(", on "), FB("executant_passport_issue_date", "(Fathers Passport Issuing date)"), R(", do hereby solemnly affirm and declare as under:"),
+      ] },
+      { y: 172.91, n: 5, mult: 1.15, runs: [
+        R("1. I am the "), FB("parent_relation", "(Father/Mother)"), R(" of "), FB("student_name", "Student Name (As per Passport)"),
+        R(", who is "), F("student_age_status", "(Major/Minor)"), R(" of age born on "), FB("student_dob", "(Students DOB)"), B(","), BR,
+        FB("student_nationality", "(Nationality)"), R(" Citizen with Passport No: "), FB("student_passport_number", "(Students Passport No)"), BR,
+        R("Date of Issue: "), FB("student_passport_issue_date", "(Students Passport Issuing Date)"), BR,
+        R("Date of Expiry : "), FB("student_passport_expiry_date", "(Students Passport Expiry Date)"),
+      ] },
+      { y: 260.27, n: 7, mult: 1.15, runs: [
+        R("2. I state that my "), FB("child_relation", "(daughter/Son)"), B(" "), FB("student_name", "Student Name (As per Passport)"),
+        R(", is under age and thereby authorize "), ...BIJIN("to represent my "), FB("child_relation", "(daughter/Son)"),
+        R(" with the National Center for Educational Quality Enhancement, Ministry of Education and Science of Georgia in order to enroll "),
+        F("pronoun_object", "her"), R(" at the "), FB("university_name", "(University)"),
+        R(" through the Ministry of Education and Science of Georgia, or with any other governmental or non-governmental bodies, sign any necessary applications and documents, submit and collect documents and act in my "),
+        F("child_relation", "daughter"), R("’s capacity."),
+      ] },
+      { y: 391.31, n: 6, mult: 1.15, runs: [
+        R("3. I also authorize "), ...BIJIN(" to be my representative in all banks, for account opening, Bank statement, to take any kind of document/s, deposit, withdraw and transfer money, to receive and collect Plastic card, Internet and Mobile banking activation, pin and passwords, to fix blocked account, sign any necessary applications and documents and to carry out any activities related to banking on my "),
+        FB("child_relation", "(daughter/son)"), R(" behalf."),
+      ] },
+      { y: 493.07, n: 7, mult: 1.15, runs: [
+        R("4. I also authorize "), ...BIJIN("to fill and apply Temporary Residency Permit application in Public Service Hall, to apply for extension, to apply for visa, submit house owner form, to collect my Temporary Resident card, sign any necessary applications and documents, submit and collect any documents and act in my "),
+        FB("child_relation", "(daughter/son)"), R(" capacity in Public Service Hall in Tbilisi, on behalf of me and also give authority to my "),
+        FB("child_relation", "(daughter/son)"), R(" to take residence permit in Tbilisi, Georgia."),
+      ] },
+      { y: 623.87, mult: 1.15, tabs: [304.31], runs: [FB("notary_date", "(Date)"), TAB, R("Signature:")] },
+      { y: 711.23, mult: 1.15, runs: [R("PHOTO")] },
     ],
-  }),
-  affidavit({
-    output: "name-diversion.docx",
-    title: "Affidavit of One and the Same Person",
-    photoLabel: "DEPONENT",
-    intro: `I, {deponent_name}, {deponent_nationality} National, residing at {deponent_address}, bearing Aadhaar Card no {deponent_aadhaar_number}, {#deponent_is_student}the student, holder of Passport No. {student_passport_number}{/deponent_is_student}{^deponent_is_student}the {deponent_relation} of {student_name}, holder of Passport No. {student_passport_number}{/deponent_is_student}, ${AFFIRM}`,
-    clauses: [
-      "That {#subject_is_deponent}my name is{/subject_is_deponent}{^subject_is_deponent}the name of {subject_description}, {subject_name}, is{/subject_is_deponent} recorded in the following official documents as stated against each:",
-      "That all the names stated above refer to one and the same person, namely {subject_name}, and not to two or more different persons. The variation has arisen only on account of the manner in which the name was spelt or recorded in the respective documents.",
-      "That {subject_name} is the correct and full name, and the names stated above may be read and treated as one and the same for all official purposes.",
-      "That this Affidavit is executed in good faith to confirm the above facts and is being submitted to the concerned authorities in connection with {#deponent_is_student}my{/deponent_is_student}{^deponent_is_student}the{/deponent_is_student} admission, student visa application, and any other related requirements{^deponent_is_student} of {student_name}{/deponent_is_student}.",
+  },
+
+  // ---------------------------------------------------------------------------------------- Affidavit of Authority
+  {
+    slug: "letter-of-authority",
+    original: "Affidavit of Authority.pdf",
+    page: { left: 92.15, right: 92.05, top: 72, bottom: 72 },
+    size: 11,
+    title: { text: "AFFIDAVIT OF AUTHORITY", y: 624.42 },
+    cont: { x: 435.86, y: 725.97, size: 12 },
+    numbering: { text: "%1", size: 12, left: 36, hanging: 18 },
+    box: { x: 108.2, y: 642.2, w: 83.5, h: 79, label: "PHOTO OF    STUDENT" },
+    body: [
+      { y: 73.17, size: 12, jc: "center", box: true, runs: [R("-2-")] },
+      { y: 142.43, n: 4, mult: 1.5, jc: "both", runs: [
+        R("I ,the undersigned"), B(" "), FBU("student_name", "Student Name (as per students passport)"), B(" "),
+        FBU("student_age_status", "(Major/ minor)"), B(" "), R("of age, Date of Birth "), FBU("student_dob", "(DoB)"), R(", "),
+        FBU("student_nationality", "(Nationality)"), R(" National, "), FBU("student_address", "Students Address (As Per Students Passport)"),
+        R(", holding "), FBU("student_nationality", "(Nationality)"), R(" passport bearing no: "),
+        FBU("student_passport_number", "Students Passport No (As Per Students Passport)"),
+        R(" do here by solemnly affirm and state as follows would like to state as under:"),
+      ] },
+      { y: 232.71, n: 2, mult: 1.5, jc: "both", num: true, extra: 1.72, runs: [
+        R("That I am applying for Georgian Student D3"), R(" Visa ", { font: "Calibri" }), R("to for the purpose of pursuing my studies at "),
+        FBU("university_name", "(University)"), R(" located in "), FBU("university_location", "(University location)"),
+      ] },
+      { y: 292.19, n: 6, mult: 1.5, jc: "both", num: true, extra: 1.72, runs: [
+        R("That I hereby authorise MR RAVI LUCAS PATIL holding Aadhaar Card bearing no.5850 4212 5021 "), B("OR "),
+        R("Mr JADEN BRUNO GOMINDES holding Aadhaar Card bearing no.4867 0617 8696 "), B("OR "),
+        R("Miss ALANCIA GONSALVES holding Aadhaar Card bearing no. 5978 0163 3716 to act on my behalf for the purpose of submitting my Georgian Student D3 Visa application along with all required supporting documents."),
+      ] },
+      { y: 428.51, n: 5, mult: 1.5, jc: "both", num: true, extra: 1.72, runs: [
+        R("That the above-mentioned authorised persons are permitted to represent me, complete any necessary formalities, sign and submit any required documents (where applicable), communicate with the concerned authorities, and collect my processed passport from the VFS Global Visa Application Centre for Georgia in Goa, India, after completion of the visa process."),
+      ] },
+      { y: 550.43, mult: 1.5, ind: { left: 33.0 }, runs: [
+        R("Solemnly affirmed and signed before me on  "), FBU("notary_date", "(date of the notary)"), R(" at "), FBU("notary_place", "(place of notary)"), R("."),
+      ] },
+      { y: 669.23, mult: 1.5, ind: { left: 353.05 }, runs: [R("DEPONENT")] },
     ],
-    tableAfterClause: 0,
-  }),
-  affidavit({
-    output: "undertaking.docx",
-    title: "Affidavit cum Undertaking",
-    photoLabel: "DEPONENT",
-    intro: "I, {deponent_name}, {deponent_nationality} National, residing at {deponent_address} bearing Aadhaar Card no {deponent_aadhaar_number}. I am the {deponent_relation} of {student_name}, holder of Passport No. {student_passport_number}, who is seeking admission to the {course_name} Program at {university_name}, located in {university_location}.",
-    clauses: [
-      "That I hereby undertake that {undertaking_terms}.",
-      "That I have read and understood the contents of this undertaking, and that it is true and correct to the best of my knowledge and belief.",
-      `That this Affidavit is executed in good faith and is being submitted to the concerned authorities in connection with {pronoun_possessive} admission, ${SUBMITTED}`,
-    ],
-  }),
-  affidavit({
-    output: "visa-noc.docx",
-    title: "Affidavit of No Objection",
-    photoLabel: "PARENT",
-    intro: "I, {deponent_name}, {deponent_nationality} National, residing at {deponent_address} bearing Aadhaar Card no {deponent_aadhaar_number}. I am the {deponent_relation} of {student_name}, born on {student_dob}, holder of Passport No. {student_passport_number}, who is seeking admission to the {course_name} Program at {university_name}, located in {university_location}.",
-    clauses: [
-      "That I have no objection to my {child_relation}, {student_name}, applying for and obtaining a student visa for {university_country}.",
-      "That I have no objection to my {child_relation} travelling to {university_country} and residing there for the entire duration of {pronoun_possessive} studies at {university_name}.",
-      `That this No Objection is given voluntarily and in good faith, and this Affidavit is being submitted to the concerned authorities in connection with {pronoun_possessive} admission, ${SUBMITTED}`,
-    ],
-  }),
-  deed({
-    output: "power-of-attorney.docx",
-    title: "Power of Attorney",
-    intro: "I, {executant_name}, {executant_nationality} National, residing at {executant_address} bearing Aadhaar Card no {executant_aadhaar_number}. I am the {executant_relation} of {student_name}, holder of Passport No. {student_passport_number}, who is seeking admission to the {course_name} Program at {university_name}, located in {university_location}.",
-    clauses: [
-      "That I hereby appoint {attorney_name}, {attorney_designation}, bearing {attorney_id_type} No. {attorney_id_number}, residing at {attorney_address}, as my true and lawful attorney.",
-      "That my said attorney is authorised to do the following acts on my behalf and on behalf of my {child_relation}: {attorney_scope}.",
-      "That I shall ratify and confirm all acts lawfully done by my said attorney within the scope of this Power of Attorney, which is executed in connection with the admission, student visa application, and any other related requirements of {student_name}.",
-    ],
-  }, "Power of Attorney"),
-  deed({
-    output: "letter-of-authority.docx",
-    title: "Letter of Authority",
-    intro: "I, {executant_name}, {executant_nationality} National, residing at {executant_address} bearing Aadhaar Card no {executant_aadhaar_number}, holder of Passport No. {student_passport_number}, who is seeking admission to the {course_name} Program at {university_name}, located in {university_location}.",
-    clauses: [
-      "That I hereby authorise {representative_name}, {representative_designation}, bearing {representative_id_type} No. {representative_id_number}, to act on my behalf.",
-      "That {representative_name} is authorised to submit and collect the following original documents on my behalf: {documents_covered}.",
-      `That any submission or collection of the above documents made by {representative_name} shall be binding on me, and this Letter of Authority is issued in connection with my admission, ${SUBMITTED}`,
-    ],
-  }, "Letter of Authority"),
+  },
 ];
 
-// ------------------------------------------------------------------------------------------------ Build
-for (const doc of TEMPLATES) {
-  const buffer = await Packer.toBuffer(buildDocument(doc));
-  const xml = new PizZip(buffer).file("word/document.xml").asText();
-  const text = [...xml.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map((m) => m[1]).join("");
-  const tags = [...text.matchAll(/\{[#^/]?[a-z][a-z0-9_]*\}/g)].map((m) => m[0]);
-  if (/[{}]/.test(text.replace(/\{[#^/]?[a-z][a-z0-9_]*\}/g, ""))) throw new Error(`${doc.output}: stray brace`);
-  for (const t of tags.filter((x) => x[1] === "#" || x[1] === "^")) {
-    if (!tags.includes(`{/${t.slice(2)}`)) throw new Error(`${doc.output}: unclosed ${t}`);
-  }
-  fs.writeFileSync(path.join(DIR, doc.output), buffer);
-  const keys = [...new Set(tags.filter((t) => /^\{[a-z]/.test(t)).map((t) => t.slice(1, -1)))];
-  console.log(`${doc.output}: ${keys.length} placeholders → ${keys.join(" ")}`);
+// ------------------------------------------------------------------------------------------------ OOXML writer
+const xmlText = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const fontXml = (font) => `<w:rFonts w:ascii="${font}" w:hAnsi="${font}" w:eastAsia="${font}" w:cs="${font}"/>`;
+
+/** <w:rPr> in schema order: rFonts, b, bCs, sz, szCs, u, vertAlign. */
+function rPr(spec, f) {
+  const size = f.size ?? spec.size;
+  return `<w:rPr>${fontXml(f.font ?? "Times New Roman")}${f.b ? "<w:b/><w:bCs/>" : ""}<w:sz w:val="${size * 2}"/><w:szCs w:val="${size * 2}"/>`
+    + `${f.u ? '<w:u w:val="single"/>' : ""}${f.sup ? '<w:vertAlign w:val="superscript"/>' : ""}</w:rPr>`;
 }
+
+function runsXml(spec, runs, mode) {
+  return runs.map((r) => {
+    switch (r.kind) {
+      case "br": return "<w:r><w:br/></w:r>";
+      case "tab": return `<w:r>${rPr(spec, {})}<w:tab/></w:r>`;
+      case "tag": return `<w:r>${rPr(spec, {})}<w:t xml:space="preserve">${r.tag}</w:t></w:r>`;
+      case "field": return `<w:r>${rPr(spec, r)}<w:t xml:space="preserve">${mode === "original" ? xmlText(r.label) : `{${r.key}}`}</w:t></w:r>`;
+      default: return `<w:r>${rPr(spec, r)}<w:t xml:space="preserve">${xmlText(r.text)}</w:t></w:r>`;
+    }
+  }).join("");
+}
+
+/** pPr in schema order: pageBreakBefore, numPr, tabs, spacing, ind, jc. */
+function pPr(p) {
+  return "<w:pPr>"
+    + (p.pageBreakBefore ? "<w:pageBreakBefore/>" : "")
+    + (p.num ? '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>' : "")
+    + (p.tabs?.length ? `<w:tabs>${p.tabs.map((t) => `<w:tab w:val="left" w:pos="${tw(t)}"/>`).join("")}</w:tabs>` : "")
+    + `<w:spacing w:before="${tw(p.before ?? 0)}" w:after="0" ${p.exact ? `w:line="${tw(p.exact)}" w:lineRule="exact"` : `w:line="${Math.round(240 * (p.mult ?? 1))}" w:lineRule="auto"`}/>`
+    + (p.ind ? `<w:ind w:left="${tw(p.ind.left ?? 0)}"${p.ind.hanging ? ` w:hanging="${tw(p.ind.hanging)}"` : ""}/>` : "")
+    + `<w:jc w:val="${p.jc ?? "left"}"/>`
+    + "</w:pPr>";
+}
+
+/**
+ * The photo box: a page-anchored rectangle with the original's label, vertically centred (wps shape — what Word and
+ * LibreOffice render). The VML fallback (old Word, and the in-app docx-preview) is a stroked rectangle plus a text box
+ * at the same spot. Anchored in the "-2-" paragraph: the original's text stream has the label just before "-2-".
+ */
+function photoBoxXml(box) {
+  // The measured box is the OUTER edge of a 1 pt line: the shape geometry sits half a line inside it.
+  const x = box.x + 0.5, y = box.y + 0.5, w = box.w - 1, h = box.h - 1;
+  const label = `<w:r><w:rPr>${fontXml("Calibri")}<w:color w:val="000000"/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr><w:t xml:space="preserve">${xmlText(box.label)}</w:t></w:r>`;
+  const para = `<w:p><w:pPr><w:spacing w:before="0" w:after="160" w:line="259" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr>${label}</w:p>`;
+  const lines = box.label.includes("OF") ? 2 : 1;
+  const fallbackPara = `<w:p><w:pPr><w:spacing w:before="${tw((h - lines * 18.4) / 2 - 3.6)}" w:after="0" w:line="259" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr>${label}</w:p>`;
+  // left/top 0 + page-relative margins: Word adds nothing for the zeros; docx-preview (whose page <section> is the
+  // positioned box) would otherwise start from the centred "-2-" line.
+  const vmlStyle = `position:absolute;left:0;top:0;margin-left:${x}pt;margin-top:${y}pt;width:${w}pt;height:${h}pt;`
+    + "z-index:-251657216;mso-position-horizontal-relative:page;mso-position-vertical-relative:page";
+  return "<w:r><mc:AlternateContent><mc:Choice Requires=\"wps\"><w:drawing>"
+    + `<wp:anchor distT="0" distB="0" distL="114300" distR="114300" simplePos="0" relativeHeight="251659264" behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1">`
+    + `<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>${emu(x)}</wp:posOffset></wp:positionH>`
+    + `<wp:positionV relativeFrom="page"><wp:posOffset>${emu(y)}</wp:posOffset></wp:positionV><wp:extent cx="${emu(w)}" cy="${emu(h)}"/>`
+    + `<wp:effectExtent l="6350" t="6350" r="6350" b="6350"/><wp:wrapNone/><wp:docPr id="1" name="Photo box"/><wp:cNvGraphicFramePr/>`
+    + `<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">`
+    + `<wps:wsp><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${emu(w)}" cy="${emu(h)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>`
+    + `<a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln w="12700"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:miter lim="800000"/></a:ln></wps:spPr>`
+    + `<wps:txbx><w:txbxContent>${para}</w:txbxContent></wps:txbx>`
+    + `<wps:bodyPr rot="0" vert="horz" wrap="square" lIns="91440" tIns="45720" rIns="91440" bIns="45720" anchor="ctr" anchorCtr="0"><a:noAutofit/></wps:bodyPr>`
+    + "</wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice><mc:Fallback><w:pict>"
+    + `<v:rect style="${vmlStyle}" fillcolor="#FFFFFF" stroked="t"><v:stroke color="#000000" weight="1pt"/></v:rect>`
+    + `<v:shape style="${vmlStyle}" coordsize="21600,21600" path="m,l,21600r21600,l21600,xe" filled="f" stroked="f">`
+    + `<v:textbox><w:txbxContent>${fallbackPara}</w:txbxContent></v:textbox></v:shape></w:pict></mc:Fallback></mc:AlternateContent></w:r>`;
+}
+
+const lineHeight = (font, size, mult) => (LINE[font] ?? LINE["Times New Roman"]) * size * mult;
+const paragraphTop = (spec, p) => p.top ?? p.y - TOP_OFFSET * (p.size ?? spec.size);
+const paragraphHeight = (spec, p) => (p.n ?? 1) * lineHeight("Times New Roman", p.size ?? spec.size, p.mult ?? 1) + (p.extra ?? 0);
+
+/** The document body: page-1 title page, then page 2 with every paragraph placed at the original's position. */
+function documentXml(spec, mode) {
+  const { page } = spec;
+  const out = [];
+  // Page 1: the title and "Cont'd page 2", at the original positions (paragraph spacing from the top margin).
+  const titleTop = spec.title.y - TOP_OFFSET * 16;
+  out.push(`<w:p>${pPr({ before: titleTop - page.top, jc: "center" })}${runsXml({ size: 16 }, [BU(spec.title.text)], mode)}</w:p>`);
+  const contTop = spec.cont.y - TOP_OFFSET * spec.cont.size;
+  const contBefore = contTop - (titleTop + lineHeight("Times New Roman", 16, 1));
+  out.push(`<w:p>${pPr({ before: contBefore, ind: { left: spec.cont.x - 0.59 - page.left } })}${runsXml({ size: spec.cont.size }, [R("Cont’d page 2")], mode)}</w:p>`);
+
+  // Page 2.
+  let bottom = page.top;
+  if (spec.pageTwoSpacer) {
+    out.push(`<w:p>${pPr({ pageBreakBefore: true, exact: spec.pageTwoSpacer })}</w:p>`);
+    bottom += spec.pageTwoSpacer;
+  }
+  const paragraphs = spec.body.flatMap((p) => (p.when ? [{ tag: `{#${p.when}}` }, ...p.paras, { tag: `{/${p.when}}` }] : [p]));
+  let first = !spec.pageTwoSpacer;
+  for (const p of paragraphs) {
+    if (p.tag) {
+      out.push(`<w:p>${pPr({})}${runsXml(spec, [{ kind: "tag", tag: p.tag }], mode)}</w:p>`);
+      continue;
+    }
+    const top = paragraphTop(spec, p);
+    const before = first ? 0 : Math.max(0, top - bottom);
+    const ind = p.num ? { left: spec.numbering.left, hanging: spec.numbering.hanging } : p.ind;
+    const props = pPr({ ...p, before, ind, pageBreakBefore: first });
+    const box = p.box && spec.box ? photoBoxXml(spec.box) : "";
+    out.push(`<w:p>${props}${box}${runsXml({ ...spec, size: p.size ?? spec.size }, p.runs, mode)}</w:p>`);
+    bottom = (first ? page.top : top) + paragraphHeight(spec, p);
+    first = false;
+  }
+  const sect = `<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="${tw(page.top)}" w:right="${tw(page.right)}" w:bottom="${tw(page.bottom)}" `
+    + `w:left="${tw(page.left)}" w:header="708" w:footer="708" w:gutter="0"/><w:cols w:space="708"/></w:sectPr>`;
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    + '<w:document xmlns:wpc="http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" '
+    + 'xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:v="urn:schemas-microsoft-com:vml" '
+    + 'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:w10="urn:schemas-microsoft-com:office:word" '
+    + 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" '
+    + 'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" mc:Ignorable="w14">'
+    + `<w:body>${out.join("")}${sect}</w:body></w:document>`;
+}
+
+function stylesXml(spec) {
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+    + `<w:docDefaults><w:rPrDefault><w:rPr>${fontXml("Times New Roman")}<w:sz w:val="${spec.size * 2}"/><w:szCs w:val="${spec.size * 2}"/><w:lang w:val="en-IN" w:eastAsia="en-US" w:bidi="ar-SA"/></w:rPr></w:rPrDefault>`
+    + '<w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>'
+    + '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>'
+    + '<w:style w:type="character" w:default="1" w:styleId="DefaultParagraphFont"><w:name w:val="Default Paragraph Font"/><w:uiPriority w:val="1"/><w:semiHidden/><w:unhideWhenUsed/></w:style>'
+    + "</w:styles>";
+}
+
+function numberingXml(spec) {
+  const n = spec.numbering;
+  const lvl = n ? `<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="${n.text}"/><w:lvlJc w:val="left"/>`
+    + `<w:pPr><w:ind w:left="${tw(n.left)}" w:hanging="${tw(n.hanging)}"/></w:pPr><w:rPr>${fontXml("Times New Roman")}<w:sz w:val="${n.size * 2}"/><w:szCs w:val="${n.size * 2}"/></w:rPr></w:lvl>` : "";
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+    + (n ? `<w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="singleLevel"/>${lvl}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>` : "")
+    + "</w:numbering>";
+}
+
+const SETTINGS = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+  + '<w:zoom w:percent="100"/><w:defaultTabStop w:val="720"/><w:characterSpacingControl w:val="doNotCompress"/>'
+  + '<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>';
+const CONTENT_TYPES = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+  + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'
+  + '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+  + '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'
+  + '<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>'
+  + '<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>'
+  + '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>';
+const ROOT_RELS = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+  + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+  + '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>';
+const DOC_RELS = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+  + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+  + '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>'
+  + '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/></Relationships>';
+const coreXml = (spec) => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
+  + 'xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
+  + `<dc:title>${xmlText(spec.title.text)}</dc:title><dc:description>Built from templates/affidavits/originals/${xmlText(spec.original)}</dc:description></cp:coreProperties>`;
+
+const FIXED_DATE = new Date(Date.UTC(2026, 0, 1));
+/** The Word package for one spec. mode "template" = `{key}` tags; "original" = the original's labels. Deterministic bytes. */
+export function buildDocx(spec, mode = "template") {
+  const zip = new PizZip();
+  const add = (name, data) => zip.file(name, data, { date: FIXED_DATE, createFolders: false });
+  add("[Content_Types].xml", CONTENT_TYPES);
+  add("_rels/.rels", ROOT_RELS);
+  add("docProps/core.xml", coreXml(spec));
+  add("word/document.xml", documentXml(spec, mode));
+  add("word/styles.xml", stylesXml(spec));
+  add("word/settings.xml", SETTINGS);
+  add("word/numbering.xml", numberingXml(spec));
+  add("word/_rels/document.xml.rels", DOC_RELS);
+  return zip.generate({ type: "nodebuffer", compression: "DEFLATE" });
+}
+
+// ------------------------------------------------------------------------------------------------ Parity check
+/**
+ * Visible text of a package's main document, as printed: Word list numbers ("1.", "2." … from numbering.xml) are
+ * included, and the VML fallback copy of the photo box label is not counted twice.
+ */
+export function visibleText(docx) {
+  const zip = new PizZip(docx);
+  const lvlText = /<w:lvlText w:val="([^"]*)"\/>/.exec(zip.file("word/numbering.xml")?.asText() ?? "")?.[1] ?? "%1.";
+  let n = 0;
+  const xml = zip.file("word/document.xml").asText().replace(/<mc:Fallback>.*?<\/mc:Fallback>/gs, "")
+    .replace(/(<w:pPr>(?:(?!<\/w:pPr>).)*<w:numPr>(?:(?!<\/w:pPr>).)*<\/w:pPr>)/gs, (pPrXml) => `${pPrXml}<w:t>${lvlText.replace("%1", String(++n))}</w:t>`);
+  return [...xml.matchAll(/<w:t(?: [^>]*)?>([^<]*)<\/w:t>/g)].map((m) => m[1]).join("")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+}
+
+/** The original reproduced by the spec: original labels in place of fields, the original's conditions / loop rows. */
+export function originalModeDocx(spec) {
+  const doc = new Docxtemplater(new PizZip(buildDocx(spec, "original")), { paragraphLoop: true, linebreaks: false });
+  doc.render(spec.original_data ?? {});
+  return doc.getZip().generate({ type: "nodebuffer", compression: "DEFLATE" });
+}
+export const originalModeText = (spec) => visibleText(originalModeDocx(spec));
+
+export const squash = (s) => s.replace(/\s+/g, "");
+
+/** pdftotext -raw of an original (null when poppler is not installed). */
+export function extractPdfText(file) {
+  try {
+    return execFileSync("pdftotext", ["-raw", "-enc", "UTF-8", file, "-"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  } catch {
+    return null;
+  }
+}
+
+/** First difference between two whitespace-free strings, with context (for a readable failure). */
+export function firstDifference(a, b) {
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  return i === a.length && i === b.length ? null : { at: i, expected: b.slice(Math.max(0, i - 40), i + 40), actual: a.slice(Math.max(0, i - 40), i + 40) };
+}
+
+// ------------------------------------------------------------------------------------------------ Build
+function main() {
+  const missing = TEMPLATE_SPECS.filter((s) => !fs.existsSync(path.join(ORIGINALS_DIR, s.original)));
+  if (missing.length) {
+    console.error("Original template(s) missing from templates/affidavits/originals/ — nothing was built (no template ever falls back to another):");
+    for (const s of missing) console.error(`  ${s.slug}: "${s.original}"`);
+    process.exit(1);
+  }
+  fs.mkdirSync(ORIGINAL_TEXT_DIR, { recursive: true });
+  let failed = false;
+  for (const spec of TEMPLATE_SPECS) {
+    const pdf = path.join(ORIGINALS_DIR, spec.original);
+    const textFile = path.join(ORIGINAL_TEXT_DIR, `${spec.slug}.txt`);
+    const extracted = extractPdfText(pdf);
+    if (extracted !== null) fs.writeFileSync(textFile, extracted);
+    else if (!fs.existsSync(textFile)) throw new Error(`pdftotext is not installed and ${textFile} does not exist`);
+    const diff = firstDifference(squash(originalModeText(spec)), squash(fs.readFileSync(textFile, "utf8")));
+    if (diff) {
+      failed = true;
+      console.error(`${spec.slug}: wording differs from "${spec.original}" at character ${diff.at}\n  original: …${diff.expected}…\n  template: …${diff.actual}…`);
+      continue;
+    }
+    const docx = buildDocx(spec);
+    const keys = [...new Set([...new PizZip(docx).file("word/document.xml").asText().matchAll(/\{([a-z][a-z_0-9]*)\}/g)].map((m) => m[1]))];
+    fs.writeFileSync(path.join(TEMPLATE_DIR, `${spec.slug}.docx`), docx);
+    console.log(`${spec.slug}.docx ← "${spec.original}" · wording identical · ${keys.length} fields: ${keys.join(" ")}`);
+  }
+  if (failed) process.exit(1);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

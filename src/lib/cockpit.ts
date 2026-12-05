@@ -14,7 +14,9 @@ import type {
 import { paymentPlan } from "@/lib/dms";
 import { dayKey } from "@/lib/utils";
 import { loadCourierTracking, type CourierTrackingData } from "@/lib/courier/loader";
-import { affidavitEndpoints, NAME_DIVERSION_ROLES, type AffidavitHistoryEntry, type NameDiversionProfileEntry } from "@/lib/affidavits/registry";
+import {
+  affidavitEndpoints, PERSON_DETAIL_KEYS, PERSON_ROLES, type AffidavitHistoryEntry, type PersonDetailKey, type PersonProfileEntry, type PersonRole,
+} from "@/lib/affidavits/registry";
 
 const AFFIDAVIT_COLUMNS = "id, student_id, template_slug, affidavit_name, version, pdf_status, pdf_error, docx_file_size, pdf_file_size, generated_by, created_at, input_snapshot";
 
@@ -34,18 +36,19 @@ async function loadAffidavitHistory(supabase: Awaited<ReturnType<typeof createCl
   return { available: true, history };
 }
 
-/** 043: saved Name Diversion Details of ONE student (graceful when 043 is not applied yet, like 042). */
-async function loadNameDiversionProfiles(supabase: Awaited<ReturnType<typeof createClient>>, studentId: string) {
+/** 044: Saved Person Details of ONE student (student / mother / father; graceful when the table is unavailable). */
+async function loadPersonDetails(supabase: Awaited<ReturnType<typeof createClient>>, studentId: string) {
   const { data, error } = await supabase.from("student_name_diversion_profiles")
-    .select("student_id, person_role, passport_name, aadhaar_name, pan_name, bank_statement_name, updated_at, updated_by").eq("student_id", studentId);
+    .select(`student_id, person_role, ${PERSON_DETAIL_KEYS.join(", ")}, updated_at, updated_by`).eq("student_id", studentId);
   if (error) {
-    console.error("[cockpit] name diversion details unavailable", error.message);
-    return { available: false, profiles: [] as NameDiversionProfileEntry[] };
+    console.error("[cockpit] saved person details unavailable", error.message);
+    return { available: false, profiles: [] as PersonProfileEntry[] };
   }
-  const roles = new Set<string>(NAME_DIVERSION_ROLES.map((r) => r.key));
-  const profiles: NameDiversionProfileEntry[] = (data ?? []).filter((r) => r.student_id === studentId && roles.has(r.person_role)).map((r) => ({
-    person_role: r.person_role, passport_name: r.passport_name, aadhaar_name: r.aadhaar_name, pan_name: r.pan_name,
-    bank_statement_name: r.bank_statement_name, updated_at: r.updated_at, updated_by: r.updated_by,
+  const roles = new Set<string>(PERSON_ROLES.map((r) => r.key));
+  const rows = (data ?? []) as unknown as (Record<string, string | null> & { student_id: string; person_role: string; updated_at: string })[];
+  const profiles: PersonProfileEntry[] = rows.filter((r) => r.student_id === studentId && roles.has(r.person_role)).map((r) => ({
+    ...(Object.fromEntries(PERSON_DETAIL_KEYS.map((k) => [k, r[k] ?? null])) as Record<PersonDetailKey, string | null>),
+    person_role: r.person_role as PersonRole, updated_at: r.updated_at, updated_by: r.updated_by ?? null,
   }));
   return { available: true, profiles };
 }
@@ -106,7 +109,8 @@ export type CockpitData = {
    */
   affidavits: { available: boolean; history: AffidavitHistoryEntry[] };
   /** 043: saved Name Diversion Details (one entry per person that has a saved row). */
-  nameDiversion: { available: boolean; profiles: NameDiversionProfileEntry[] };
+  /** 044: Saved Person Details (Settings → Affidavit Generator). */
+  personDetails: { available: boolean; profiles: PersonProfileEntry[] };
 };
 
 /** The raw OCR payload stays on the server. */
@@ -133,7 +137,7 @@ export async function loadCockpit(studentId: string): Promise<CockpitData | null
   ]);
   if (!student.data || !overview.data) return null;
 
-  const [{ data: workflow }, { data: uni }, { data: ticket }, { data: visa }, { data: neet }, { data: neetHistory }, { data: neetCredentials }, courier, affidavits, nameDiversion] = await Promise.all([
+  const [{ data: workflow }, { data: uni }, { data: ticket }, { data: visa }, { data: neet }, { data: neetHistory }, { data: neetCredentials }, courier, affidavits, personDetails] = await Promise.all([
     supabase.from("workflow_templates").select("name").eq("id", student.data.workflow_template_id).maybeSingle(),
     supabase.from("v_university_catalog").select("country_code").eq("id", student.data.university_id).maybeSingle(),
     supabase.from("student_flight_tickets").select("*").eq("student_id", studentId).eq("is_current", true).maybeSingle(),
@@ -148,7 +152,7 @@ export async function loadCockpit(studentId: string): Promise<CockpitData | null
         return { shipments: [], trackableDocuments: [], liveProviders: [], available: false };
       }),
     loadAffidavitHistory(supabase, studentId),
-    loadNameDiversionProfiles(supabase, studentId),
+    loadPersonDetails(supabase, studentId),
   ]);
   const now = new Date();
 
@@ -197,6 +201,6 @@ export async function loadCockpit(studentId: string): Promise<CockpitData | null
     neetCredentials: (neetCredentials ?? null) as import("./neet-credentials-model").NeetCredentials | null,
     courier: courier as CourierTrackingData & { available: boolean },
     affidavits,
-    nameDiversion,
+    personDetails,
   };
 }

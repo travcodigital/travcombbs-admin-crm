@@ -9,11 +9,11 @@ import { cn, formatDateTime } from "@/lib/utils";
 import { useCockpit } from "./context";
 import { BentoCard, BentoHeader } from "./primitives";
 import { AffidavitGeneratorModal, PdfDownloadButton, templateLabel, type AffidavitModalIntent } from "./affidavit-generator-modal";
-import { NameDiversionDetails } from "./name-diversion-details";
+import { PersonDetails } from "./person-details";
 
 /**
  * Student Profile → Settings: the six affidavit types (headings only), ONE "Generate Affidavit" entry point, the
- * saved Name Diversion Details (043) and this student's generated versions.
+ * Saved Person Details (044: what every affidavit pre-fills from) and this student's generated versions.
  */
 export function AffidavitGeneratorSection() {
   const { data, staffName } = useCockpit();
@@ -42,10 +42,10 @@ export function AffidavitGeneratorSection() {
 
       <div className="border-t border-slate-100 px-5 py-4">
         <div className="mb-2 flex items-baseline gap-2">
-          <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-4">Name Diversion Details</h3>
-          <span className="text-[11.5px] text-ink-4">Saved once · used by every Name Diversion affidavit</span>
+          <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-4">Saved Person Details</h3>
+          <span className="text-[11.5px] text-ink-4">Saved once · pre-fills every affidavit · never changes the CRM profile</span>
         </div>
-        <NameDiversionDetails />
+        <PersonDetails />
       </div>
 
       <div className="border-t border-slate-100 px-5 pb-4 pt-3.5">

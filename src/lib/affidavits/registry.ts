@@ -1,458 +1,509 @@
 /**
- * Affidavit template registry (pure: no server-only imports, so it runs on the server, the client and in
- * `npm run test:unit`).
+ * Affidavit template registry (pure: no imports, so it runs on the server, the client and in `npm run test:unit`).
  *
- * Each entry maps ONE Word template in `templates/affidavits/` to its `{placeholder}` fields. Every template is built
- * from one shared legal layout by `scripts/tokenize-affidavit-templates.mjs` (A4, Times New Roman, photo box, numbered
- * clauses, verification + signature block); the Financial Sponsorship wording is the archived master's, word for word
- * (`templates/affidavits/originals/FINANCIAL SPONSORSHIP DUPLICATE.docx`, never modified).
- * `crmResolver` reads only data the CRM already holds for the student; when the CRM has no such value it returns
- * null and the field must be entered manually — legal values are never guessed or invented. Resolved values are
- * only suggestions for one document: they are stored in that document's input_snapshot and never written back to
- * the student's profile.
+ * Six templates, each built from ITS OWN original PDF (templates/affidavits/originals/, read-only) by
+ * scripts/tokenize-affidavit-templates.mjs — no template is cloned from another. Every entry maps that template's
+ * `{placeholder}`s (every yellow fill-in of the original) to a review field.
+ *
+ * Pre-fill priority for every person-related value (044):
+ *   1. the value saved in Saved Person Details (student_name_diversion_profiles, per student × student/mother/father)
+ *   2. the student's CRM column (students.*) — see CRM_FALLBACK below
+ *   3. nothing → manual entry in the review step.
+ * Legal values are never guessed. Suggestions are only pre-fills: every review field can be edited, the edited values
+ * are stored only in that document's input_snapshot, and nothing is written back to `students` or the saved details.
+ *
+ * Templates sworn by "a parent or another person" carry a `selector` (FS sponsor · Name Divergence subject · NOC
+ * deponent · POA parent). Choosing another option swaps every untouched pre-fill for that person's (`affidavitPresets`).
  */
 
-export type AffidavitFieldGroup = "student" | "sponsor" | "parent" | "representative" | "document";
-export type AffidavitFieldType = "text" | "date" | "number" | "textarea" | "select";
+export type AffidavitFieldGroup = "student" | "parent" | "university" | "document";
+export type AffidavitFieldType = "text" | "date" | "textarea" | "select";
 /** How a cleaned value is written into the document. `date_in` = ISO yyyy-mm-dd → DD/MM/YYYY (Indian). */
 export type AffidavitFieldFormat = "none" | "upper" | "date_in" | "aadhaar";
 
 // ---------------------------------------------------------------------------------------------------------------
-// 043: Name Diversion Details — each person's name exactly as recorded on four documents (saved once per student).
+// 044: Saved Person Details — per student, one row per student / mother / father.
 // ---------------------------------------------------------------------------------------------------------------
-export type NameDiversionRole = "student" | "mother" | "father" | "sponsor";
-export const NAME_DIVERSION_ROLES: readonly { key: NameDiversionRole; label: "Student" | "Mother" | "Father" | "Sponsor" }[] = [
-  { key: "student", label: "Student" }, { key: "mother", label: "Mother" }, { key: "father", label: "Father" }, { key: "sponsor", label: "Sponsor" },
+export type PersonRole = "student" | "mother" | "father";
+export const PERSON_ROLES: readonly { key: PersonRole; label: "Student" | "Mother" | "Father" }[] = [
+  { key: "student", label: "Student" }, { key: "mother", label: "Mother" }, { key: "father", label: "Father" },
 ];
-export type NameDiversionDocKey = "passport_name" | "aadhaar_name" | "pan_name" | "bank_statement_name";
-/** The documents, in the order the affidavit's table lists them. `field` = the Name Diversion template's field key. */
-export const NAME_DIVERSION_DOCUMENTS: readonly { key: NameDiversionDocKey; field: string; label: string; document: string }[] = [
-  { key: "passport_name", field: "name_passport", label: "Name as per Passport", document: "Passport" },
-  { key: "aadhaar_name", field: "name_aadhaar", label: "Name as per Aadhaar Card", document: "Aadhaar Card" },
-  { key: "pan_name", field: "name_pan", label: "Name as per PAN Card", document: "PAN Card" },
-  { key: "bank_statement_name", field: "name_bank_statement", label: "Name as per Bank Statement", document: "Bank Statement" },
-];
-export const NAME_DIVERSION_NAME_MAX = 120;
-export type NameDiversionNames = Record<NameDiversionDocKey, string | null>;
-export type NameDiversionProfiles = Record<NameDiversionRole, NameDiversionNames>;
-/** One saved row as Settings reads it (student_name_diversion_profiles). */
-export type NameDiversionProfileEntry = NameDiversionNames & { person_role: NameDiversionRole; updated_at: string; updated_by: string | null };
+export const personRoleLabel = (role: PersonRole) => PERSON_ROLES.find((r) => r.key === role)!.label;
 
-export const emptyNameDiversionNames = (): NameDiversionNames => ({ passport_name: null, aadhaar_name: null, pan_name: null, bank_statement_name: null });
-export function nameDiversionProfilesFrom(rows: readonly (Partial<NameDiversionNames> & { person_role: string })[]): NameDiversionProfiles {
-  const out = { student: emptyNameDiversionNames(), mother: emptyNameDiversionNames(), father: emptyNameDiversionNames(), sponsor: emptyNameDiversionNames() };
+export const PERSON_DETAIL_KEYS = [
+  "passport_name", "aadhaar_name", "pan_name", "bank_statement_name", "marksheet_name",
+  "aadhaar_number", "pan_number", "nationality", "date_of_birth",
+  "passport_number", "passport_issue_date", "passport_expiry_date", "passport_issuing_authority", "passport_address",
+] as const;
+export type PersonDetailKey = (typeof PERSON_DETAIL_KEYS)[number];
+export type PersonProfile = Record<PersonDetailKey, string | null>;
+export type PersonProfiles = Record<PersonRole, PersonProfile>;
+/** One saved row as Settings reads it. */
+export type PersonProfileEntry = PersonProfile & { person_role: PersonRole; updated_at: string; updated_by: string | null };
+
+export type PersonDetail = {
+  key: PersonDetailKey;
+  section: "names" | "identity" | "passport";
+  type: "text" | "date" | "textarea";
+  maxLength: number;
+  /** Roles the detail is asked for (absent = all three). */
+  roles?: readonly PersonRole[];
+  label: (role: PersonRole) => string;
+  placeholder?: string;
+};
+const own = (role: PersonRole) => `${personRoleLabel(role)}’s`;
+/** What Settings → Saved Person Details asks for, per person (exactly what the six templates print). */
+export const PERSON_DETAILS: readonly PersonDetail[] = [
+  { key: "passport_name", section: "names", type: "text", maxLength: 120,
+    label: (r) => (r === "student" ? "Student’s Name as per Passport" : `${own(r)} Name as per Student’s Passport`) },
+  { key: "aadhaar_name", section: "names", type: "text", maxLength: 120, label: (r) => `${own(r)} Name as per Aadhaar Card` },
+  { key: "pan_name", section: "names", type: "text", maxLength: 120, label: (r) => `${own(r)} Name as per PAN Card` },
+  { key: "bank_statement_name", section: "names", type: "text", maxLength: 120, label: (r) => `${own(r)} Name as per Bank Statement` },
+  { key: "marksheet_name", section: "names", type: "text", maxLength: 120,
+    label: (r) => (r === "student" ? "Student’s Name as per Marksheets" : `${own(r)} Name as per Student’s Marksheets`) },
+  { key: "aadhaar_number", section: "identity", type: "text", maxLength: 14, label: (r) => `${own(r)} Aadhaar Number`, placeholder: "12 digits" },
+  { key: "pan_number", section: "identity", type: "text", maxLength: 10, label: (r) => `${own(r)} PAN Number`, placeholder: "ABCDE1234F" },
+  { key: "nationality", section: "identity", type: "text", maxLength: 60, label: (r) => `${own(r)} Nationality`, placeholder: "e.g. Indian" },
+  { key: "date_of_birth", section: "identity", type: "date", maxLength: 10, label: (r) => `${own(r)} Date of Birth` },
+  { key: "passport_number", section: "passport", type: "text", maxLength: 20, label: (r) => `${own(r)} Passport Number` },
+  { key: "passport_issue_date", section: "passport", type: "date", maxLength: 10, label: (r) => `${own(r)} Passport Issue Date` },
+  { key: "passport_expiry_date", section: "passport", type: "date", maxLength: 10, label: (r) => `${own(r)} Passport Expiry Date` },
+  { key: "passport_issuing_authority", section: "passport", type: "text", maxLength: 120, label: (r) => `${own(r)} Passport Issuing Authority`,
+    placeholder: "e.g. Regional Passport Office, Panaji" },
+  { key: "passport_address", section: "passport", type: "textarea", maxLength: 400, roles: ["student"],
+    label: () => "Address as per Student’s Passport" },
+];
+
+export const emptyPersonProfile = (): PersonProfile => Object.fromEntries(PERSON_DETAIL_KEYS.map((k) => [k, null])) as PersonProfile;
+export function personProfilesFrom(rows: readonly (Partial<Record<PersonDetailKey, string | null>> & { person_role: string })[]): PersonProfiles {
+  const out: PersonProfiles = { student: emptyPersonProfile(), mother: emptyPersonProfile(), father: emptyPersonProfile() };
   for (const row of rows) {
     if (!(row.person_role in out)) continue;
-    for (const d of NAME_DIVERSION_DOCUMENTS) out[row.person_role as NameDiversionRole][d.key] = text(row[d.key]);
+    for (const k of PERSON_DETAIL_KEYS) out[row.person_role as PersonRole][k] = text(row[k]);
   }
   return out;
 }
-/** The non-blank saved names of one person, in document order. */
-export const savedNames = (names: NameDiversionNames) => NAME_DIVERSION_DOCUMENTS.filter((d) => text(names[d.key])).map((d) => ({ ...d, name: text(names[d.key])! }));
-export const nameDiversionRoleLabel = (role: NameDiversionRole) => NAME_DIVERSION_ROLES.find((r) => r.key === role)!.label;
-export const nameDiversionRoleFrom = (label: string | null | undefined): NameDiversionRole | null =>
-  NAME_DIVERSION_ROLES.find((r) => r.label === label || r.key === label)?.key ?? null;
 
-/** What a resolver may read: the student row's CRM fields and the student's university (snapshotted at load). */
-export type AffidavitStudentContext = {
-  student: {
-    id: string;
-    full_name: string | null;
-    gender: "male" | "female" | "other" | null;
-    date_of_birth: string | null;
-    nationality: string | null;
-    passport_number: string | null;
-    address: string | null;
-    city: string | null;
-    state: string | null;
-    course: string | null;
-    intake: string | null;
-    academic_year: string | null;
-    father_name: string | null;
-    mother_name: string | null;
-    father_phone: string | null;
-    mother_phone: string | null;
-    aadhaar_number: string | null;
-  };
-  university: { name: string; short_name: string | null; city: string | null; country_code: string | null; country_name: string | null } | null;
-  /** 043: saved Name Diversion Details and the person the Name Diversion affidavit is for (default: the student). */
-  nameDiversion?: { role: NameDiversionRole; profiles: NameDiversionProfiles };
-  /** ISO day used for the adult / minor default (Asia/Kolkata "today"); absent = the student is treated as a minor. */
-  today?: string;
+/** The student row columns the affidavits read (the CRM side of the pre-fill). */
+export type AffidavitStudentRow = {
+  id: string;
+  full_name: string | null;
+  gender: "male" | "female" | "other" | null;
+  date_of_birth: string | null;
+  nationality: string | null;
+  passport_number: string | null;
+  address: string | null;
+  course: string | null;
+  father_name: string | null;
+  mother_name: string | null;
+  aadhaar_number: string | null;
+  father_passport_no: string | null;
+  mother_passport_no: string | null;
 };
+
+/**
+ * CRM fallbacks (priority 2), per person and detail. Anything not listed has no CRM source: parents' nationality,
+ * date of birth, Aadhaar number, PAN and passport dates / authority, and every passport date of the student.
+ */
+export const CRM_FALLBACK: Record<PersonRole, Partial<Record<PersonDetailKey, (s: AffidavitStudentRow) => string | null>>> = {
+  student: {
+    passport_name: (s) => s.full_name, passport_number: (s) => s.passport_number, date_of_birth: (s) => s.date_of_birth,
+    nationality: (s) => s.nationality, passport_address: (s) => s.address, aadhaar_number: (s) => s.aadhaar_number,
+  },
+  father: { aadhaar_name: (s) => s.father_name, passport_number: (s) => s.father_passport_no },
+  mother: { aadhaar_name: (s) => s.mother_name, passport_number: (s) => s.mother_passport_no },
+};
+
+/** What a resolver may read: the student's CRM row, university, saved person details and NEET category. */
+export type AffidavitStudentContext = {
+  student: AffidavitStudentRow;
+  university: { name: string; short_name: string | null; city: string | null; country_code: string | null; country_name: string | null } | null;
+  /** 044 saved details (absent = none saved). */
+  profiles?: PersonProfiles;
+  /** student_neet_records.category, used only when it is exactly one of the NEET categories below. */
+  neetCategory?: string | null;
+  /** ISO day for Major / Minor (Asia/Kolkata "today"); absent = unknown. */
+  today?: string;
+  /** The template selector's current option (absent = the template default). */
+  selection?: string;
+};
+
+export type AffidavitSource = "saved" | "crm";
+type Suggestion = { value: string; source: AffidavitSource } | null;
+type Resolver = (ctx: AffidavitStudentContext) => Suggestion;
 
 export type AffidavitField = {
   key: string;
   label: string;
+  /** Label per selector option (e.g. "Father’s Name as per Student’s Passport"). */
+  roleLabels?: Readonly<Record<string, string>>;
   group: AffidavitFieldGroup;
   type: AffidavitFieldType;
   required: boolean;
   /** For `select` fields: the only accepted values (exact text written into the document). */
   options?: readonly string[];
   maxLength: number;
-  /** Short hint for the form (what the template expects here). */
   help?: string;
-  /** Reads existing CRM data; null = not in the CRM (manual entry). Never fabricates a value. */
-  crmResolver: ((ctx: AffidavitStudentContext) => string | null) | null;
+  /** Pre-fill (saved details → CRM); null = always manual. Never fabricates a value. */
+  resolve: Resolver | null;
   format: AffidavitFieldFormat;
-  /** false = an input of the form that is not printed as a `{placeholder}` (it feeds a derived value instead). */
+  /** false = an input that is not printed itself (e.g. the person a document is for). */
   inDocument?: boolean;
+  /** Shown and required only for these selector options (the template prints it only for them). */
+  onlyFor?: readonly string[];
+};
+
+export type AffidavitSelector = {
+  /** The field holding the choice. */
+  key: string;
+  options: readonly { value: string; role: PersonRole }[];
+  default: string;
 };
 
 export type AffidavitTemplate = {
   slug: string;
-  /** Exact title printed on the template (title case). */
+  /** Exact title printed on the original. */
   name: string;
-  /** Short name staff know the document by (cards, history, modal). */
+  /** Short name staff know the document by. */
   label: string;
-  /** Used for the standardized download filename (Student-<downloadName>[-vN].ext). */
+  /** Standardized download filename (Student-<downloadName>[-vN].ext). */
   downloadName: string;
   description: string;
   /** File name inside templates/affidavits/. */
   templateFile: string;
-  /** Country codes the template's fixed text applies to, or "all". */
+  /** The original this template is built from (templates/affidavits/originals/). */
+  originalFile: string;
   countryScope: "all" | readonly string[];
   /** georgia_v2 checklist item this document fulfils (dms_item_templates.code) and that item's automatic rule. */
   dmsCode: string;
   dmsRule: "none" | "minor_only" | "non_goa_only" | "dmd_only";
-  /** Who signs, as printed on the signature line and in the photo box ("PHOTO OF    <label>"). */
-  signatureLabel: "DEPONENT" | "EXECUTANT";
-  photoLabel: "PARENT" | "DEPONENT" | "EXECUTANT";
+  selector?: AffidavitSelector;
   fields: readonly AffidavitField[];
-  /** Extra tags computed from the cleaned values (condition flags, loop rows, wording that depends on a choice). */
-  derive?: (values: Record<string, string>) => Record<string, string | boolean | Record<string, string>[]>;
+  /** Extra tags computed from the cleaned values (condition flags, loop rows, derived wording). */
+  derive?: (values: Record<string, string>) => AffidavitRenderData;
   /** Cross-field checks (field key → message), run after every field is individually valid. */
   validate?: (values: Record<string, string>) => Record<string, string>;
 };
 
-/** Archived original (read-only): the reference for the Financial Sponsorship legal wording. */
-export const AFFIDAVIT_MASTER_FILE = "FINANCIAL SPONSORSHIP DUPLICATE.docx";
-
-const text = (value: string | null | undefined): string | null => {
+// ---------------------------------------------------------------------------------------------------------------
+// Resolvers
+// ---------------------------------------------------------------------------------------------------------------
+function text(value: string | null | undefined): string | null {
   const v = (value ?? "").replace(/\s+/g, " ").trim();
   return v ? v : null;
-};
-const byGender = (female: string, male: string) => (ctx: AffidavitStudentContext) =>
-  ctx.student.gender === "female" ? female : ctx.student.gender === "male" ? male : null;
-/** "Tbilisi, Georgia" — only when the CRM holds both the university's city and country. */
-const universityLocation = (c: AffidavitStudentContext) => {
-  const city = text(c.university?.city), country = text(c.university?.country_name);
-  return city && country ? `${city}, ${country}` : null;
-};
+}
+const crm = (value: string | null | undefined): Suggestion => { const v = text(value); return v ? { value: v, source: "crm" } : null; };
+const fixed = (value: string | null): Suggestion => (value ? { value, source: "crm" } : null);
 
-type Resolver = AffidavitField["crmResolver"];
-const field = (key: string, label: string, group: AffidavitFieldGroup, crmResolver: Resolver,
-  extra: Partial<Omit<AffidavitField, "key" | "label" | "group" | "crmResolver">> = {}): AffidavitField =>
-  ({ key, label, group, crmResolver, type: "text", required: true, maxLength: 120, format: "none", ...extra });
-
-const PARENT_RELATIONS = ["Father", "Mother", "Guardian"] as const;
-const ID_TYPES = ["Aadhaar Card", "PAN Card", "Passport", "Voter ID", "Driving Licence"] as const;
-
-/**
- * The parent / guardian who swears or executes the document (`prefix` = deponent | executant | sponsor).
- * The CRM holds the parents' names but never their nationality or Aadhaar number (only the student's own Aadhaar),
- * so those two are always entered manually. The father is the suggestion because the master is written for him.
- */
-function parentFields(prefix: string, role: string, group: AffidavitFieldGroup): AffidavitField[] {
-  return [
-    field(`${prefix}_name`, `${role}'s full name (as per Aadhaar)`, group, (c) => text(c.student.father_name),
-      { help: "Suggested from the father's name in the CRM; change it if the mother or a guardian signs." }),
-    field(`${prefix}_relation`, `${role}'s relation to the student`, group, (c) => (text(c.student.father_name) ? "Father" : null),
-      { type: "select", options: PARENT_RELATIONS, maxLength: 20, help: "“I am the … of <student>”." }),
-    field(`${prefix}_nationality`, `${role}'s nationality`, group, null,
-      { maxLength: 40, help: "Written before “National”, e.g. Indian. The CRM does not store the parent's nationality." }),
-    field(`${prefix}_address`, "Residential address (as per the student's passport)", group, (c) => text(c.student.address),
-      { type: "textarea", maxLength: 300 }),
-    field(`${prefix}_aadhaar_number`, `${role}'s Aadhaar number`, group, null,
-      { maxLength: 14, format: "aadhaar", help: "12 digits. The CRM stores only the student's own Aadhaar, never the parent's." }),
-  ];
+/** Saved value (1) → CRM column (2) → null (3). */
+export function personValue(ctx: AffidavitStudentContext, role: PersonRole, key: PersonDetailKey): Suggestion {
+  const saved = text(ctx.profiles?.[role]?.[key]);
+  if (saved) return { value: saved, source: "saved" };
+  return crm(CRM_FALLBACK[role][key]?.(ctx.student));
+}
+/** Saved value only (Name Divergence document names: a CRM name is never presented as a name "as per" a document). */
+function savedValue(ctx: AffidavitStudentContext, role: PersonRole, key: PersonDetailKey): Suggestion {
+  const saved = text(ctx.profiles?.[role]?.[key]);
+  return saved ? { value: saved, source: "saved" } : null;
 }
 
-const student = {
-  name: field("student_name", "Student's full name", "student", (c) => text(c.student.full_name)),
-  childRelation: field("child_relation", "Student is the parent's", "student", byGender("daughter", "son"),
-    { type: "select", options: ["daughter", "son"], maxLength: 10, help: "From the student's gender in the CRM." }),
-  pronoun: field("pronoun_possessive", "Student's pronoun", "student", byGender("her", "his"),
-    { type: "select", options: ["her", "his"], maxLength: 5, help: "From the student's gender in the CRM." }),
-  passport: field("student_passport_number", "Student's passport number", "student", (c) => text(c.student.passport_number), { maxLength: 20 }),
-  dob: field("student_dob", "Student's date of birth", "student", (c) => text(c.student.date_of_birth),
-    { type: "date", maxLength: 10, format: "date_in" }),
-  course: field("course_name", "Course", "student", (c) => text(c.student.course), { maxLength: 80 }),
-  university: field("university_name", "University", "student", (c) => text(c.university?.name), { maxLength: 160 }),
-  location: field("university_location", "University city, country", "student", universityLocation,
-    { maxLength: 120, help: "e.g. “Tbilisi, Georgia” — from the university's city and country in the CRM." }),
-  country: field("university_country", "Country of study", "student", (c) => text(c.university?.country_name), { maxLength: 60 }),
-};
-
-const notary = (verb: string): AffidavitField[] => [
-  field("notary_date", "Date of notarisation", "document", null,
-    { type: "date", maxLength: 10, format: "date_in", help: `“${verb} before me on …”.` }),
-  field("notary_place", "Place of notarisation", "document", null, { maxLength: 80, help: "City where the notary signs, e.g. Panaji." }),
-];
-const signature = (label: string, resolver: Resolver, help: string) =>
-  field("signature_name", `Name on the ${label} signature line`, "document", resolver, { help });
-const fatherName: Resolver = (c) => text(c.student.father_name);
-
-/** The authorised person of a POA / LOA (`prefix` = attorney | representative): never in the CRM, always manual. */
-function representativeFields(prefix: string, role: string, withAddress: boolean): AffidavitField[] {
-  return [
-    field(`${prefix}_name`, `${role}'s full name`, "representative", null),
-    field(`${prefix}_designation`, `${role}'s relationship / designation`, "representative", null,
-      { help: "e.g. “Uncle of the student” or “Authorised Representative, <organisation>”." }),
-    field(`${prefix}_id_type`, `${role}'s ID document`, "representative", null, { type: "select", options: ID_TYPES, maxLength: 20 }),
-    field(`${prefix}_id_number`, `${role}'s ID number`, "representative", null, { maxLength: 30 }),
-    ...(withAddress ? [field(`${prefix}_address`, `${role}'s address`, "representative", null, { type: "textarea", maxLength: 300 })] : []),
-  ];
-}
-
-const SHELL = { countryScope: "all" as const };
-
-const FINANCIAL_SPONSORSHIP: AffidavitTemplate = {
-  ...SHELL,
-  slug: "financial-sponsorship",
-  label: "Affidavit of Financial Support",
-  name: "Affidavit of Financial Support",
-  downloadName: "Financial Sponsorship Affidavit",
-  description: "The parent's sworn undertaking to fund the student's full programme (tuition, hostel, living, travel, insurance). The master document's exact wording.",
-  templateFile: "financial-sponsorship.docx",
-  dmsCode: "FINANCIAL_SPONSOR", dmsRule: "none", signatureLabel: "DEPONENT", photoLabel: "PARENT",
-  fields: [
-    ...parentFields("sponsor", "Sponsor", "sponsor"),
-    student.name, student.course, student.university, student.location, student.childRelation, student.pronoun,
-    ...notary("Solemnly affirmed and signed"),
-    signature("DEPONENT", (c) => text(c.student.full_name),
-      "The master prints “(Students Name)” on this line; change it if the deponent's (parent's) name should appear instead."),
-  ],
-};
-
-// ------------------------------------------------------------------------------------------------ Name Diversion (043)
-/**
- * Who swears vs. whose name differs. The SUBJECT is the person chosen in "Name Discrepancy For"; the DEPONENT is the
- * person who swears the affidavit (`deponent_relation`):
- *   · Student → the student's names. Deponent: the student ("Self") when 18 or older on `today`, otherwise the Father
- *     (Mother when the CRM has no father's name) — a minor cannot swear an affidavit. Staff may switch it.
- *   · Mother / Father / Sponsor → that person's own names; that person is the deponent (relation Mother / Father /
- *     Sponsor), so the affidavit reads "my name is recorded …".
- * Names come from the saved Name Diversion Details (043): the passport name is the person's name in the declaration,
- * falling back to the CRM's father / mother / student name. Nationality and Aadhaar are only filled for the student
- * (their own CRM values); a parent's or sponsor's are always typed. Nothing is ever written back.
- */
-const DEPONENT_RELATIONS = ["Self", "Father", "Mother", "Guardian", "Sponsor"] as const;
-type DeponentRelation = (typeof DEPONENT_RELATIONS)[number];
-const RELATION_ROLE: Partial<Record<DeponentRelation, NameDiversionRole>> = { Self: "student", Father: "father", Mother: "mother", Sponsor: "sponsor" };
-const ROLE_RELATION: Record<NameDiversionRole, DeponentRelation> = { student: "Self", father: "Father", mother: "Mother", sponsor: "Sponsor" };
-
+const ISO_DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
 /** 18 or older on `today` (ISO days; false when either is unknown). */
 export function isAdultOn(dob: string | null | undefined, today: string | null | undefined): boolean {
   const b = ISO_DAY.exec(dob ?? ""), t = ISO_DAY.exec(today ?? "");
   if (!b || !t) return false;
   return `${Number(t[1]) - 18}-${t[2]}-${t[3]}` >= `${b[1]}-${b[2]}-${b[3]}`;
 }
-const ndRole = (c: AffidavitStudentContext): NameDiversionRole => c.nameDiversion?.role ?? "student";
-const ndNames = (c: AffidavitStudentContext, role: NameDiversionRole) => c.nameDiversion?.profiles[role] ?? emptyNameDiversionNames();
+const byGender = (female: string, male: string): Resolver => (c) =>
+  fixed(c.student.gender === "female" ? female : c.student.gender === "male" ? male : null);
 
-/** The default deponent for the chosen subject (see above); null when the CRM cannot tell (e.g. a minor with no parent names). */
-export function defaultDeponentRelation(c: AffidavitStudentContext): DeponentRelation | null {
-  const role = ndRole(c);
-  if (role !== "student") return ROLE_RELATION[role];
-  if (isAdultOn(c.student.date_of_birth, c.today)) return "Self";
-  return text(c.student.father_name) ? "Father" : text(c.student.mother_name) ? "Mother" : null;
-}
+const SELECTION_ROLE: Readonly<Record<string, PersonRole>> = { Student: "student", Father: "father", Mother: "mother" };
+/** Resolver on the person chosen in the template's selector. */
+const chosen = (pick: (c: AffidavitStudentContext, role: PersonRole) => Suggestion, fallbackRole: PersonRole): Resolver => (c) =>
+  pick(c, SELECTION_ROLE[c.selection ?? ""] ?? fallbackRole);
+const selectionOr = (fallback: string): Resolver => (c) => fixed(c.selection ?? fallback);
 
-/** A person's name for the declaration: the saved passport name, else the CRM name, else any other saved name. */
-function personName(c: AffidavitStudentContext, relation: DeponentRelation | null): string | null {
-  const role = relation ? RELATION_ROLE[relation] : undefined;
-  if (!role) return null;
-  const names = ndNames(c, role);
-  const crm = role === "student" ? c.student.full_name : role === "father" ? c.student.father_name : role === "mother" ? c.student.mother_name : null;
-  return text(names.passport_name) ?? text(crm) ?? savedNames(names)[0]?.name ?? null;
-}
+// ---------------------------------------------------------------------------------------------------------------
+// Shared fields
+// ---------------------------------------------------------------------------------------------------------------
+type Extra = Partial<Omit<AffidavitField, "key" | "label" | "group" | "resolve">>;
+const field = (key: string, label: string, group: AffidavitFieldGroup, resolve: Resolver | null, extra: Extra = {}): AffidavitField =>
+  ({ key, label, group, resolve, type: "text", required: true, maxLength: 120, format: "none", ...extra });
 
-/** The deponent's details for one relation (only what the CRM / saved details actually hold). */
-export function deponentDefaults(c: AffidavitStudentContext, relation: DeponentRelation | null) {
-  const self = relation === "Self";
-  return {
-    deponent_name: personName(c, relation),
-    deponent_nationality: self ? text(c.student.nationality) : null,
-    // The parents' address is the one in the student's passport (as in every parent affidavit); a sponsor's is typed.
-    deponent_address: relation === "Self" || relation === "Father" || relation === "Mother" ? text(c.student.address) : null,
-    deponent_aadhaar_number: self ? text(c.student.aadhaar_number) : null,
-  };
-}
+const studentAge: Resolver = (c) => {
+  const dob = personValue(c, "student", "date_of_birth")?.value;
+  if (!dob || !c.today) return null;
+  return fixed(isAdultOn(dob, c.today) ? "Major" : "Minor");
+};
+const universityLocation: Resolver = (c) => {
+  const city = text(c.university?.city), country = text(c.university?.country_name);
+  return city && country ? fixed(`${city}, ${country}`) : null;
+};
+const PASSPORT_ADDRESS_HELP = "The address printed on the student’s passport (Saved Person Details → Student, else the CRM address).";
+const DATE: Extra = { type: "date", maxLength: 10, format: "date_in" };
+const AADHAAR: Extra = { maxLength: 14, format: "aadhaar" };
 
-const deponent = (key: keyof ReturnType<typeof deponentDefaults>): Resolver => (c) => deponentDefaults(c, defaultDeponentRelation(c))[key];
+const S = {
+  name: field("student_name", "Student’s Name (as per Passport)", "student", (c) => personValue(c, "student", "passport_name")),
+  dob: field("student_dob", "Student’s Date of Birth", "student", (c) => personValue(c, "student", "date_of_birth"), DATE),
+  nationality: field("student_nationality", "Student’s Nationality", "student", (c) => personValue(c, "student", "nationality"), { maxLength: 60 }),
+  passport: field("student_passport_number", "Student’s Passport Number", "student", (c) => personValue(c, "student", "passport_number"), { maxLength: 20 }),
+  passportIssue: field("student_passport_issue_date", "Student’s Passport Issue Date", "student", (c) => personValue(c, "student", "passport_issue_date"), DATE),
+  passportExpiry: field("student_passport_expiry_date", "Student’s Passport Expiry Date", "student", (c) => personValue(c, "student", "passport_expiry_date"), DATE),
+  address: field("student_address", "Student’s Address (as per Passport)", "student", (c) => personValue(c, "student", "passport_address"),
+    { type: "textarea", maxLength: 400, help: PASSPORT_ADDRESS_HELP }),
+  age: field("student_age_status", "Student is (Major / Minor) of age", "student", studentAge,
+    { type: "select", options: ["Major", "Minor"], maxLength: 5, help: "From the student’s date of birth (18 or older = Major)." }),
+  relation: (options: readonly [string, string], extra: Extra = {}) => field("child_relation", "Student is the parent’s", "student",
+    byGender(options[0], options[1]), { type: "select", options, maxLength: 8, help: "From the student’s gender in the CRM.", ...extra }),
+  course: field("course_name", "Course", "student", (c) => crm(c.student.course), { maxLength: 80, help: "e.g. MBBS / M.D. Medical Doctor." }),
+  university: field("university_name", "University", "university", (c) => crm(c.university?.name), { maxLength: 160 }),
+  location: field("university_location", "University Location (city, country)", "university", universityLocation,
+    { maxLength: 120, help: "e.g. “Tbilisi, Georgia” — from the university’s city and country in the CRM." }),
+};
+const notaryDate = field("notary_date", "Date of Notarisation", "document", null, DATE);
+const notaryPlace = field("notary_place", "Place of Notary", "document", null, { maxLength: 80, help: "City where the notary signs, e.g. Panaji." });
+
+const PARENT_OPTIONS = [{ value: "Father", role: "father" }, { value: "Mother", role: "mother" }] as const;
+const parentLabels = (label: (who: "Father" | "Mother") => string) => ({ Father: label("Father"), Mother: label("Mother") });
+
+// ---------------------------------------------------------------------------------------------------------------
+// The six templates
+// ---------------------------------------------------------------------------------------------------------------
+const FINANCIAL_SPONSORSHIP: AffidavitTemplate = {
+  slug: "financial-sponsorship",
+  name: "Affidavit of Financial Support",
+  label: "Affidavit of Financial Support",
+  downloadName: "Financial Sponsorship Affidavit",
+  description: "The Father or Mother swears to fund the student’s full programme (tuition, hostel, living, travel, insurance).",
+  templateFile: "financial-sponsorship.docx",
+  originalFile: "FINANCIAL SPONSORSHIP .pdf",
+  countryScope: "all",
+  dmsCode: "FINANCIAL_SPONSOR", dmsRule: "none",
+  selector: { key: "sponsor_role", options: PARENT_OPTIONS, default: "Father" },
+  fields: [
+    field("sponsor_role", "Sponsor", "parent", selectionOr("Father"),
+      { type: "select", options: ["Father", "Mother"], maxLength: 6, help: "Printed in “I am the … of”. Switching swaps in that parent’s saved details." }),
+    field("sponsor_name", "Sponsor’s Name (as per Aadhaar Card)", "parent", chosen((c, r) => personValue(c, r, "aadhaar_name"), "father"),
+      { roleLabels: parentLabels((w) => `${w}’s Name (as per Aadhaar Card)`) }),
+    field("sponsor_nationality", "Sponsor’s Nationality", "parent", chosen((c, r) => personValue(c, r, "nationality"), "father"),
+      { maxLength: 60, roleLabels: parentLabels((w) => `${w}’s Nationality`), help: "Printed before “National”, e.g. Indian." }),
+    field("sponsor_address", "Address (as per Student’s Passport)", "parent", (c) => personValue(c, "student", "passport_address"),
+      { type: "textarea", maxLength: 400, help: PASSPORT_ADDRESS_HELP }),
+    field("sponsor_aadhaar_number", "Sponsor’s Aadhaar Card No.", "parent", chosen((c, r) => personValue(c, r, "aadhaar_number"), "father"),
+      { ...AADHAAR, roleLabels: parentLabels((w) => `${w}’s Aadhaar Card No.`) }),
+    S.name, S.course, S.university, S.location,
+    S.relation(["daughter", "son"]),
+    field("pronoun_possessive", "Student’s pronoun (her / his)", "student", byGender("her", "his"),
+      { type: "select", options: ["her", "his"], maxLength: 3, help: "From the student’s gender in the CRM." }),
+    notaryDate, notaryPlace,
+    field("signature_name", "Name on the DEPONENT line", "document", chosen((c, r) => personValue(c, r, "aadhaar_name"), "father"),
+      { roleLabels: parentLabels((w) => `${w}’s Name on the DEPONENT line`), help: "The sponsor signs as DEPONENT." }),
+  ],
+};
+
+// Name Divergence: the chosen person (Student / Mother / Father) swears that their differing names are one person.
+// Document names are read from the saved details only. Choosing Student drops the original's "of my (daughter/son)
+// (Student)" phrases and nothing else.
+const ND_OPTIONS = [{ value: "Student", role: "student" }, { value: "Father", role: "father" }, { value: "Mother", role: "mother" }] as const;
+const ndLabels = (label: (who: string, role: PersonRole) => string) =>
+  Object.fromEntries(ND_OPTIONS.map((o) => [o.value, label(o.value, o.role)]));
+/** The names listed in clause 6, in the original's order: passport, Aadhaar, PAN, marksheets, bank statement. */
+export const NAME_DIVERGENCE_NAME_KEYS = ["name_passport", "name_aadhaar", "name_pan", "name_marksheet", "name_bank_statement"] as const;
 
 const NAME_DIVERSION: AffidavitTemplate = {
-  ...SHELL,
   slug: "name-diversion",
+  name: "Affidavit of Name Divergence",
   label: "Name Diversion",
-  name: "Affidavit of One and the Same Person",
   downloadName: "Name Diversion Affidavit",
-  description: "Name Diversion: the different names recorded on one person's Passport, Aadhaar Card, PAN Card and Bank Statement belong to one and the same person.",
+  description: "The Student, Mother or Father declares that the different names on their Passport, Aadhaar, PAN, marksheets and bank statement are one and the same person.",
   templateFile: "name-diversion.docx",
-  dmsCode: "NAME_DIVERSION", dmsRule: "none", signatureLabel: "DEPONENT", photoLabel: "DEPONENT",
+  originalFile: "Affidavit of Name Divergence -Father.pdf",
+  countryScope: "all",
+  dmsCode: "NAME_DIVERSION", dmsRule: "none",
+  selector: { key: "subject_role", options: ND_OPTIONS, default: "Student" },
   fields: [
-    field("subject_role", "Name Discrepancy For", "document", (c) => nameDiversionRoleLabel(ndRole(c)),
-      { type: "select", options: NAME_DIVERSION_ROLES.map((r) => r.label), maxLength: 10, inDocument: false,
-        help: "The person whose name differs across their documents." }),
-    field("subject_name", "Correct full name of that person", "document", (c) => personName(c, ROLE_RELATION[ndRole(c)]),
-      { help: "Declared as the correct name — the saved passport name by default." }),
-    ...NAME_DIVERSION_DOCUMENTS.map((d) => field(d.field, d.label, "document", (c) => text(ndNames(c, ndRole(c))[d.key]),
-      { required: false, maxLength: NAME_DIVERSION_NAME_MAX, inDocument: false })),
-    field("deponent_name", "Deponent's full name", "parent", deponent("deponent_name"),
-      { help: "The person who swears this affidavit." }),
-    field("deponent_relation", "Deponent is the student's", "parent", (c) => defaultDeponentRelation(c),
-      { type: "select", options: DEPONENT_RELATIONS, maxLength: 10, help: "“Self” = the student swears it (18 or older)." }),
-    field("deponent_nationality", "Deponent's nationality", "parent", deponent("deponent_nationality"),
-      { maxLength: 40, help: "Written before “National”, e.g. Indian." }),
-    field("deponent_address", "Deponent's residential address", "parent", deponent("deponent_address"), { type: "textarea", maxLength: 300 }),
-    field("deponent_aadhaar_number", "Deponent's Aadhaar number", "parent", deponent("deponent_aadhaar_number"),
-      { maxLength: 14, format: "aadhaar", help: "12 digits. Only the student's own Aadhaar is in the CRM." }),
-    student.name, student.passport,
-    ...notary("Solemnly affirmed and signed"),
-    signature("DEPONENT", deponent("deponent_name"), "The deponent (the person who swears this affidavit)."),
+    field("subject_role", "Name Discrepancy For", "parent", selectionOr("Student"),
+      { type: "select", options: ["Student", "Father", "Mother"], maxLength: 7, inDocument: false,
+        help: "The person whose names differ. That person swears and signs the affidavit." }),
+    field("deponent_title", "Title", "parent", (c) => {
+      const role = SELECTION_ROLE[c.selection ?? "Student"] ?? "student";
+      if (role === "father") return fixed("Mr.");
+      if (role === "mother") return fixed("Mrs.");
+      return fixed(c.student.gender === "male" ? "Mr." : c.student.gender === "female" ? "Ms." : null);
+    }, { type: "select", options: ["Mr.", "Mrs.", "Ms.", "Miss"], maxLength: 4, help: "Printed in bold before the name (“I, Mr. …”)." }),
+    field("name_aadhaar", "Name as per Aadhaar Card", "parent", chosen((c, r) => savedValue(c, r, "aadhaar_name"), "student"),
+      { roleLabels: ndLabels((w) => `${w}’s Name as per Aadhaar Card`), help: "Also the name the person will be known by (clause 7)." }),
+    field("deponent_nationality", "Nationality", "parent", chosen((c, r) => personValue(c, r, "nationality"), "student"),
+      { maxLength: 60, roleLabels: ndLabels((w) => `${w}’s Nationality`) }),
+    field("deponent_address", "Address (as per Student’s Passport)", "parent", (c) => personValue(c, "student", "passport_address"),
+      { type: "textarea", maxLength: 400, help: PASSPORT_ADDRESS_HELP }),
+    field("name_passport", "Name as per Passport", "parent", chosen((c, r) => savedValue(c, r, "passport_name"), "student"),
+      { roleLabels: ndLabels((w, r) => (r === "student" ? "Student’s Name as per Passport" : `${w}’s Name as per Student’s Passport`)) }),
+    field("passport_nationality", "Passport Nationality", "student", (c) => personValue(c, "student", "nationality"),
+      { maxLength: 60, help: "“… on the (Nationality) Passport” — the student’s passport." }),
+    S.passport,
+    S.relation(["daughter", "son"], { onlyFor: ["Father", "Mother"] }),
+    { ...S.name, onlyFor: ["Father", "Mother"] },
+    field("aadhaar_number", "Aadhaar Card No.", "parent", chosen((c, r) => personValue(c, r, "aadhaar_number"), "student"),
+      { ...AADHAAR, roleLabels: ndLabels((w) => `${w}’s Aadhaar Card No.`) }),
+    field("name_pan", "Name as per PAN Card", "parent", chosen((c, r) => savedValue(c, r, "pan_name"), "student"),
+      { required: false, roleLabels: ndLabels((w) => `${w}’s Name as per PAN Card`), help: "Leave blank to omit the PAN clause." }),
+    field("pan_number", "PAN Card No.", "parent", chosen((c, r) => savedValue(c, r, "pan_number"), "student"),
+      { required: false, maxLength: 10, format: "upper", roleLabels: ndLabels((w) => `${w}’s PAN Card No.`) }),
+    field("name_marksheet", "Name as per Marksheets", "parent", chosen((c, r) => savedValue(c, r, "marksheet_name"), "student"),
+      { required: false, roleLabels: ndLabels((w, r) => (r === "student" ? "Student’s Name as per Marksheets" : `${w}’s Name as per Student’s Marksheets`)),
+        help: "SSC / HSC mark sheets. Leave blank to omit the clause." }),
+    field("name_bank_statement", "Name as per Bank Statement", "parent", chosen((c, r) => savedValue(c, r, "bank_statement_name"), "student"),
+      { required: false, roleLabels: ndLabels((w) => `${w}’s Name as per Bank Statement`), help: "Leave blank to omit the clause." }),
+    notaryDate, notaryPlace,
   ],
-  validate: (v): Record<string, string> => {
-    const role = nameDiversionRoleFrom(v.subject_role);
-    if (!role) return {};
-    const names = NAME_DIVERSION_DOCUMENTS.map((d) => v[d.field]).filter(Boolean);
-    const who = nameDiversionRoleLabel(role);
-    if (names.length < 2) {
-      return { subject_role: `Save at least two document names for the ${who} in Name Diversion Details (${names.length} saved).` };
+  validate: (v) => {
+    const out: Record<string, string> = {};
+    if (v.name_pan && !v.pan_number) out.pan_number = "Enter the PAN Card No. (or clear the Name as per PAN Card).";
+    if (v.pan_number && !v.name_pan) out.name_pan = "Enter the Name as per PAN Card (or clear the PAN Card No.).";
+    if (v.pan_number && !/^[A-Za-z]{5}\d{4}[A-Za-z]$/.test(v.pan_number)) out.pan_number = "PAN Card No.: format ABCDE1234F.";
+    const names = NAME_DIVERGENCE_NAME_KEYS.map((k) => v[k]).filter(Boolean);
+    if (v.name_aadhaar && v.name_passport && new Set(names.map((n) => n.toUpperCase())).size < 2) {
+      out.subject_role = "Every name is identical — there is no name divergence to declare. Check the saved names.";
     }
-    if (new Set(names.map((n) => n.toUpperCase())).size < 2) {
-      return { subject_role: `The ${who}’s saved names are identical on every document — there is no name discrepancy to declare.` };
-    }
-    return {};
+    return out;
   },
   derive: (v) => {
-    const role = nameDiversionRoleFrom(v.subject_role) ?? "student";
-    const relation = v.deponent_relation as DeponentRelation;
+    const names = NAME_DIVERGENCE_NAME_KEYS.filter((k) => v[k]);
+    // The original lists a) … e) and joins with " and" after b): after the 2nd name, or after the 1st of only two.
+    const andAfter = names.length === 2 ? 0 : 1;
     return {
-      deponent_is_student: relation === "Self",
-      subject_is_deponent: RELATION_ROLE[relation] === role,
-      subject_description: role === "student" ? "the student" : relation === "Self" ? `my ${role}` : `the student’s ${role}`,
-      name_rows: NAME_DIVERSION_DOCUMENTS.filter((d) => v[d.field]).map((d) => ({ document: d.document, name: v[d.field] })),
+      is_parent: v.subject_role === "Father" || v.subject_role === "Mother",
+      has_pan: !!v.name_pan,
+      has_marksheet: !!v.name_marksheet,
+      has_bank_statement: !!v.name_bank_statement,
+      name_rows: names.map((k, i) => ({ letter: String.fromCharCode(97 + i), name: i === andAfter && names.length > 1 ? `${v[k]} and` : v[k] })),
     };
   },
 };
 
-/** Form keys that change with the person chosen in "Name Discrepancy For" (the rest keep what staff typed). */
-export const NAME_DIVERSION_ROLE_KEYS = ["subject_role", "subject_name", ...NAME_DIVERSION_DOCUMENTS.map((d) => d.field),
-  "deponent_name", "deponent_relation", "deponent_nationality", "deponent_address", "deponent_aadhaar_number", "signature_name"] as const;
-/** Form keys that change with the deponent relation. */
-export const NAME_DIVERSION_DEPONENT_KEYS = ["deponent_name", "deponent_nationality", "deponent_address", "deponent_aadhaar_number"] as const;
-
-export type NameDiversionPresets = {
-  profiles: NameDiversionProfiles;
-  /** Per person: the values of NAME_DIVERSION_ROLE_KEYS ("" = nothing to suggest). */
-  roles: Record<NameDiversionRole, Record<string, string>>;
-  /** Per deponent relation: the values of NAME_DIVERSION_DEPONENT_KEYS. */
-  relations: Record<string, Record<string, string>>;
+/** The NEET categories the CRM records (src/lib/neet.ts NEET_CATEGORIES) and their NMC qualifying percentile. */
+export const NEET_CATEGORY_PERCENTILE: Readonly<Record<string, string>> = {
+  General: "50", UR: "50", EWS: "50", "General-EWS": "50",
+  "General-PwD": "45", "EWS-PwD": "45",
+  "OBC-NCL": "40", SC: "40", ST: "40", "OBC-NCL-PwD": "40", "SC-PwD": "40", "ST-PwD": "40",
 };
-
-/** Every role's and relation's suggestions, so the form can switch person without another server round trip. */
-export function nameDiversionPresets(ctx: AffidavitStudentContext, profiles: NameDiversionProfiles): NameDiversionPresets {
-  const roles = Object.fromEntries(NAME_DIVERSION_ROLES.map((r) => {
-    const fields = resolveAffidavitFields(NAME_DIVERSION, { ...ctx, nameDiversion: { role: r.key, profiles } });
-    return [r.key, Object.fromEntries(fields.filter((f) => (NAME_DIVERSION_ROLE_KEYS as readonly string[]).includes(f.key)).map((f) => [f.key, f.value]))];
-  })) as NameDiversionPresets["roles"];
-  const relations = Object.fromEntries(DEPONENT_RELATIONS.map((rel) => [rel, Object.fromEntries(
-    Object.entries(deponentDefaults({ ...ctx, nameDiversion: { role: "student", profiles } }, rel)).map(([k, v]) => [k, v ?? ""]))]));
-  return { profiles, roles, relations };
-}
-
-/** The server's word on the document names: always the SAVED names of the chosen person (never typed in the modal). */
-export function applySavedNames(template: AffidavitTemplate, values: Record<string, unknown>, profiles: NameDiversionProfiles): Record<string, unknown> {
-  if (template.slug !== NAME_DIVERSION.slug) return values;
-  const role = nameDiversionRoleFrom(typeof values.subject_role === "string" ? values.subject_role : null);
-  if (!role) return values;
-  const out = { ...values };
-  for (const d of NAME_DIVERSION_DOCUMENTS) out[d.field] = profiles[role][d.key] ?? "";
-  return out;
-}
+const NEET_CATEGORY_OPTIONS = Object.keys(NEET_CATEGORY_PERCENTILE);
 
 const UNDERTAKING: AffidavitTemplate = {
-  ...SHELL,
   slug: "undertaking",
-  label: "Undertaking",
   name: "Affidavit cum Undertaking",
+  label: "Undertaking",
   downloadName: "Undertaking Affidavit",
-  description: "A parent's sworn undertaking for the student's admission (e.g. the DMD / NEET undertaking). The undertaking itself is entered by staff — never pre-written.",
+  description: "The student (DMD — NEET not qualified) affirms being informed of the NMC eligibility rules and still wishes to study at the university.",
   templateFile: "undertaking.docx",
-  dmsCode: "UNDERTAKING", dmsRule: "dmd_only", signatureLabel: "DEPONENT", photoLabel: "DEPONENT",
+  originalFile: "UNDERTAKING .pdf",
+  countryScope: "all",
+  dmsCode: "UNDERTAKING", dmsRule: "dmd_only",
   fields: [
-    ...parentFields("deponent", "Deponent", "parent"),
-    student.name, student.passport, student.course, student.university, student.location, student.pronoun,
-    field("undertaking_terms", "What the deponent undertakes", "document", null, { type: "textarea", maxLength: 800,
-      help: "Completes “That I hereby undertake that …”, exactly as required by the university / authority." }),
-    ...notary("Solemnly affirmed and signed"),
-    signature("DEPONENT", fatherName, "The deponent (the parent who swears this affidavit)."),
+    field("student_title", "Student’s Title", "student", byGender("Ms", "Mr"), { type: "select", options: ["Ms", "Mr"], maxLength: 2 }),
+    S.name,
+    S.relation(["daughter", "son"]),
+    field("father_name", "Father’s Name (as per Aadhaar Card)", "parent", (c) => personValue(c, "father", "aadhaar_name"), { help: "Printed after “Mr.”." }),
+    field("mother_name", "Mother’s Name (as per Aadhaar Card)", "parent", (c) => personValue(c, "mother", "aadhaar_name"), { help: "Printed after “Mrs”." }),
+    S.nationality, S.age, S.address, S.passport,
+    field("neet_year", "NEET Year", "student", null,
+      { maxLength: 4, help: "The NEET year the student appeared in (printed in clauses 1, 2 and 4)." }),
+    field("neet_category", "NEET Category", "student", (c) => fixed(NEET_CATEGORY_OPTIONS.includes(text(c.neetCategory) ?? "") ? text(c.neetCategory) : null),
+      { type: "select", options: NEET_CATEGORY_OPTIONS, maxLength: 12,
+        help: "From the NEET tab when recorded. Sets the qualifying percentile: General/UR/EWS 50 · General/EWS-PwD 45 · OBC/SC/ST 40." }),
+    S.university, S.location,
+    notaryDate, notaryPlace,
   ],
+  validate: (v): Record<string, string> => (v.neet_year && !/^(19|20)\d{2}$/.test(v.neet_year) ? { neet_year: "Enter the 4-digit year, e.g. 2026." } : {}),
+  derive: (v) => ({ neet_percentile: NEET_CATEGORY_PERCENTILE[v.neet_category] ?? "" }),
 };
 
+// Affidavit cum NOC: sworn by a parent ("I am the Parent of …"); Student is offered but refused with a clear message.
+const NOC_OPTIONS = [{ value: "Father", role: "father" }, { value: "Mother", role: "mother" }, { value: "Student", role: "student" }] as const;
 const VISA_NOC: AffidavitTemplate = {
-  ...SHELL,
   slug: "visa-noc",
+  name: "Affidavit cum NOC",
   label: "Visa NOC",
-  name: "Affidavit of No Objection",
   downloadName: "Visa NOC Affidavit",
-  description: "Visa & Travel NOC: a parent / guardian has no objection to the student's visa application, travel abroad and overseas medical studies (minors).",
+  description: "A parent of the minor student authorises the university representative and has no objection to the student travelling to Georgia for study.",
   templateFile: "visa-noc.docx",
-  dmsCode: "VISA_NOC", dmsRule: "minor_only", signatureLabel: "DEPONENT", photoLabel: "PARENT",
+  originalFile: "NOC Father.pdf",
+  countryScope: "all",
+  dmsCode: "VISA_NOC", dmsRule: "minor_only",
+  selector: { key: "person_role", options: NOC_OPTIONS, default: "Father" },
   fields: [
-    ...parentFields("deponent", "Deponent", "parent"),
-    student.name, student.dob, student.passport, student.course, student.university, student.location, student.country,
-    student.childRelation, student.pronoun,
-    ...notary("Solemnly affirmed and signed"),
-    signature("DEPONENT", fatherName, "The deponent (the parent who swears this affidavit)."),
+    field("person_role", "Deponent", "parent", selectionOr("Father"),
+      { type: "select", options: ["Father", "Mother", "Student"], maxLength: 7, inDocument: false, help: "The parent who swears the NOC." }),
+    field("deponent_name", "Deponent’s Name (as per Aadhaar Card)", "parent", chosen((c, r) => personValue(c, r, "aadhaar_name"), "father"),
+      { roleLabels: parentLabels((w) => `${w}’s Name (as per Aadhaar Card)`) }),
+    field("deponent_aadhaar_number", "Deponent’s Aadhaar Card No.", "parent", chosen((c, r) => personValue(c, r, "aadhaar_number"), "father"),
+      { ...AADHAAR, roleLabels: parentLabels((w) => `${w}’s Aadhaar Card No.`) }),
+    field("deponent_address", "Address (as per Student’s Passport)", "parent", (c) => personValue(c, "student", "passport_address"),
+      { type: "textarea", maxLength: 400, help: PASSPORT_ADDRESS_HELP }),
+    S.name, S.dob, S.nationality, S.passport, S.passportIssue, S.passportExpiry,
+    S.relation(["Daughter", "Son"]),
+    field("pronoun_object", "Student’s pronoun (her / him)", "student", byGender("her", "him"),
+      { type: "select", options: ["her", "him"], maxLength: 3, help: "“… in order to enroll her / him”." }),
+    S.university,
+    notaryDate, notaryPlace,
   ],
+  validate: (v): Record<string, string> => (v.person_role === "Student"
+    ? { person_role: "The original NOC is sworn by a parent (“I am the Parent of …”) — choose Father or Mother." }
+    : {}),
 };
 
 const POWER_OF_ATTORNEY: AffidavitTemplate = {
-  ...SHELL,
   slug: "power-of-attorney",
-  label: "Power of Attorney",
   name: "Power of Attorney",
+  label: "Power of Attorney",
   downloadName: "Power of Attorney",
-  description: "A parent authorises a named attorney to handle apostille, attestation, embassy submission or university formalities on their and the student's behalf (minors).",
+  description: "The Father or Mother authorises the university representative to act for the minor student (enrolment, banking, residence permit).",
   templateFile: "power-of-attorney.docx",
-  dmsCode: "POWER_OF_ATTORNEY", dmsRule: "minor_only", signatureLabel: "EXECUTANT", photoLabel: "EXECUTANT",
+  originalFile: "POA FATHER.pdf",
+  countryScope: "all",
+  dmsCode: "POWER_OF_ATTORNEY", dmsRule: "minor_only",
+  selector: { key: "parent_relation", options: PARENT_OPTIONS, default: "Father" },
   fields: [
-    ...parentFields("executant", "Executant", "parent"),
-    student.name, student.passport, student.course, student.university, student.location, student.childRelation,
-    ...representativeFields("attorney", "Attorney", true),
-    field("attorney_scope", "Acts the attorney may perform", "representative", null, { type: "textarea", maxLength: 800,
-      help: "Completes “… authorised to do the following acts on my behalf …: ”, e.g. apostille and attestation of documents, embassy submission." }),
-    ...notary("Signed and executed"),
-    signature("EXECUTANT", fatherName, "The executant (the parent who grants this power)."),
+    field("parent_relation", "Executant", "parent", selectionOr("Father"),
+      { type: "select", options: ["Father", "Mother"], maxLength: 6, help: "Printed in “I am the … of”. Switching swaps in that parent’s saved details." }),
+    field("executant_name", "Executant’s Name (as per Aadhaar Card)", "parent", chosen((c, r) => personValue(c, r, "aadhaar_name"), "father"),
+      { roleLabels: parentLabels((w) => `${w}’s Name (as per Aadhaar Card)`) }),
+    field("executant_age_status", "Executant is (Major / Minor) of age", "parent", () => fixed("Major"),
+      { type: "select", options: ["Major", "Minor"], maxLength: 5 }),
+    field("executant_address", "Address (as per Student’s Passport)", "parent", (c) => personValue(c, "student", "passport_address"),
+      { type: "textarea", maxLength: 400, help: PASSPORT_ADDRESS_HELP }),
+    field("executant_dob", "Executant’s Date of Birth", "parent", chosen((c, r) => personValue(c, r, "date_of_birth"), "father"),
+      { ...DATE, roleLabels: parentLabels((w) => `${w}’s Date of Birth`) }),
+    field("executant_nationality", "Executant’s Nationality", "parent", chosen((c, r) => personValue(c, r, "nationality"), "father"),
+      { maxLength: 60, roleLabels: parentLabels((w) => `${w}’s Nationality`), help: "Printed before “Citizen”, e.g. Indian." }),
+    field("executant_passport_number", "Executant’s Passport Number", "parent", chosen((c, r) => personValue(c, r, "passport_number"), "father"),
+      { maxLength: 20, roleLabels: parentLabels((w) => `${w}’s Passport Number`) }),
+    field("executant_passport_authority", "Executant’s Passport Issuing Authority", "parent", chosen((c, r) => personValue(c, r, "passport_issuing_authority"), "father"),
+      { roleLabels: parentLabels((w) => `${w}’s Passport Issuing Authority`), help: "“Issued by …”, e.g. Regional Passport Office, Panaji." }),
+    field("executant_passport_issue_date", "Executant’s Passport Issue Date", "parent", chosen((c, r) => personValue(c, r, "passport_issue_date"), "father"),
+      { ...DATE, roleLabels: parentLabels((w) => `${w}’s Passport Issue Date`) }),
+    S.name, S.age, S.dob, S.nationality, S.passport, S.passportIssue, S.passportExpiry,
+    S.relation(["daughter", "son"]),
+    field("pronoun_object", "Student’s pronoun (her / him)", "student", byGender("her", "him"),
+      { type: "select", options: ["her", "him"], maxLength: 3, help: "“… in order to enroll her / him”." }),
+    S.university,
+    { ...notaryDate, help: "Printed above “Signature:”." },
   ],
 };
 
 const LETTER_OF_AUTHORITY: AffidavitTemplate = {
-  ...SHELL,
   slug: "letter-of-authority",
+  name: "Affidavit of Authority",
   label: "Letter of Authority",
-  name: "Letter of Authority",
   downloadName: "Letter of Authority",
-  description: "The student authorises a named representative to submit and collect original academic, apostille or visa documents on their behalf (students outside Goa).",
+  description: "The student authorises the named Travco staff to submit the Georgian D3 visa application and collect the passport from VFS Goa.",
   templateFile: "letter-of-authority.docx",
-  dmsCode: "LETTER_OF_AUTHORITY", dmsRule: "non_goa_only", signatureLabel: "EXECUTANT", photoLabel: "EXECUTANT",
-  fields: [
-    // The executant is the student: these are the student's own CRM values (including the student's own Aadhaar).
-    field("executant_name", "Executant's full name (the student)", "student", (c) => text(c.student.full_name)),
-    field("executant_nationality", "Student's nationality", "student", (c) => text(c.student.nationality), { maxLength: 40 }),
-    field("executant_address", "Student's residential address (as per passport)", "student", (c) => text(c.student.address),
-      { type: "textarea", maxLength: 300 }),
-    field("executant_aadhaar_number", "Student's Aadhaar number", "student", (c) => text(c.student.aadhaar_number),
-      { maxLength: 14, format: "aadhaar" }),
-    student.passport, student.course, student.university, student.location,
-    ...representativeFields("representative", "Representative", false),
-    field("documents_covered", "Original documents covered", "representative", null, { type: "textarea", maxLength: 600,
-      help: "e.g. Class 10th and 12th Marksheets, Birth Certificate and their apostilles." }),
-    ...notary("Signed and executed"),
-    signature("EXECUTANT", (c) => text(c.student.full_name), "The executant (the student)."),
-  ],
+  originalFile: "Affidavit of Authority.pdf",
+  countryScope: "all",
+  dmsCode: "LETTER_OF_AUTHORITY", dmsRule: "non_goa_only",
+  fields: [S.name, S.age, S.dob, S.nationality, S.address, S.passport, S.university, S.location, notaryDate, notaryPlace],
 };
 
 export const AFFIDAVIT_TEMPLATES: readonly AffidavitTemplate[] = [
@@ -497,7 +548,7 @@ export type AffidavitHistoryEntry = {
   pdf_file_size: number | null;
   generated_by: string | null;
   created_at: string;
-  /** Values used for that version (pre-fills Regenerate). Absent right after generating (the form state is used). */
+  /** Values used for that version (pre-fills Regenerate). */
   input_snapshot?: Record<string, string>;
   endpoints: AffidavitEndpoints;
 };
@@ -511,23 +562,77 @@ export function templateAppliesTo(template: AffidavitTemplate, countryCode: stri
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Values: clean → validate → format. Shared by the form (prepare) and the generator.
+// Values: resolve → (edit) → clean → validate → format.
 // ---------------------------------------------------------------------------------------------------------------
-export type ResolvedAffidavitField = Omit<AffidavitField, "crmResolver"> & {
+export type ResolvedAffidavitField = Omit<AffidavitField, "resolve" | "roleLabels"> & {
   value: string;
-  /** Where the suggested value came from: the CRM, or nothing (manual entry). */
-  source: "crm" | "manual";
+  /** Where the pre-fill came from: Saved Person Details, the CRM, or nothing (manual entry). */
+  source: AffidavitSource | "manual";
+  /** false = not used for the current selector option (hidden, not required). */
+  active: boolean;
 };
 
-/** Every field with its CRM suggestion ("" when the CRM has nothing). Serializable (no functions). */
+/** The selector option in force: a valid value, else the template default (undefined = no selector). */
+export function affidavitSelection(template: AffidavitTemplate, value?: string | null): string | undefined {
+  if (!template.selector) return undefined;
+  return template.selector.options.some((o) => o.value === value) ? value! : template.selector.default;
+}
+
+const isActive = (f: Pick<AffidavitField, "onlyFor">, selection: string | undefined) => !f.onlyFor || (!!selection && f.onlyFor.includes(selection));
+export const fieldLabel = (f: Pick<AffidavitField, "label" | "roleLabels">, selection: string | undefined) => (selection && f.roleLabels?.[selection]) || f.label;
+
+/** Every field with its pre-fill for the selector option (`ctx.selection`, else the default). Serializable. */
 export function resolveAffidavitFields(template: AffidavitTemplate, ctx: AffidavitStudentContext): ResolvedAffidavitField[] {
-  return template.fields.map(({ crmResolver, ...field }) => {
-    const value = crmResolver ? crmResolver(ctx) : null;
-    return { ...field, value: value ?? "", source: value ? "crm" : "manual" };
+  const selection = affidavitSelection(template, ctx.selection);
+  const c = { ...ctx, selection };
+  return template.fields.map(({ resolve, roleLabels, ...f }) => {
+    const s = resolve ? resolve(c) : null;
+    return { ...f, label: fieldLabel({ label: f.label, roleLabels }, selection), value: s?.value ?? "", source: s?.source ?? "manual", active: isActive(f, selection) };
   });
 }
 
-const ISO_DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
+/** Per selector option: the pre-fills, their sources, labels and active flags (switch person without a round trip). */
+export type AffidavitPresets = {
+  key: string;
+  options: Record<string, {
+    values: Record<string, string>;
+    sources: Record<string, ResolvedAffidavitField["source"]>;
+    labels: Record<string, string>;
+    active: Record<string, boolean>;
+  }>;
+};
+export function affidavitPresets(template: AffidavitTemplate, ctx: AffidavitStudentContext): AffidavitPresets | null {
+  if (!template.selector) return null;
+  return {
+    key: template.selector.key,
+    options: Object.fromEntries(template.selector.options.map((o) => {
+      const fields = resolveAffidavitFields(template, { ...ctx, selection: o.value });
+      return [o.value, {
+        values: Object.fromEntries(fields.map((f) => [f.key, f.value])),
+        sources: Object.fromEntries(fields.map((f) => [f.key, f.source])),
+        labels: Object.fromEntries(fields.map((f) => [f.key, f.label])),
+        active: Object.fromEntries(fields.map((f) => [f.key, f.active])),
+      }];
+    })),
+  };
+}
+
+/**
+ * Form values after the selector changes from `prev[selector]` to `next`: every value still equal to the old option's
+ * pre-fill (or empty) takes the new option's pre-fill; anything staff typed is kept.
+ */
+export function switchAffidavitSelection(presets: AffidavitPresets, prev: Record<string, string>, next: string): Record<string, string> {
+  const before = presets.options[prev[presets.key]]?.values ?? {};
+  const after = presets.options[next]?.values;
+  const out = { ...prev, [presets.key]: next };
+  if (!after) return out;
+  for (const [key, value] of Object.entries(after)) {
+    if (key === presets.key) continue;
+    if (!prev[key] || prev[key] === before[key]) out[key] = value;
+  }
+  return out;
+}
+
 function isRealDay(value: string): boolean {
   const m = ISO_DAY.exec(value);
   if (!m) return false;
@@ -541,11 +646,11 @@ export function cleanAffidavitValue(value: unknown): string {
 }
 
 export type AffidavitValidation = {
-  /** Cleaned raw values for every template field ("" for an empty optional field). */
+  /** Cleaned values for every template field ("" for an empty field). */
   values: Record<string, string>;
-  /** Required fields that are empty, in template order. */
+  /** Required (active) fields that are empty, in template order. */
   missingRequiredFields: string[];
-  /** Per-field problems other than "missing" (bad option, too long, invalid date / Aadhaar, braces). */
+  /** Per-field problems other than "missing". */
   errors: Record<string, string>;
   /** Keys that are not fields of this template. */
   unknownKeys: string[];
@@ -553,25 +658,26 @@ export type AffidavitValidation = {
 
 export function validateAffidavitValues(template: AffidavitTemplate, input: Record<string, unknown>): AffidavitValidation {
   const known = new Set(template.fields.map((f) => f.key));
+  const selection = template.selector ? cleanAffidavitValue(input[template.selector.key]) || undefined : undefined;
   const values: Record<string, string> = {};
   const missingRequiredFields: string[] = [];
   const errors: Record<string, string> = {};
   for (const field of template.fields) {
     const value = cleanAffidavitValue(input[field.key]);
     values[field.key] = value;
+    if (!isActive(field, selection)) continue;
+    const label = fieldLabel(field, selection);
     if (!value) {
       if (field.required) missingRequiredFields.push(field.key);
       continue;
     }
-    if (value.length > field.maxLength) errors[field.key] = `${field.label}: at most ${field.maxLength} characters.`;
-    else if (/[{}]/.test(value)) errors[field.key] = `${field.label}: curly braces are not allowed.`;
-    else if (/^(undefined|null)$/i.test(value)) errors[field.key] = `${field.label}: enter a real value.`;
-    else if (field.type === "select" && !field.options?.includes(value)) errors[field.key] = `${field.label}: choose one of ${field.options?.join(", ")}.`;
-    else if (field.type === "date" && !isRealDay(value)) errors[field.key] = `${field.label}: use a valid date.`;
-    else if (field.type === "number" && !/^-?\d+(\.\d+)?$/.test(value)) errors[field.key] = `${field.label}: enter a number.`;
-    else if (field.format === "aadhaar" && !/^\d{12}$/.test(value.replace(/[\s-]/g, ""))) errors[field.key] = `${field.label}: enter the 12-digit Aadhaar number.`;
+    if (value.length > field.maxLength && field.format !== "aadhaar") errors[field.key] = `${label}: at most ${field.maxLength} characters.`;
+    else if (/[{}<>]/.test(value)) errors[field.key] = `${label}: remove { } < > characters.`;
+    else if (/^(undefined|null)$/i.test(value)) errors[field.key] = `${label}: enter a real value.`;
+    else if (field.type === "select" && !field.options?.includes(value)) errors[field.key] = `${label}: choose one of ${field.options?.join(", ")}.`;
+    else if (field.type === "date" && !isRealDay(value)) errors[field.key] = `${label}: use a valid date.`;
+    else if (field.format === "aadhaar" && !/^\d{12}$/.test(value.replace(/[\s-]/g, ""))) errors[field.key] = `${label}: enter the 12-digit Aadhaar number.`;
   }
-  // Cross-field checks always run (e.g. "save at least two names" shows even while other fields are still empty).
   for (const [key, message] of Object.entries(template.validate?.(values) ?? {})) {
     if (!errors[key] && !missingRequiredFields.includes(key)) errors[key] = message;
   }
