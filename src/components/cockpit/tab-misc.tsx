@@ -64,6 +64,9 @@ function describe(a: ActivityLogRow): string {
     case "neet.record_updated": return `NEET details edited (${Array.isArray(d.fields) ? (d.fields as string[]).map((f) => humanize(f).toLowerCase()).join(", ") : "fields"})`;
     case "neet.credentials_created":
     case "neet.credentials_updated": return `NEET credentials ${a.action.endsWith("created") ? "saved" : "updated"} (${Array.isArray(d.fields) ? (d.fields as string[]).map((f) => humanize(f).toLowerCase()).join(", ") : "fields"})`;
+    case "courier.shipment_created": return `Courier logged: ${str("courier")} ${str("tracking_number")}${Array.isArray(d.documents) ? ` (${(d.documents as string[]).join(", ")})` : ""}`;
+    case "courier.status_changed": return `Courier ${str("tracking_number")}: ${humanize(str("from"))} → ${humanize(str("to"))} (live tracking)`;
+    case "courier.manual_update": return `Courier ${str("tracking_number")}: ${humanize(str("to"))} — ${str("title")} (manual update)`;
     case "guardrail.blocked": return `Blocked: ${activationMessage(str("message"))}`;
     default: return humanize(a.action.replace(".", " "));
   }

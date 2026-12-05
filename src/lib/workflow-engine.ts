@@ -31,6 +31,12 @@ import { NEET_CREDENTIAL_MAX, NEET_PASSWORD_MAX, type NeetCredentials } from "@/
 import { NeetCredentialsKeyError, assertNeetKey, decryptNeetPassword, encryptNeetPassword, type EncryptedSecret } from "@/lib/neet-credentials";
 import { onboardStudentInput, optional, updateStudentInput, type OnboardStudentInput, type UpdateStudentInput } from "@/lib/schemas/student";
 import { safeDownloadName } from "@/lib/download-filename";
+import { COURIER_SLUGS, carrierFor } from "@/lib/courier/carriers";
+import {
+  COURIER_STATUS_BUCKETS, MANUAL_STATUS_BUCKETS, TRACKING_NUMBER_PATTERN, normalizeTrackingNumber, toCourierSyncPayload,
+  type CourierShipmentWithDetails, type ProviderOutcome,
+} from "@/lib/courier/model";
+import type { WebhookUpdate } from "@/lib/courier/webhooks";
 
 // ---------------------------------------------------------------------------
 // Result types
@@ -1206,4 +1212,134 @@ export async function revealNeetPassword(studentId: string, actorId: string): Pr
     console.error("[workflow-engine] reveal_neet_credential_secret: decryption failed (wrong key or tampered record)");
     return fail("DECRYPT_FAILED", "The saved password could not be decrypted (the encryption key may have changed). Enter it again to replace it.");
   }
+}
+
+// ---------------------------------------------------------------------------
+// 040: Courier & Document Tracking. Provider calls happen in src/lib/courier/service.ts; every database write is one
+// of the RPCs below (user-scoped), except webhook pushes, which have no user and use the service role (system job).
+// ---------------------------------------------------------------------------
+const courierShipmentSchema = z.looseObject({
+  id: z.uuid(), student_id: z.uuid(), tracking_number: z.string(), status_bucket: z.enum(COURIER_STATUS_BUCKETS),
+  documents: z.array(z.unknown()), events: z.array(z.unknown()),
+});
+const parseCourierShipment = (data: unknown) => courierShipmentSchema.parse(data) as unknown as CourierShipmentWithDetails;
+const courierText = (max: number, label: string) => z.string().trim().max(max, `${label} can be at most ${max} characters.`).nullable().optional();
+const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a valid date.").refine((v) => !Number.isNaN(Date.parse(`${v}T00:00:00Z`)), "Use a valid date.");
+
+const courierDocumentInput = z.discriminatedUnion("isCustom", [
+  z.object({ isCustom: z.literal(false), dmsItemId: z.uuid(), documentName: courierText(160, "Document name"),
+    category: courierText(60, "Category"), stageName: courierText(120, "Stage") }),
+  z.object({ isCustom: z.literal(true), documentName: z.string().trim().min(1, "Name each custom document.").max(160),
+    category: courierText(60, "Category"), stageName: courierText(120, "Stage") }),
+]);
+
+export const createCourierShipmentInput = z.object({
+  studentId: z.uuid(),
+  courierSlug: z.enum(COURIER_SLUGS, { error: "Choose a courier." }),
+  /** Defaults to the catalog name; required for "other". */
+  courierName: courierText(80, "Courier name"),
+  trackingNumber: z.string().transform(normalizeTrackingNumber)
+    .pipe(z.string().regex(TRACKING_NUMBER_PATTERN, "Enter a valid tracking / AWB number (3–60 letters, digits or hyphens).")),
+  dispatchDate: isoDay.nullable().optional(),
+  origin: courierText(120, "Origin"),
+  destination: courierText(120, "Destination"),
+  notes: courierText(1000, "Notes"),
+  documents: z.array(courierDocumentInput).min(1, "Add at least one document to the parcel.").max(20, "A parcel can list at most 20 documents."),
+}).superRefine((i, ctx) => {
+  if (i.courierSlug === "other" && !i.courierName) ctx.addIssue({ code: "custom", path: ["courierName"], message: "Enter the courier's name." });
+  const ids = i.documents.filter((d) => !d.isCustom).map((d) => (d as { dmsItemId: string }).dmsItemId);
+  if (new Set(ids).size !== ids.length) ctx.addIssue({ code: "custom", path: ["documents"], message: "A document is listed twice in this parcel." });
+});
+export type CreateCourierShipmentInput = z.input<typeof createCourierShipmentInput>;
+
+/** Saves the parcel + its documents (+ activity line). Tracking registration happens afterwards (service.ts). */
+export async function createCourierShipmentRecord(input: CreateCourierShipmentInput) {
+  return run({
+    operation: "create_courier_shipment", schema: createCourierShipmentInput, input, entityType: "student_courier_shipment",
+    entity: (i) => ({ studentId: i.studentId }),
+    execute: (sb, i) => sb.rpc("create_courier_shipment", {
+      p_student: i.studentId,
+      p_shipment: {
+        courier_slug: i.courierSlug, courier_name: i.courierName || carrierFor(i.courierSlug).name, tracking_number: i.trackingNumber,
+        dispatch_date: i.dispatchDate ?? null, origin: i.origin ?? null, destination: i.destination ?? null, notes: i.notes ?? null,
+        tracking_provider: "manual",
+      },
+      p_documents: i.documents.map((d) => ({
+        is_custom: d.isCustom, student_dms_item_id: d.isCustom ? null : d.dmsItemId, document_name: d.documentName ?? null,
+        document_category: d.category ?? null, stage_name: d.stageName ?? null,
+      })) as Json,
+    }),
+    parse: parseCourierShipment,
+  });
+}
+
+const beginRefreshSchema = z.object({ proceed: z.boolean(), reason: z.string().nullable(), shipment: z.unknown() });
+/** 60-second cooldown + attempt stamp. proceed = false once tracking is complete (delivered): no provider call. */
+export async function beginCourierRefresh(shipmentId: string) {
+  return run({
+    operation: "begin_courier_refresh", schema: z.object({ shipmentId: z.uuid() }), input: { shipmentId }, entityType: "student_courier_shipment",
+    entity: (i) => ({ entityId: i.shipmentId }),
+    execute: (sb, i) => sb.rpc("begin_courier_refresh", { p_shipment: i.shipmentId }),
+    parse: (data) => {
+      const r = beginRefreshSchema.parse(data);
+      return { proceed: r.proceed, reason: r.reason, shipment: parseCourierShipment(r.shipment) };
+    },
+  });
+}
+
+const syncResultSchema = z.object({ ok: z.boolean(), inserted_events: z.number().int(), shipment: z.unknown() });
+const parseSyncResult = (data: unknown) => {
+  const r = syncResultSchema.parse(data);
+  return { applied: r.ok, insertedEvents: r.inserted_events, shipment: parseCourierShipment(r.shipment) };
+};
+
+/** Records a provider outcome on the parcel (new events deduplicated; failures only stamp the error, history is kept). */
+export async function recordCourierSync(shipmentId: string, outcome: ProviderOutcome) {
+  return run({
+    operation: "record_courier_sync", schema: z.object({ shipmentId: z.uuid() }), input: { shipmentId }, entityType: "student_courier_shipment",
+    entity: (i) => ({ entityId: i.shipmentId }),
+    execute: (sb, i) => sb.rpc("record_courier_sync", { p_shipment: i.shipmentId, p_result: toCourierSyncPayload(outcome) as Json }),
+    parse: parseSyncResult,
+  });
+}
+
+export const addManualCourierUpdateInput = z.object({
+  shipmentId: z.uuid(),
+  status: z.enum(MANUAL_STATUS_BUCKETS, { error: "Choose a status." }),
+  title: z.string().trim().min(1, "Describe the update.").max(300),
+  location: courierText(200, "Location"),
+  /** ISO date-time (IST from IndianDateTimeInput is converted by the caller) — defaults to now. */
+  eventAt: z.string().refine((v) => !Number.isNaN(Date.parse(v)), "Use a valid date and time.").nullable().optional(),
+  note: courierText(500, "Note"),
+});
+export type AddManualCourierUpdateInput = z.input<typeof addManualCourierUpdateInput>;
+
+/** Honest manual milestone (source 'manual'); never touches the provider fields. */
+export async function logManualCourierUpdate(input: AddManualCourierUpdateInput) {
+  return run({
+    operation: "add_manual_courier_update", schema: addManualCourierUpdateInput, input, entityType: "student_courier_shipment",
+    entity: (i) => ({ entityId: i.shipmentId }),
+    execute: (sb, i) => sb.rpc("add_manual_courier_update", {
+      p_shipment: i.shipmentId, p_status: i.status, p_title: i.title, p_location: i.location ?? null,
+      p_event_at: i.eventAt ? new Date(i.eventAt).toISOString() : null, p_note: i.note ?? null,
+    }),
+    parse: parseCourierShipment,
+  });
+}
+
+/**
+ * Webhook push (system job: no user session). The route has verified the provider's signature; the service-role-only
+ * apply_courier_webhook RPC finds the parcel(s) by tracker id / number and applies the result. Returns parcels updated.
+ */
+export async function applyCourierWebhookUpdate(update: WebhookUpdate): Promise<EngineResult<number>> {
+  let admin: ReturnType<typeof createAdminClient>;
+  try { admin = createAdminClient(); } catch {
+    return fail("CONFIG_MISSING", "Courier webhooks need SUPABASE_SECRET_KEY (or SUPABASE_SERVICE_ROLE_KEY) on the server.");
+  }
+  const { data, error } = await admin.rpc("apply_courier_webhook", {
+    p_provider: update.provider, p_external_id: update.externalId, p_tracking_number: update.trackingNumber,
+    p_result: toCourierSyncPayload(update.result) as Json,
+  });
+  if (error) return { ok: false, error: mapDbError(error) };
+  return ok(Number(data ?? 0));
 }

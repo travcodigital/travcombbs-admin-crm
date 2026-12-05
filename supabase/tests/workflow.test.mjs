@@ -2720,3 +2720,159 @@ ok('039: deleting the student cascades to credentials and audit', (await db.quer
 await as('fin','select delete_student_permanently($1)',[s039b]);
 ok('039: deleting a student without a password cascades too', (await db.query('select count(*)::int n from student_neet_credentials where student_id=$1',[s039b])).rows[0].n===0);
 }
+
+// ---------------------------------------------------------------- 040 Courier & Document Tracking
+{
+const sql040 = readSql(laterMigrations.find(name => name.startsWith('040')));
+const snapshot040 = async () => JSON.stringify((await db.query(`select
+  (select count(*)::int from activity_logs) logs,
+  (select jsonb_agg(to_jsonb(s) order by s.id) from students s) students,
+  (select jsonb_agg(to_jsonb(i) order by i.id) from student_dms_items i) items,
+  (select jsonb_agg(to_jsonb(f) order by f.id) from student_dms_files f) files`)).rows[0]);
+const before040 = await snapshot040();
+await db.exec(sql040);
+console.log('applied 040');
+ok('040: zero data loss (students, DMS items, files and activity unchanged)', before040 === await snapshot040());
+await db.exec(sql040);
+ok('040 is idempotent (second run changes nothing)', before040 === await snapshot040());
+
+const s040 = (await as('exec',"insert into students(first_name,university_id,state) values('Courier 040',$1,'Goa') returning id",[uni]))[0].id;
+const other040 = (await as('exec',"insert into students(first_name,university_id,state) values('Courier Other',$1,'Goa') returning id",[uni]))[0].id;
+const item = async (title, sid=s040) => (await db.query('select id, stage_short_name from student_dms_items where student_id=$1 and title=$2 and not is_archived',[sid,title])).rows[0];
+const birth = await item('Birth Certificate');
+const passport = await item('Student Passport');
+const folder = (await db.query('select id from student_dms_items where student_id=$1 and is_folder limit 1',[s040])).rows[0];
+const otherBirth = await item('Birth Certificate', other040);
+ok('040: fixture items exist', Boolean(birth && passport && folder && otherBirth));
+
+const ship = { courier_slug:'bluedart', courier_name:'Blue Dart', tracking_number:' 7890 1234 56 ', dispatch_date:'2026-12-01', origin:'Panaji', destination:'Delhi', notes:'Originals', tracking_provider:'manual' };
+const create = (user, s, docs, sid=s040) => as(user,'select create_courier_shipment($1,$2::jsonb,$3::jsonb) r',[sid, JSON.stringify(s), JSON.stringify(docs)]).then(r => r[0].r);
+const p1 = await create('exec', ship, [{ student_dms_item_id: birth.id, is_custom:false }, { document_name:'  Sponsor  Affidavit ', is_custom:true }]);
+ok('040: the parcel is saved with a normalised tracking number, Pending Sync, no source', p1.tracking_number==='7890123456' && p1.status_bucket==='pending_sync'
+  && p1.status_source==='none' && p1.tracking_provider==='manual' && p1.external_tracker_id===null && p1.created_by===U.exec && !('raw_provider_payload' in p1));
+const d1 = p1.documents.find(d => !d.is_custom), c1 = p1.documents.find(d => d.is_custom);
+ok('040: a linked document snapshots the checklist title and stage', d1.student_dms_item_id===birth.id && d1.document_name==='Birth Certificate' && d1.stage_name===birth.stage_short_name);
+ok('040: a custom document keeps its cleaned name and the custom category', c1.document_name==='Sponsor Affidavit' && c1.student_dms_item_id===null && c1.document_category==='custom');
+const acts040 = async action => (await db.query('select count(*)::int n from activity_logs where student_id=$1 and action=$2',[s040,action])).rows[0].n;
+ok('040: creating a parcel is logged in activity', await acts040('courier.shipment_created')===1);
+
+await expectErr('040: anon cannot create parcels','anon','select create_courier_shipment($1,$2::jsonb,$3::jsonb)',[s040,JSON.stringify(ship),'[]'],'permission denied');
+await expectErr('040: an unknown courier is refused','exec','select create_courier_shipment($1,$2::jsonb,$3::jsonb)',[s040,JSON.stringify({...ship,courier_slug:'pigeon',tracking_number:'AB123'}),JSON.stringify([{document_name:'X',is_custom:true}])],'VALIDATION_FAILED');
+await expectErr('040: an invalid tracking number is refused','exec','select create_courier_shipment($1,$2::jsonb,$3::jsonb)',[s040,JSON.stringify({...ship,tracking_number:'#$'}),JSON.stringify([{document_name:'X',is_custom:true}])],'VALIDATION_FAILED');
+await expectErr('040: a parcel needs at least one document','exec','select create_courier_shipment($1,$2::jsonb,$3::jsonb)',[s040,JSON.stringify({...ship,tracking_number:'AB124'}),'[]'],'VALIDATION_FAILED');
+await expectErr('040: another student\'s document is refused','exec','select create_courier_shipment($1,$2::jsonb,$3::jsonb)',[s040,JSON.stringify({...ship,tracking_number:'AB125'}),JSON.stringify([{student_dms_item_id:otherBirth.id,is_custom:false}])],'VALIDATION_FAILED');
+await expectErr('040: a folder is not a document','exec','select create_courier_shipment($1,$2::jsonb,$3::jsonb)',[s040,JSON.stringify({...ship,tracking_number:'AB126'}),JSON.stringify([{student_dms_item_id:folder.id,is_custom:false}])],'VALIDATION_FAILED');
+await expectErr('040: the same document twice in one parcel is refused','exec','select create_courier_shipment($1,$2::jsonb,$3::jsonb)',[s040,JSON.stringify({...ship,tracking_number:'AB127'}),JSON.stringify([{student_dms_item_id:birth.id,is_custom:false},{student_dms_item_id:birth.id,is_custom:false}])],'VALIDATION_FAILED');
+await expectErr('040: the same tracking number twice for a student is refused','exec','select create_courier_shipment($1,$2::jsonb,$3::jsonb)',[s040,JSON.stringify({...ship,tracking_number:'7890123456'}),JSON.stringify([{document_name:'X',is_custom:true}])],'DUPLICATE_TRACKING');
+ok('040: refused attempts left no partial parcel', (await db.query('select count(*)::int n from student_courier_shipments where student_id=$1',[s040])).rows[0].n===1);
+
+// Re-dispatch: the same document in a NEW parcel; the earlier parcel and its documents stay as they were.
+const p1Before = JSON.stringify((await db.query('select * from student_courier_shipment_documents where shipment_id=$1 order by id',[p1.id])).rows);
+const p2 = await create('fin', { ...ship, courier_slug:'dhl', courier_name:'DHL Express', tracking_number:'JD0146000012' }, [{ student_dms_item_id: birth.id, is_custom:false }, { student_dms_item_id: passport.id, is_custom:false }]);
+ok('040: re-dispatching a document creates a new parcel and keeps the old one', p2.id!==p1.id && p2.documents.length===2
+  && p1Before===JSON.stringify((await db.query('select * from student_courier_shipment_documents where shipment_id=$1 order by id',[p1.id])).rows));
+
+// RLS: every signed-in user reads, nobody writes directly.
+ok('040: every signed-in user reads parcels, documents and events', (await as('exec2','select count(*)::int n from student_courier_shipments where student_id=$1',[s040]))[0].n===2
+  && (await as('fin','select count(*)::int n from student_courier_shipment_documents where shipment_id=$1',[p1.id]))[0].n===2);
+await expectErr('040: anon cannot read parcels','anon','select * from student_courier_shipments',[],'permission denied');
+await expectErr('040: anon cannot read events','anon','select * from student_courier_events',[],'permission denied');
+await expectErr('040: clients cannot update parcels directly','exec',"update student_courier_shipments set status_bucket='delivered' where id=$1",[p1.id],'permission denied');
+await expectErr('040: clients cannot insert events directly','exec',"insert into student_courier_events(shipment_id,event_fingerprint,source,event_title) values($1,'x','api','Fake')",[p1.id],'permission denied');
+await expectErr('040: clients cannot delete parcels directly','exec','delete from student_courier_shipments where id=$1',[p1.id],'permission denied');
+await expectErr('040: internal helpers are not callable','exec','select fn_courier_apply($1,$2::jsonb,null)',[p1.id,'{}'],'permission denied');
+await expectErr('040: signed-in users cannot call the webhook RPC','exec',"select apply_courier_webhook('ship24','t','x','{}'::jsonb)",[],'permission denied');
+
+// Refresh cooldown (60 s) — enforced in the database.
+const begin = user => as(user,'select begin_courier_refresh($1) r',[p1.id]).then(r => r[0].r);
+ok('040: the first refresh proceeds', (await begin('exec')).proceed===true);
+await expectErr('040: a second refresh within 60 s is refused','exec2','select begin_courier_refresh($1)',[p1.id],'COOLDOWN');
+const expireCooldown = id => db.query("update student_courier_shipments set last_sync_attempt_at=now()-interval '61 seconds' where id=$1",[id]);
+await expireCooldown(p1.id);
+ok('040: after the cooldown a refresh proceeds again', (await begin('exec')).proceed===true);
+
+// API results: real events stored once (fingerprint), provider fields from the provider only.
+const ev = (fp, bucket, title, at, loc='Mumbai Hub') => ({ fingerprint: fp, status_bucket: bucket, title, code: bucket, location: loc, event_at: at, raw: { t: title } });
+const apiResult = (events, extra={}) => ({ ok:true, provider:'ship24', external_tracker_id:'trk-1', status_bucket:'in_transit', provider_status_text:'Shipment in transit',
+  provider_status_code:'in_transit', latest_location:'Mumbai Hub', latest_event_at:'2026-12-02T10:00:00Z', expected_delivery_date:'2026-12-06', delivered_at:null,
+  events, raw:{ full:true }, ...extra });
+const sync = (user, id, result) => as(user,'select record_courier_sync($1,$2::jsonb) r',[id, JSON.stringify(result)]).then(r => r[0].r);
+const evs1 = [ev('ship24:id:e1','awaiting_pickup','Shipment information received','2026-12-01T09:00:00Z','Panaji'), ev('ship24:id:e2','in_transit','In transit','2026-12-02T10:00:00Z')];
+let s1 = await sync('exec', p1.id, apiResult(evs1));
+ok('040: an API sync stores its events and status (source api)', s1.ok && s1.inserted_events===2 && s1.shipment.status_bucket==='in_transit' && s1.shipment.status_source==='api'
+  && s1.shipment.tracking_provider==='ship24' && s1.shipment.external_tracker_id==='trk-1' && s1.shipment.expected_delivery_date==='2026-12-06'
+  && s1.shipment.events.length===2 && s1.shipment.events[0].event_title==='In transit' && s1.shipment.consecutive_failures===0);
+ok('040: the raw provider payload stays out of the parcel JSON', !('raw_provider_payload' in s1.shipment) && !('raw_event' in s1.shipment.events[0]));
+ok('040: a status change from the API is logged in activity', await acts040('courier.status_changed')===1);
+s1 = await sync('exec', p1.id, apiResult(evs1));
+ok('040: re-applying the same events inserts nothing (fingerprint dedupe)', s1.inserted_events===0
+  && (await db.query('select count(*)::int n from student_courier_events where shipment_id=$1',[p1.id])).rows[0].n===2 && await acts040('courier.status_changed')===1);
+s1 = await sync('exec', p1.id, apiResult([], { status_bucket:null, provider_status_text:null, latest_location:null, latest_event_at:null, expected_delivery_date:null, external_tracker_id:'other' }));
+ok('040: missing provider values never erase earlier API data, and the tracker id is never replaced', s1.shipment.status_bucket==='in_transit'
+  && s1.shipment.latest_location==='Mumbai Hub' && s1.shipment.expected_delivery_date==='2026-12-06' && s1.shipment.external_tracker_id==='trk-1');
+
+// Transient failure: history kept, error recorded, status unchanged.
+s1 = await sync('exec', p1.id, { ok:false, provider:'ship24', error_code:'NETWORK_ERROR', error_message:'Could not reach Ship24.' });
+ok('040: a failed sync keeps history and status and records the error', s1.ok===false && s1.shipment.status_bucket==='in_transit' && s1.shipment.events.length===2
+  && s1.shipment.last_sync_error==='Could not reach Ship24.' && s1.shipment.consecutive_failures===1);
+s1 = await sync('exec', p1.id, apiResult(evs1));
+ok('040: the next successful sync clears the error', s1.shipment.last_sync_error===null && s1.shipment.consecutive_failures===0);
+await expectErr('040: an unknown provider bucket is refused','exec','select record_courier_sync($1,$2::jsonb)',[p1.id,JSON.stringify(apiResult([], { status_bucket:'lost' }))],'VALIDATION_FAILED');
+
+// Manual milestones: tagged manual, provider fields untouched; an older API scan does not override a newer manual one.
+const manual = (user, id, status, title, at=null, loc=null) => as(user,'select add_manual_courier_update($1,$2,$3,$4,$5::timestamptz,$6) r',[id,status,title,loc,at,'Called the branch']).then(r => r[0].r);
+await expectErr('040: Pending Sync cannot be logged manually','exec','select add_manual_courier_update($1,$2,$3)',[p1.id,'pending_sync','x'],'VALIDATION_FAILED');
+await expectErr('040: a manual update needs a description','exec','select add_manual_courier_update($1,$2,$3)',[p1.id,'in_transit','  '],'VALIDATION_FAILED');
+await expectErr('040: a manual update cannot be in the future','exec',"select add_manual_courier_update($1,$2,$3,null,now()+interval '1 day')",[p1.id,'in_transit','x'],'VALIDATION_FAILED');
+const m1 = await manual('exec2', p1.id, 'out_for_delivery', 'Branch confirms out for delivery', '2026-12-03T08:00:00Z', 'Delhi');
+const mEv = m1.events.find(e => e.source==='manual');
+ok('040: a manual update is stored as a manual event and sets the status (source manual)', m1.status_bucket==='out_for_delivery' && m1.status_source==='manual'
+  && mEv && mEv.event_title==='Branch confirms out for delivery' && mEv.created_by===U.exec2 && mEv.event_fingerprint.startsWith('manual:'));
+ok('040: a manual update never touches the provider fields', m1.provider_status_text==='In transit' || m1.provider_status_text==='Shipment in transit');
+ok('040: a manual update is logged in activity', await acts040('courier.manual_update')===1);
+s1 = await sync('exec', p1.id, apiResult(evs1));
+ok('040: an older API scan does not override a newer manual milestone', s1.shipment.status_bucket==='out_for_delivery' && s1.shipment.status_source==='manual');
+
+// Delivered (API): delivered_at from the provider, polling stops, refresh skips the provider.
+s1 = await sync('exec', p1.id, apiResult([...evs1, ev('ship24:id:e3','delivered','Delivered','2026-12-04T12:30:00Z','Delhi')],
+  { status_bucket:'delivered', provider_status_text:'Delivered', latest_event_at:'2026-12-04T12:30:00Z', delivered_at:'2026-12-04T12:30:00Z', latest_location:'Delhi' }));
+ok('040: delivered (API) stops polling and stores the provider delivery time', s1.shipment.status_bucket==='delivered' && s1.shipment.status_source==='api'
+  && s1.shipment.polling_stopped===true && new Date(s1.shipment.delivered_at).toISOString()==='2026-12-04T12:30:00.000Z' && s1.inserted_events===1);
+await expireCooldown(p1.id);
+const done = await begin('exec');
+ok('040: a delivered parcel is not refreshed (no provider call)', done.proceed===false && done.reason==='tracking_complete');
+
+// Manual Delivered also stops polling, but never invents delivered_at.
+const m2 = await manual('exec', p2.id, 'delivered', 'Handed over at embassy counter');
+ok('040: manual delivered stops polling without a provider delivery time', m2.polling_stopped===true && m2.delivered_at===null && m2.status_source==='manual');
+
+// Events are append-only.
+try { await db.query("update student_courier_events set event_title='edited' where shipment_id=$1",[p1.id]); ok('040: events are immutable (owner update refused)', false); }
+catch (e) { ok('040: events are immutable (owner update refused)', e.hint==='IMMUTABLE'); }
+
+// Webhook (service role): matched by tracker id, deduplicated; unknown trackers are acknowledged with 0.
+const p3 = await create('exec', { ...ship, courier_slug:'fedex', courier_name:'FedEx', tracking_number:'794600000001' }, [{ document_name:'Embassy file', is_custom:true }]);
+await sync('exec', p3.id, apiResult([ev('17track:h:a','in_transit','Departed','2026-12-02T01:00:00Z')], { provider:'17track', external_tracker_id:'794600000001:100003' }));
+const asSvc = async (sql, params=[]) => { await db.exec('reset role'); await db.query("select set_config('request.jwt.claim.sub','',false)"); await db.exec('set role service_role');
+  try { return (await db.query(sql, params)).rows; } finally { await db.exec('reset role'); } };
+const hook = (provider, ext, num, result) => asSvc('select apply_courier_webhook($1,$2,$3,$4::jsonb) n',[provider,ext,num,JSON.stringify(result)]).then(r => r[0].n);
+const pushed = apiResult([ev('17track:h:a','in_transit','Departed','2026-12-02T01:00:00Z'), ev('17track:h:b','out_for_delivery','Out for delivery','2026-12-03T06:00:00Z')],
+  { status_bucket:'out_for_delivery', latest_event_at:'2026-12-03T06:00:00Z', provider:'17track', external_tracker_id:'794600000001:100003' });
+ok('040: a webhook push updates the parcel matched by tracker id', await hook('17track','794600000001:100003','794600000001', pushed)===1);
+const p3now = (await db.query('select status_bucket, updated_by, (select count(*)::int from student_courier_events where shipment_id=$1) n from student_courier_shipments where id=$1',[p3.id])).rows[0];
+ok('040: webhook events are deduplicated against polled ones', p3now.status_bucket==='out_for_delivery' && p3now.n===2);
+ok('040: a duplicate webhook push changes nothing', await hook('17track','794600000001:100003','794600000001', pushed)===1
+  && (await db.query('select count(*)::int n from student_courier_events where shipment_id=$1',[p3.id])).rows[0].n===2);
+ok('040: an unknown tracker is acknowledged without changes', await hook('ship24','nope','NOPE123', apiResult([]))===0);
+ok('040: a webhook status change is logged with no actor', (await db.query("select count(*)::int n from activity_logs where entity_id=$1 and action='courier.status_changed' and actor_id is null",[p3.id])).rows[0].n===1);
+
+// Permanent deletion: parcels, documents and events cascade; DMS links were set null first; no storage paths owned.
+const purged040 = (await as('exec','select delete_student_permanently($1) p',[s040]))[0].p;
+ok('040: deleting the student removes every parcel, document and event', (await db.query(`select
+  (select count(*)::int from student_courier_shipments where student_id=$1)
+  + (select count(*)::int from student_courier_shipment_documents where shipment_id = any($2::uuid[]))
+  + (select count(*)::int from student_courier_events where shipment_id = any($2::uuid[])) n`,[s040,[p1.id,p2.id,p3.id]])).rows[0].n===0);
+ok('040: courier tracking adds no storage paths to purge', !purged040.some(p => p.includes('courier')));
+ok('040: the other student is untouched', (await db.query('select count(*)::int n from students where id=$1',[other040])).rows[0].n===1);
+await as('exec','select delete_student_permanently($1)',[other040]);
+}

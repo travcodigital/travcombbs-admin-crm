@@ -566,6 +566,11 @@ export type Database = {
       // clients have no grant on it (ciphertext never leaves the server); use get_neet_credentials / save_neet_credentials.
       student_neet_credentials_audit: Table<{ id: string; student_id: string; action: "created" | "updated" | "password_revealed";
         changed_fields: string[]; actor_id: string | null; created_at: string }, never, never>;
+      // 040: courier parcels, their documents and the scan timeline (read-only for clients; written by
+      // create_courier_shipment, record_courier_sync, add_manual_courier_update and apply_courier_webhook only).
+      student_courier_shipments: Table<import("@/lib/courier/model").CourierShipment & { raw_provider_payload: Json | null }, never, never>;
+      student_courier_shipment_documents: Table<import("@/lib/courier/model").CourierShipmentDocument, never, never>;
+      student_courier_events: Table<import("@/lib/courier/model").CourierEvent & { raw_event: Json | null }, never, never>;
       // 032: layout registry, per-layout stage lists and Payments-tab configuration (read-only for clients).
       dms_layouts: Table<{ code: import("@/lib/dms").DmsLayout; name: string; is_step_layout: boolean; created_at: string }, never, never>;
       dms_layout_stages: Table<{ layout: import("@/lib/dms").DmsLayout; stage_number: number; short_name: string; full_name: string; stage_kind: import("@/lib/dms").StageKind | null }, never, never>;
@@ -626,6 +631,16 @@ export type Database = {
       save_neet_credentials: { Args: { p_student:string; p_fields:Json; p_password?:Json|null }; Returns:Json };
       /** service_role only (called by revealNeetPassword after requireStaff()). */
       reveal_neet_credential_secret: { Args: { p_student:string; p_actor:string }; Returns:Json };
+      /** 040: each returns the parcel (CourierShipmentWithDetails) as JSON, unless noted. */
+      create_courier_shipment: { Args: { p_student:string; p_shipment:Json; p_documents:Json }; Returns:Json };
+      /** 040: { proceed, reason, shipment }; raises COOLDOWN within 60 s of the last attempt. */
+      begin_courier_refresh: { Args: { p_shipment:string }; Returns:Json };
+      /** 040: { ok, inserted_events, shipment }. */
+      record_courier_sync: { Args: { p_shipment:string; p_result:Json }; Returns:Json };
+      add_manual_courier_update: { Args: { p_shipment:string; p_status:import("@/lib/courier/model").ManualStatusBucket; p_title:string;
+        p_location?:string|null; p_event_at?:string|null; p_note?:string|null }; Returns:Json };
+      /** 040: service_role only (webhook route); returns the number of parcels updated. */
+      apply_courier_webhook: { Args: { p_provider:import("@/lib/courier/model").TrackingProviderId; p_external_id:string|null; p_tracking_number:string|null; p_result:Json }; Returns:number };
       can_delete_students: { Args: Record<PropertyKey, never>; Returns:boolean };
       set_usd_to_inr_rate: { Args: { p_rate:number }; Returns:number };
       can_manage_payments: { Args: Record<PropertyKey, never>; Returns:boolean };

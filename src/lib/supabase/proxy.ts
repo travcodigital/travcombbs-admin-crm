@@ -3,7 +3,8 @@ import { createServerClient } from "@supabase/ssr";
 import type { Database } from "@/types/database";
 import { getSupabasePublicEnv, hasSupabaseEnv } from "@/lib/env";
 
-const PUBLIC_PATHS = ["/login"];
+// /api/webhooks: provider push endpoints with no user session — each route verifies the provider's signature itself.
+const PUBLIC_PATHS = ["/login", "/api/webhooks"];
 
 /**
  * Refreshes the Supabase session cookie on every request and enforces
