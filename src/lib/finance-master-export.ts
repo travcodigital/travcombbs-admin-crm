@@ -10,7 +10,7 @@ export type XlsxColumn = {
   kind: XlsxKind;
   width: number;
 };
-/** Cell value: number for money, ISO day (YYYY-MM-DD) for dates, text for anything else (e.g. "Pending", "N/A"). */
+/** Cell value: number for money, ISO day (YYYY-MM-DD) for dates, text for anything else; null = blank (unlogged). */
 export type XlsxValue = string | number | null;
 export type XlsxSheet = {
   /** Worksheet name (≤ 31 chars). */
@@ -128,7 +128,6 @@ export async function downloadXlsx(sheet: XlsxSheet, fileName: string) {
       } else cell.value = v;
       cell.border = { bottom: { style: "hair", color: { argb: "FFE2E8F0" } } };
       cell.alignment = { vertical: "middle", horizontal: c.kind === "usd" || c.kind === "inr" ? "right" : "left" };
-      if (typeof v === "string" && (c.kind === "usd" || c.kind === "inr")) cell.font = { color: { argb: v === "Pending" ? "FFB45309" : "FF94A3B8" } };
     });
   });
 
