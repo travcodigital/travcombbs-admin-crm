@@ -22,9 +22,12 @@ import { purgeStorageObjects } from "@/lib/storage-purge";
 import { recordStudentAffidavit, type EngineResult } from "@/lib/workflow-engine";
 import type { StudentGeneratedAffidavitRow } from "@/types/database";
 import {
-  AFFIDAVIT_TEMPLATES, affidavitEndpoints, buildAffidavitRenderData, getAffidavitTemplate, resolveAffidavitFields, templateAppliesTo, validateAffidavitValues,
-  type AffidavitEndpoints, type AffidavitStudentContext, type AffidavitTemplate, type ResolvedAffidavitField,
+  AFFIDAVIT_TEMPLATES, affidavitEndpoints, applySavedNames, buildAffidavitRenderData, getAffidavitTemplate, nameDiversionPresets,
+  nameDiversionProfilesFrom, nameDiversionRoleFrom, resolveAffidavitFields, templateAppliesTo, validateAffidavitValues,
+  type AffidavitEndpoints, type AffidavitStudentContext, type AffidavitTemplate, type NameDiversionPresets, type NameDiversionProfiles,
+  type ResolvedAffidavitField,
 } from "@/lib/affidavits/registry";
+import { dayKey } from "@/lib/utils";
 import { AffidavitRenderError, DOCX_MIME, renderAffidavitDocx } from "@/lib/affidavits/render";
 import { convertDocxToPdf } from "@/lib/affidavits/pdf";
 import { slugifySegment } from "@/lib/download-filename";
@@ -52,7 +55,15 @@ export function loadTemplateFile(template: AffidavitTemplate): Promise<Buffer> {
 const STUDENT_COLUMNS = "id, full_name, gender, date_of_birth, nationality, passport_number, address, city, state, course, intake, academic_year, " +
   "father_name, mother_name, father_phone, mother_phone, aadhaar_number, university_id";
 
-type LoadedStudent = { ctx: AffidavitStudentContext; countryCode: string | null; studentName: string };
+type LoadedStudent = { ctx: AffidavitStudentContext; countryCode: string | null; studentName: string; profiles: NameDiversionProfiles };
+
+/** 043: this student's saved Name Diversion Details (all empty when none are saved or 043 is not applied yet). */
+async function loadNameDiversionProfiles(supabase: Awaited<ReturnType<typeof createClient>>, studentId: string): Promise<NameDiversionProfiles> {
+  const { data, error } = await supabase.from("student_name_diversion_profiles")
+    .select("person_role, passport_name, aadhaar_name, pan_name, bank_statement_name").eq("student_id", studentId);
+  if (error) console.error("[affidavits] name diversion details unavailable", error.message);
+  return nameDiversionProfilesFrom(error ? [] : (data ?? []).filter(Boolean));
+}
 
 /** Fresh read of one student (and their university) under the caller's RLS. null = not found / not visible. */
 async function loadStudentContext(supabase: Awaited<ReturnType<typeof createClient>>, studentId: string): Promise<LoadedStudent | null> {
@@ -63,10 +74,12 @@ async function loadStudentContext(supabase: Awaited<ReturnType<typeof createClie
     .eq("id", row.university_id).maybeSingle();
   const { university_id: _u, ...studentFields } = row;
   void _u;
+  const profiles = await loadNameDiversionProfiles(supabase, studentId);
   return {
-    ctx: { student: studentFields, university: uni ?? null },
+    ctx: { student: studentFields, university: uni ?? null, today: dayKey(new Date()), nameDiversion: { role: "student", profiles } },
     countryCode: uni?.country_code ?? null,
     studentName: row.full_name ?? "",
+    profiles,
   };
 }
 
@@ -83,6 +96,8 @@ export type PreparedAffidavit = {
   optionalFields: string[];
   /** Earlier versions of this template for the student, newest first. */
   history: AffidavitVersionSummary[];
+  /** 043, Name Diversion only: the saved names and every person's / deponent's suggestions. */
+  nameDiversion: NameDiversionPresets | null;
 };
 
 export type AffidavitVersionSummary = Omit<StudentGeneratedAffidavitRow, "input_snapshot" | "docx_storage_path" | "pdf_storage_path"> & {
@@ -131,6 +146,7 @@ export async function prepareAffidavit(studentId: string, templateSlug: string):
       missingRequiredFields: fields.filter((f) => f.required && !f.value).map((f) => f.key),
       optionalFields: fields.filter((f) => !f.required).map((f) => f.key),
       history: ((history ?? []) as StudentGeneratedAffidavitRow[]).map(summarize),
+      nameDiversion: template.slug === "name-diversion" ? nameDiversionPresets(loaded.ctx, loaded.profiles) : null,
     },
   };
 }
@@ -166,9 +182,13 @@ export async function generateAffidavit(input: GenerateAffidavitInput): Promise<
   }
 
   // A key that is not sent falls back to the CRM suggestion; a key sent as "" / null stays empty (staff cleared it).
-  const resolved = Object.fromEntries(resolveAffidavitFields(template, loaded.ctx).map((f) => [f.key, f.value]));
-  const merged: Record<string, unknown> = { ...resolved };
+  // Name Diversion: suggestions follow the chosen person, and the document names are always that person's SAVED names.
+  const role = nameDiversionRoleFrom(typeof values.subject_role === "string" ? values.subject_role : null) ?? "student";
+  const ctx: AffidavitStudentContext = { ...loaded.ctx, nameDiversion: { role, profiles: loaded.profiles } };
+  const resolved = Object.fromEntries(resolveAffidavitFields(template, ctx).map((f) => [f.key, f.value]));
+  let merged: Record<string, unknown> = { ...resolved };
   for (const [key, value] of Object.entries(values)) merged[key] = value ?? "";
+  merged = applySavedNames(template, merged, loaded.profiles);
   const check = validateAffidavitValues(template, merged);
   if (check.unknownKeys.length) {
     return fail("VALIDATION_FAILED", `Unknown fields for ${template.name}: ${check.unknownKeys.join(", ")}.`,

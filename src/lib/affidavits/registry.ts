@@ -3,8 +3,9 @@
  * `npm run test:unit`).
  *
  * Each entry maps ONE Word template in `templates/affidavits/` to its `{placeholder}` fields. Every template is built
- * from the same master package, `templates/affidavits/originals/FINANCIAL SPONSORSHIP DUPLICATE.docx`, by
- * `scripts/tokenize-affidavit-templates.mjs` (identical styles, numbering, fonts, page setup, signature line and photo box).
+ * from one shared legal layout by `scripts/tokenize-affidavit-templates.mjs` (A4, Times New Roman, photo box, numbered
+ * clauses, verification + signature block); the Financial Sponsorship wording is the archived master's, word for word
+ * (`templates/affidavits/originals/FINANCIAL SPONSORSHIP DUPLICATE.docx`, never modified).
  * `crmResolver` reads only data the CRM already holds for the student; when the CRM has no such value it returns
  * null and the field must be entered manually — legal values are never guessed or invented. Resolved values are
  * only suggestions for one document: they are stored in that document's input_snapshot and never written back to
@@ -15,6 +16,42 @@ export type AffidavitFieldGroup = "student" | "sponsor" | "parent" | "representa
 export type AffidavitFieldType = "text" | "date" | "number" | "textarea" | "select";
 /** How a cleaned value is written into the document. `date_in` = ISO yyyy-mm-dd → DD/MM/YYYY (Indian). */
 export type AffidavitFieldFormat = "none" | "upper" | "date_in" | "aadhaar";
+
+// ---------------------------------------------------------------------------------------------------------------
+// 043: Name Diversion Details — each person's name exactly as recorded on four documents (saved once per student).
+// ---------------------------------------------------------------------------------------------------------------
+export type NameDiversionRole = "student" | "mother" | "father" | "sponsor";
+export const NAME_DIVERSION_ROLES: readonly { key: NameDiversionRole; label: "Student" | "Mother" | "Father" | "Sponsor" }[] = [
+  { key: "student", label: "Student" }, { key: "mother", label: "Mother" }, { key: "father", label: "Father" }, { key: "sponsor", label: "Sponsor" },
+];
+export type NameDiversionDocKey = "passport_name" | "aadhaar_name" | "pan_name" | "bank_statement_name";
+/** The documents, in the order the affidavit's table lists them. `field` = the Name Diversion template's field key. */
+export const NAME_DIVERSION_DOCUMENTS: readonly { key: NameDiversionDocKey; field: string; label: string; document: string }[] = [
+  { key: "passport_name", field: "name_passport", label: "Name as per Passport", document: "Passport" },
+  { key: "aadhaar_name", field: "name_aadhaar", label: "Name as per Aadhaar Card", document: "Aadhaar Card" },
+  { key: "pan_name", field: "name_pan", label: "Name as per PAN Card", document: "PAN Card" },
+  { key: "bank_statement_name", field: "name_bank_statement", label: "Name as per Bank Statement", document: "Bank Statement" },
+];
+export const NAME_DIVERSION_NAME_MAX = 120;
+export type NameDiversionNames = Record<NameDiversionDocKey, string | null>;
+export type NameDiversionProfiles = Record<NameDiversionRole, NameDiversionNames>;
+/** One saved row as Settings reads it (student_name_diversion_profiles). */
+export type NameDiversionProfileEntry = NameDiversionNames & { person_role: NameDiversionRole; updated_at: string; updated_by: string | null };
+
+export const emptyNameDiversionNames = (): NameDiversionNames => ({ passport_name: null, aadhaar_name: null, pan_name: null, bank_statement_name: null });
+export function nameDiversionProfilesFrom(rows: readonly (Partial<NameDiversionNames> & { person_role: string })[]): NameDiversionProfiles {
+  const out = { student: emptyNameDiversionNames(), mother: emptyNameDiversionNames(), father: emptyNameDiversionNames(), sponsor: emptyNameDiversionNames() };
+  for (const row of rows) {
+    if (!(row.person_role in out)) continue;
+    for (const d of NAME_DIVERSION_DOCUMENTS) out[row.person_role as NameDiversionRole][d.key] = text(row[d.key]);
+  }
+  return out;
+}
+/** The non-blank saved names of one person, in document order. */
+export const savedNames = (names: NameDiversionNames) => NAME_DIVERSION_DOCUMENTS.filter((d) => text(names[d.key])).map((d) => ({ ...d, name: text(names[d.key])! }));
+export const nameDiversionRoleLabel = (role: NameDiversionRole) => NAME_DIVERSION_ROLES.find((r) => r.key === role)!.label;
+export const nameDiversionRoleFrom = (label: string | null | undefined): NameDiversionRole | null =>
+  NAME_DIVERSION_ROLES.find((r) => r.label === label || r.key === label)?.key ?? null;
 
 /** What a resolver may read: the student row's CRM fields and the student's university (snapshotted at load). */
 export type AffidavitStudentContext = {
@@ -38,6 +75,10 @@ export type AffidavitStudentContext = {
     aadhaar_number: string | null;
   };
   university: { name: string; short_name: string | null; city: string | null; country_code: string | null; country_name: string | null } | null;
+  /** 043: saved Name Diversion Details and the person the Name Diversion affidavit is for (default: the student). */
+  nameDiversion?: { role: NameDiversionRole; profiles: NameDiversionProfiles };
+  /** ISO day used for the adult / minor default (Asia/Kolkata "today"); absent = the student is treated as a minor. */
+  today?: string;
 };
 
 export type AffidavitField = {
@@ -54,6 +95,8 @@ export type AffidavitField = {
   /** Reads existing CRM data; null = not in the CRM (manual entry). Never fabricates a value. */
   crmResolver: ((ctx: AffidavitStudentContext) => string | null) | null;
   format: AffidavitFieldFormat;
+  /** false = an input of the form that is not printed as a `{placeholder}` (it feeds a derived value instead). */
+  inDocument?: boolean;
 };
 
 export type AffidavitTemplate = {
@@ -67,8 +110,6 @@ export type AffidavitTemplate = {
   description: string;
   /** File name inside templates/affidavits/. */
   templateFile: string;
-  /** The master package every template is built from (templates/affidavits/originals/). */
-  originalFile: string;
   /** Country codes the template's fixed text applies to, or "all". */
   countryScope: "all" | readonly string[];
   /** georgia_v2 checklist item this document fulfils (dms_item_templates.code) and that item's automatic rule. */
@@ -78,9 +119,13 @@ export type AffidavitTemplate = {
   signatureLabel: "DEPONENT" | "EXECUTANT";
   photoLabel: "PARENT" | "DEPONENT" | "EXECUTANT";
   fields: readonly AffidavitField[];
+  /** Extra tags computed from the cleaned values (condition flags, loop rows, wording that depends on a choice). */
+  derive?: (values: Record<string, string>) => Record<string, string | boolean | Record<string, string>[]>;
+  /** Cross-field checks (field key → message), run after every field is individually valid. */
+  validate?: (values: Record<string, string>) => Record<string, string>;
 };
 
-/** Every template is built from this one Word package (scripts/tokenize-affidavit-templates.mjs). */
+/** Archived original (read-only): the reference for the Financial Sponsorship legal wording. */
 export const AFFIDAVIT_MASTER_FILE = "FINANCIAL SPONSORSHIP DUPLICATE.docx";
 
 const text = (value: string | null | undefined): string | null => {
@@ -160,7 +205,7 @@ function representativeFields(prefix: string, role: string, withAddress: boolean
   ];
 }
 
-const SHELL = { originalFile: AFFIDAVIT_MASTER_FILE, countryScope: "all" as const };
+const SHELL = { countryScope: "all" as const };
 
 const FINANCIAL_SPONSORSHIP: AffidavitTemplate = {
   ...SHELL,
@@ -180,28 +225,152 @@ const FINANCIAL_SPONSORSHIP: AffidavitTemplate = {
   ],
 };
 
+// ------------------------------------------------------------------------------------------------ Name Diversion (043)
+/**
+ * Who swears vs. whose name differs. The SUBJECT is the person chosen in "Name Discrepancy For"; the DEPONENT is the
+ * person who swears the affidavit (`deponent_relation`):
+ *   · Student → the student's names. Deponent: the student ("Self") when 18 or older on `today`, otherwise the Father
+ *     (Mother when the CRM has no father's name) — a minor cannot swear an affidavit. Staff may switch it.
+ *   · Mother / Father / Sponsor → that person's own names; that person is the deponent (relation Mother / Father /
+ *     Sponsor), so the affidavit reads "my name is recorded …".
+ * Names come from the saved Name Diversion Details (043): the passport name is the person's name in the declaration,
+ * falling back to the CRM's father / mother / student name. Nationality and Aadhaar are only filled for the student
+ * (their own CRM values); a parent's or sponsor's are always typed. Nothing is ever written back.
+ */
+const DEPONENT_RELATIONS = ["Self", "Father", "Mother", "Guardian", "Sponsor"] as const;
+type DeponentRelation = (typeof DEPONENT_RELATIONS)[number];
+const RELATION_ROLE: Partial<Record<DeponentRelation, NameDiversionRole>> = { Self: "student", Father: "father", Mother: "mother", Sponsor: "sponsor" };
+const ROLE_RELATION: Record<NameDiversionRole, DeponentRelation> = { student: "Self", father: "Father", mother: "Mother", sponsor: "Sponsor" };
+
+/** 18 or older on `today` (ISO days; false when either is unknown). */
+export function isAdultOn(dob: string | null | undefined, today: string | null | undefined): boolean {
+  const b = ISO_DAY.exec(dob ?? ""), t = ISO_DAY.exec(today ?? "");
+  if (!b || !t) return false;
+  return `${Number(t[1]) - 18}-${t[2]}-${t[3]}` >= `${b[1]}-${b[2]}-${b[3]}`;
+}
+const ndRole = (c: AffidavitStudentContext): NameDiversionRole => c.nameDiversion?.role ?? "student";
+const ndNames = (c: AffidavitStudentContext, role: NameDiversionRole) => c.nameDiversion?.profiles[role] ?? emptyNameDiversionNames();
+
+/** The default deponent for the chosen subject (see above); null when the CRM cannot tell (e.g. a minor with no parent names). */
+export function defaultDeponentRelation(c: AffidavitStudentContext): DeponentRelation | null {
+  const role = ndRole(c);
+  if (role !== "student") return ROLE_RELATION[role];
+  if (isAdultOn(c.student.date_of_birth, c.today)) return "Self";
+  return text(c.student.father_name) ? "Father" : text(c.student.mother_name) ? "Mother" : null;
+}
+
+/** A person's name for the declaration: the saved passport name, else the CRM name, else any other saved name. */
+function personName(c: AffidavitStudentContext, relation: DeponentRelation | null): string | null {
+  const role = relation ? RELATION_ROLE[relation] : undefined;
+  if (!role) return null;
+  const names = ndNames(c, role);
+  const crm = role === "student" ? c.student.full_name : role === "father" ? c.student.father_name : role === "mother" ? c.student.mother_name : null;
+  return text(names.passport_name) ?? text(crm) ?? savedNames(names)[0]?.name ?? null;
+}
+
+/** The deponent's details for one relation (only what the CRM / saved details actually hold). */
+export function deponentDefaults(c: AffidavitStudentContext, relation: DeponentRelation | null) {
+  const self = relation === "Self";
+  return {
+    deponent_name: personName(c, relation),
+    deponent_nationality: self ? text(c.student.nationality) : null,
+    // The parents' address is the one in the student's passport (as in every parent affidavit); a sponsor's is typed.
+    deponent_address: relation === "Self" || relation === "Father" || relation === "Mother" ? text(c.student.address) : null,
+    deponent_aadhaar_number: self ? text(c.student.aadhaar_number) : null,
+  };
+}
+
+const deponent = (key: keyof ReturnType<typeof deponentDefaults>): Resolver => (c) => deponentDefaults(c, defaultDeponentRelation(c))[key];
+
 const NAME_DIVERSION: AffidavitTemplate = {
   ...SHELL,
   slug: "name-diversion",
   label: "Name Diversion",
   name: "Affidavit of One and the Same Person",
   downloadName: "Name Diversion Affidavit",
-  description: "Name Diversion: a parent affirms that two spellings of a name in different records (e.g. passport vs. marksheets or parent IDs) belong to one and the same person.",
+  description: "Name Diversion: the different names recorded on one person's Passport, Aadhaar Card, PAN Card and Bank Statement belong to one and the same person.",
   templateFile: "name-diversion.docx",
   dmsCode: "NAME_DIVERSION", dmsRule: "none", signatureLabel: "DEPONENT", photoLabel: "DEPONENT",
   fields: [
-    ...parentFields("deponent", "Deponent", "parent"),
+    field("subject_role", "Name Discrepancy For", "document", (c) => nameDiversionRoleLabel(ndRole(c)),
+      { type: "select", options: NAME_DIVERSION_ROLES.map((r) => r.label), maxLength: 10, inDocument: false,
+        help: "The person whose name differs across their documents." }),
+    field("subject_name", "Correct full name of that person", "document", (c) => personName(c, ROLE_RELATION[ndRole(c)]),
+      { help: "Declared as the correct name — the saved passport name by default." }),
+    ...NAME_DIVERSION_DOCUMENTS.map((d) => field(d.field, d.label, "document", (c) => text(ndNames(c, ndRole(c))[d.key]),
+      { required: false, maxLength: NAME_DIVERSION_NAME_MAX, inDocument: false })),
+    field("deponent_name", "Deponent's full name", "parent", deponent("deponent_name"),
+      { help: "The person who swears this affidavit." }),
+    field("deponent_relation", "Deponent is the student's", "parent", (c) => defaultDeponentRelation(c),
+      { type: "select", options: DEPONENT_RELATIONS, maxLength: 10, help: "“Self” = the student swears it (18 or older)." }),
+    field("deponent_nationality", "Deponent's nationality", "parent", deponent("deponent_nationality"),
+      { maxLength: 40, help: "Written before “National”, e.g. Indian." }),
+    field("deponent_address", "Deponent's residential address", "parent", deponent("deponent_address"), { type: "textarea", maxLength: 300 }),
+    field("deponent_aadhaar_number", "Deponent's Aadhaar number", "parent", deponent("deponent_aadhaar_number"),
+      { maxLength: 14, format: "aadhaar", help: "12 digits. Only the student's own Aadhaar is in the CRM." }),
     student.name, student.passport,
-    field("subject_name", "Person whose name differs", "document", (c) => text(c.student.full_name),
-      { help: "Suggested: the student. Enter the father / mother / deponent instead if it is their name that differs." }),
-    field("name_variant_1", "Name as written in the first record(s)", "document", null),
-    field("name_variant_1_documents", "First record(s)", "document", null, { type: "textarea", maxLength: 200, help: "e.g. Passport No. Z1234567" }),
-    field("name_variant_2", "Name as written in the other record(s)", "document", null),
-    field("name_variant_2_documents", "Other record(s)", "document", null, { type: "textarea", maxLength: 200, help: "e.g. Class 10th and 12th Marksheets" }),
     ...notary("Solemnly affirmed and signed"),
-    signature("DEPONENT", fatherName, "The deponent (the parent who swears this affidavit)."),
+    signature("DEPONENT", deponent("deponent_name"), "The deponent (the person who swears this affidavit)."),
   ],
+  validate: (v): Record<string, string> => {
+    const role = nameDiversionRoleFrom(v.subject_role);
+    if (!role) return {};
+    const names = NAME_DIVERSION_DOCUMENTS.map((d) => v[d.field]).filter(Boolean);
+    const who = nameDiversionRoleLabel(role);
+    if (names.length < 2) {
+      return { subject_role: `Save at least two document names for the ${who} in Name Diversion Details (${names.length} saved).` };
+    }
+    if (new Set(names.map((n) => n.toUpperCase())).size < 2) {
+      return { subject_role: `The ${who}’s saved names are identical on every document — there is no name discrepancy to declare.` };
+    }
+    return {};
+  },
+  derive: (v) => {
+    const role = nameDiversionRoleFrom(v.subject_role) ?? "student";
+    const relation = v.deponent_relation as DeponentRelation;
+    return {
+      deponent_is_student: relation === "Self",
+      subject_is_deponent: RELATION_ROLE[relation] === role,
+      subject_description: role === "student" ? "the student" : relation === "Self" ? `my ${role}` : `the student’s ${role}`,
+      name_rows: NAME_DIVERSION_DOCUMENTS.filter((d) => v[d.field]).map((d) => ({ document: d.document, name: v[d.field] })),
+    };
+  },
 };
+
+/** Form keys that change with the person chosen in "Name Discrepancy For" (the rest keep what staff typed). */
+export const NAME_DIVERSION_ROLE_KEYS = ["subject_role", "subject_name", ...NAME_DIVERSION_DOCUMENTS.map((d) => d.field),
+  "deponent_name", "deponent_relation", "deponent_nationality", "deponent_address", "deponent_aadhaar_number", "signature_name"] as const;
+/** Form keys that change with the deponent relation. */
+export const NAME_DIVERSION_DEPONENT_KEYS = ["deponent_name", "deponent_nationality", "deponent_address", "deponent_aadhaar_number"] as const;
+
+export type NameDiversionPresets = {
+  profiles: NameDiversionProfiles;
+  /** Per person: the values of NAME_DIVERSION_ROLE_KEYS ("" = nothing to suggest). */
+  roles: Record<NameDiversionRole, Record<string, string>>;
+  /** Per deponent relation: the values of NAME_DIVERSION_DEPONENT_KEYS. */
+  relations: Record<string, Record<string, string>>;
+};
+
+/** Every role's and relation's suggestions, so the form can switch person without another server round trip. */
+export function nameDiversionPresets(ctx: AffidavitStudentContext, profiles: NameDiversionProfiles): NameDiversionPresets {
+  const roles = Object.fromEntries(NAME_DIVERSION_ROLES.map((r) => {
+    const fields = resolveAffidavitFields(NAME_DIVERSION, { ...ctx, nameDiversion: { role: r.key, profiles } });
+    return [r.key, Object.fromEntries(fields.filter((f) => (NAME_DIVERSION_ROLE_KEYS as readonly string[]).includes(f.key)).map((f) => [f.key, f.value]))];
+  })) as NameDiversionPresets["roles"];
+  const relations = Object.fromEntries(DEPONENT_RELATIONS.map((rel) => [rel, Object.fromEntries(
+    Object.entries(deponentDefaults({ ...ctx, nameDiversion: { role: "student", profiles } }, rel)).map(([k, v]) => [k, v ?? ""]))]));
+  return { profiles, roles, relations };
+}
+
+/** The server's word on the document names: always the SAVED names of the chosen person (never typed in the modal). */
+export function applySavedNames(template: AffidavitTemplate, values: Record<string, unknown>, profiles: NameDiversionProfiles): Record<string, unknown> {
+  if (template.slug !== NAME_DIVERSION.slug) return values;
+  const role = nameDiversionRoleFrom(typeof values.subject_role === "string" ? values.subject_role : null);
+  if (!role) return values;
+  const out = { ...values };
+  for (const d of NAME_DIVERSION_DOCUMENTS) out[d.field] = profiles[role][d.key] ?? "";
+  return out;
+}
 
 const UNDERTAKING: AffidavitTemplate = {
   ...SHELL,
@@ -402,6 +571,10 @@ export function validateAffidavitValues(template: AffidavitTemplate, input: Reco
     else if (field.type === "number" && !/^-?\d+(\.\d+)?$/.test(value)) errors[field.key] = `${field.label}: enter a number.`;
     else if (field.format === "aadhaar" && !/^\d{12}$/.test(value.replace(/[\s-]/g, ""))) errors[field.key] = `${field.label}: enter the 12-digit Aadhaar number.`;
   }
+  // Cross-field checks always run (e.g. "save at least two names" shows even while other fields are still empty).
+  for (const [key, message] of Object.entries(template.validate?.(values) ?? {})) {
+    if (!errors[key] && !missingRequiredFields.includes(key)) errors[key] = message;
+  }
   const unknownKeys = Object.keys(input).filter((k) => !known.has(k));
   return { values, missingRequiredFields, errors, unknownKeys };
 }
@@ -423,7 +596,11 @@ export function formatAffidavitValue(field: Pick<AffidavitField, "format">, valu
   }
 }
 
-/** Placeholder → document text for every field of the template (validated values only). */
-export function buildAffidavitRenderData(template: AffidavitTemplate, values: Record<string, string>): Record<string, string> {
-  return Object.fromEntries(template.fields.map((f) => [f.key, formatAffidavitValue(f, values[f.key] ?? "")]));
+/** Tag → document data for the template (validated values only): every printed field, plus the derived tags. */
+export function buildAffidavitRenderData(template: AffidavitTemplate, values: Record<string, string>): AffidavitRenderData {
+  const printed = Object.fromEntries(template.fields.filter((f) => f.inDocument !== false).map((f) => [f.key, formatAffidavitValue(f, values[f.key] ?? "")]));
+  return { ...printed, ...(template.derive?.(values) ?? {}) };
 }
+
+/** Same shape as render.ts's AffidavitRenderData (kept here so the registry stays import-free). */
+export type AffidavitRenderData = Record<string, string | boolean | Record<string, string>[]>;

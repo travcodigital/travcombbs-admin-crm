@@ -1,16 +1,20 @@
 "use client";
 
 import { useState } from "react";
-import { CircleAlert, Download, Eye, FileSignature, RotateCcw, Sparkles } from "lucide-react";
+import { CircleAlert, Download, Eye, FileSignature, FileText, RotateCcw, Sparkles } from "lucide-react";
 import { AFFIDAVIT_TEMPLATES, type AffidavitHistoryEntry } from "@/lib/affidavits/registry";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { cn, formatDateTime } from "@/lib/utils";
 import { useCockpit } from "./context";
 import { BentoCard, BentoHeader } from "./primitives";
-import { AffidavitGeneratorModal, PdfDownloadButton, RulePill, templateLabel, type AffidavitModalIntent } from "./affidavit-generator-modal";
+import { AffidavitGeneratorModal, PdfDownloadButton, templateLabel, type AffidavitModalIntent } from "./affidavit-generator-modal";
+import { NameDiversionDetails } from "./name-diversion-details";
 
-/** Student Profile → Settings: generate any of the six affidavits and work with this student's generated versions. */
+/**
+ * Student Profile → Settings: the six affidavit types (headings only), ONE "Generate Affidavit" entry point, the
+ * saved Name Diversion Details (043) and this student's generated versions.
+ */
 export function AffidavitGeneratorSection() {
   const { data, staffName } = useCockpit();
   const { available, history } = data.affidavits;
@@ -21,25 +25,27 @@ export function AffidavitGeneratorSection() {
   return (
     <BentoCard className="overflow-hidden">
       <BentoHeader icon={<FileSignature />} tone="bg-indigo-100 text-indigo-600" title="Affidavit Generator"
-        description="Fill the Travco affidavit templates from this student’s profile · DOCX, plus PDF when the server can convert"
+        description="Notary-ready affidavits from this student’s profile · DOCX, plus PDF when the server can convert"
         action={<Button size="sm" onClick={() => open({ kind: "pick" })}><Sparkles /> Generate Affidavit</Button>} />
 
       <div className="px-5 py-4">
-        <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-4">Templates</h3>
-        <ul className="grid gap-2 md:grid-cols-2">
+        <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-4">Affidavits</h3>
+        <ul className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
           {AFFIDAVIT_TEMPLATES.map((t) => (
-            <li key={t.slug} className="flex items-center gap-3 rounded-xl px-3.5 py-2.5 ring-1 ring-slate-200/80 transition-colors hover:bg-slate-50/70">
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[13px] font-semibold text-ink">{t.label}</span>
-                  <RulePill rule={t.dmsRule} />
-                </div>
-                <p className="truncate text-[12px] text-ink-3" title={t.description}>{t.description}</p>
-              </div>
-              <Button size="xs" variant="secondary" onClick={() => open({ kind: "template", slug: t.slug })}>Generate</Button>
+            <li key={t.slug} className="flex h-9 items-center gap-2.5 rounded-lg bg-slate-50/70 px-3 ring-1 ring-slate-200/60">
+              <FileText className="size-3.5 shrink-0 text-ink-4" aria-hidden />
+              <span className="truncate text-[13px] font-medium text-ink">{t.label}</span>
             </li>
           ))}
         </ul>
+      </div>
+
+      <div className="border-t border-slate-100 px-5 py-4">
+        <div className="mb-2 flex items-baseline gap-2">
+          <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-4">Name Diversion Details</h3>
+          <span className="text-[11.5px] text-ink-4">Saved once · used by every Name Diversion affidavit</span>
+        </div>
+        <NameDiversionDetails />
       </div>
 
       <div className="border-t border-slate-100 px-5 pb-4 pt-3.5">

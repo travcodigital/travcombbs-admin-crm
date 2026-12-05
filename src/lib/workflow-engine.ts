@@ -23,7 +23,7 @@ import { z } from "zod";
 import type { PostgrestError } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import type { AppRole, Database, Json, StudentGeneratedAffidavitRow } from "@/types/database";
+import type { AppRole, Database, Json, StudentGeneratedAffidavitRow, StudentNameDiversionProfileRow } from "@/types/database";
 import { PAYMENT_CATEGORY_KEYS, PAYMENT_GROUP_KEYS } from "@/lib/dms";
 import { MAX_SEGMENTS, VISA_ENTRIES, type TravelDocRecord, type TravelDocType } from "@/lib/travel-docs";
 import { NEET_FIELD_KEYS, NEET_FIELD_MAX, type NeetRecord } from "@/lib/neet";
@@ -1382,5 +1382,42 @@ export async function recordStudentAffidavit(input: RecordStudentAffidavitInput)
       p_pdf_path: i.pdfPath, p_pdf_size: i.pdfSize, p_pdf_status: i.pdfStatus, p_pdf_error: i.pdfError,
     }),
     parse: parseAffidavitRecord,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 043: Name Diversion Details — one person's names as recorded on Passport / Aadhaar / PAN / Bank Statement.
+// Only student_name_diversion_profiles is written (never `students`); blank = null (not recorded).
+// ---------------------------------------------------------------------------
+const documentName = z.string().max(120).nullable().optional()
+  .transform((v) => { const t = (v ?? "").replace(/\s+/g, " ").trim(); return t ? t : null; })
+  .refine((v) => v === null || !/[{}<>]/.test(v), "Remove { } < > characters.");
+
+export const saveNameDiversionProfileInput = z.object({
+  studentId: z.uuid(),
+  personRole: z.enum(["student", "mother", "father", "sponsor"]),
+  passportName: documentName,
+  aadhaarName: documentName,
+  panName: documentName,
+  bankStatementName: documentName,
+});
+export type SaveNameDiversionProfileInput = z.input<typeof saveNameDiversionProfileInput>;
+
+const nameDiversionRowSchema = z.looseObject({
+  id: z.uuid(), student_id: z.uuid(), person_role: z.enum(["student", "mother", "father", "sponsor"]),
+  passport_name: z.string().nullable(), aadhaar_name: z.string().nullable(), pan_name: z.string().nullable(),
+  bank_statement_name: z.string().nullable(), updated_by: z.string().nullable(), created_at: z.string(), updated_at: z.string(),
+});
+
+/** Saves one person's document-wise names for a student (upsert per (student, person)). */
+export async function saveNameDiversionProfile(input: SaveNameDiversionProfileInput) {
+  return run({
+    operation: "save_name_diversion_profile", schema: saveNameDiversionProfileInput, input, entityType: "student_name_diversion_profile",
+    entity: (i) => ({ studentId: i.studentId, entityId: null }),
+    execute: (sb, i) => sb.rpc("save_name_diversion_profile", {
+      p_student: i.studentId, p_person_role: i.personRole, p_passport_name: i.passportName, p_aadhaar_name: i.aadhaarName,
+      p_pan_name: i.panName, p_bank_statement_name: i.bankStatementName,
+    }),
+    parse: (data) => nameDiversionRowSchema.parse(data) as unknown as StudentNameDiversionProfileRow,
   });
 }

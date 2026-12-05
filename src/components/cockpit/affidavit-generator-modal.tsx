@@ -6,8 +6,9 @@ import { toast } from "sonner";
 import { generateStudentAffidavit, prepareAffidavitData } from "@/app/actions/affidavits";
 import type { PreparedAffidavit } from "@/lib/affidavits/generator";
 import {
-  AFFIDAVIT_RULE_LABELS, AFFIDAVIT_TEMPLATES, getAffidavitTemplate, validateAffidavitValues,
-  type AffidavitFieldGroup, type AffidavitHistoryEntry, type AffidavitTemplate, type ResolvedAffidavitField,
+  AFFIDAVIT_RULE_LABELS, AFFIDAVIT_TEMPLATES, NAME_DIVERSION_DEPONENT_KEYS, NAME_DIVERSION_DOCUMENTS, NAME_DIVERSION_ROLES,
+  getAffidavitTemplate, nameDiversionRoleFrom, validateAffidavitValues,
+  type AffidavitFieldGroup, type AffidavitHistoryEntry, type AffidavitTemplate, type NameDiversionPresets, type ResolvedAffidavitField,
 } from "@/lib/affidavits/registry";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
@@ -139,11 +140,18 @@ function ReviewStep({ studentId, template, seed, onBack, backLabel, onCancel, on
     prepareAffidavitData(studentId, template.slug).then((res) => {
       if (!live) return;
       if (!res.ok) { setLoadError(res.error.message); return; }
-      const initial = Object.fromEntries(res.data.fields.map((f) => [f.key, seed && typeof seed[f.key] === "string" ? seed[f.key] : f.value]));
+      let initial: Record<string, string> = Object.fromEntries(res.data.fields.map((f) => [f.key, seed && typeof seed[f.key] === "string" ? seed[f.key] : f.value]));
+      const nd = res.data.nameDiversion;
+      if (nd) {
+        // The person (from the regenerated version, else Student); document names are always the CURRENT saved ones.
+        const role = nameDiversionRoleFrom(initial.subject_role) ?? "student";
+        initial = seed ? { ...initial, subject_role: nd.roles[role].subject_role, ...Object.fromEntries(NAME_DIVERSION_DOCUMENTS.map((d) => [d.field, nd.roles[role][d.field] ?? ""])) }
+          : { ...initial, ...nd.roles[role] };
+      }
       const check = validateAffidavitValues(template, initial);
       setPrepared(res.data);
       setValues(initial);
-      setFocusKeys(res.data.fields.filter((f) => f.required && (check.missingRequiredFields.includes(f.key) || check.errors[f.key])).map((f) => f.key));
+      setFocusKeys(res.data.fields.filter((f) => f.required && !ND_OWN_KEYS.has(f.key) && (check.missingRequiredFields.includes(f.key) || check.errors[f.key])).map((f) => f.key));
     }).catch(() => live && setLoadError("The affidavit data could not be loaded. Please retry."));
     return () => { live = false; };
   }, [studentId, template, seed]);
@@ -160,9 +168,11 @@ function ReviewStep({ studentId, template, seed, onBack, backLabel, onCancel, on
   /** Switching the parent (Father → Mother / Guardian) swaps in that person's CRM name, unless staff typed a custom one. */
   const parentNames = useMemo(() => ({ Father: data.student.father_name ?? "", Mother: data.student.mother_name ?? "",
     Guardian: data.student.guardian_name ?? "" }) as Record<string, string>, [data.student]);
+  const nd = prepared?.nameDiversion ?? null;
   const setValue = (key: string, value: string) => {
     setServerErrors((e) => { if (!e[key]) return e; const { [key]: _drop, ...rest } = e; void _drop; return rest; });
     setValues((prev) => {
+      if (nd) return nameDiversionNext(nd, prev, key, value);
       const next = { ...prev, [key]: value };
       const field = prepared?.fields.find((f) => f.key === key);
       if (field && key.endsWith("_relation") && (field.group === "parent" || field.group === "sponsor")) {
@@ -233,7 +243,7 @@ function ReviewStep({ studentId, template, seed, onBack, backLabel, onCancel, on
   }
 
   const focus = prepared.fields.filter((f) => focusKeys.includes(f.key));
-  const rest = prepared.fields.filter((f) => !focusKeys.includes(f.key));
+  const rest = prepared.fields.filter((f) => !focusKeys.includes(f.key) && !(nd && ND_OWN_KEYS.has(f.key)));
   const renderField = (f: ResolvedAffidavitField) => (
     <AffidavitFieldInput key={f.key} field={f} value={values[f.key] ?? ""} error={fieldError(f)}
       onChange={(v) => setValue(f.key, v)} onBlur={() => touch(f.key)} />
@@ -243,6 +253,10 @@ function ReviewStep({ studentId, template, seed, onBack, backLabel, onCancel, on
     <StepFrame footer={footer}>
       <div className="space-y-5">
         <p className="text-[12.5px] leading-5 text-ink-3">{template.description}</p>
+        {nd ? (
+          <NameDiscrepancyFor presets={nd} values={values} error={serverErrors.subject_role ?? check.errors.subject_role}
+            onRole={(label) => setValue("subject_role", label)} />
+        ) : null}
         {focus.length ? (
           <section aria-labelledby="aff-required" className="rounded-xl bg-amber-50/50 p-4 ring-1 ring-amber-200/70">
             <h3 id="aff-required" className="flex items-center gap-1.5 text-[13px] font-semibold text-amber-900">
@@ -268,6 +282,76 @@ function ReviewStep({ studentId, template, seed, onBack, backLabel, onCancel, on
         <p className="flex items-center gap-1.5 text-[12px] text-ink-4"><Info className="size-3.5" /> Edits here apply only to this affidavit and won’t overwrite the student’s CRM profile.</p>
       </div>
     </StepFrame>
+  );
+}
+
+// ------------------------------------------------------------------------------------------------ Name Diversion (043)
+/** Shown by NameDiscrepancyFor, not as ordinary inputs: the person and their saved document names. */
+const ND_OWN_KEYS = new Set<string>(["subject_role", ...NAME_DIVERSION_DOCUMENTS.map((d) => d.field)]);
+
+/**
+ * Next form values for Name Diversion. Choosing another person applies that person's suggestions to every
+ * person-dependent field (subject, saved names, deponent, signature); switching the deponent relation swaps in that
+ * deponent's details only where staff have not typed their own. Nothing here writes the saved details.
+ */
+function nameDiversionNext(nd: NameDiversionPresets, prev: Record<string, string>, key: string, value: string): Record<string, string> {
+  if (key === "subject_role") {
+    const role = nameDiversionRoleFrom(value);
+    return role ? { ...prev, ...nd.roles[role] } : prev;
+  }
+  const next = { ...prev, [key]: value };
+  if (key === "deponent_relation") {
+    const before = nd.relations[prev.deponent_relation] ?? {};
+    const after = nd.relations[value] ?? {};
+    for (const k of NAME_DIVERSION_DEPONENT_KEYS) {
+      if (!prev[k] || prev[k] === before[k]) next[k] = after[k] ?? "";
+    }
+    if (!prev.signature_name || prev.signature_name === prev.deponent_name) next.signature_name = next.deponent_name;
+  } else if (key === "deponent_name" && prev.signature_name === prev.deponent_name) {
+    next.signature_name = value;
+  }
+  return next;
+}
+
+/** "Name Discrepancy For" + the person's saved names (read-only here: they are edited in Name Diversion Details). */
+function NameDiscrepancyFor({ presets, values, error, onRole }: {
+  presets: NameDiversionPresets; values: Record<string, string>; error?: string; onRole: (label: string) => void;
+}) {
+  const role = nameDiversionRoleFrom(values.subject_role) ?? "student";
+  const label = NAME_DIVERSION_ROLES.find((r) => r.key === role)!.label;
+  const names = presets.profiles[role];
+  return (
+    <section aria-label="Name discrepancy" className="rounded-xl ring-1 ring-slate-200/80">
+      <div className="flex flex-wrap items-end gap-3 px-3.5 pt-3">
+        <Field label="Name Discrepancy For" htmlFor="aff-subject_role" required className="w-48">
+          <Select id="aff-subject_role" value={values.subject_role ?? label} onChange={(e) => onRole(e.target.value)} aria-invalid={error ? true : undefined}>
+            {NAME_DIVERSION_ROLES.map((r) => <option key={r.key} value={r.label}>{r.label}</option>)}
+          </Select>
+        </Field>
+        <p className="min-w-0 flex-1 pb-2 text-[12px] leading-[17px] text-ink-3">
+          {role === "student"
+            ? "The student’s names. Deponent: the student when 18 or older, otherwise the father — change below if needed."
+            : `The ${role}’s own names. The ${role} is the deponent and signs the affidavit.`}
+        </p>
+      </div>
+      <dl className="mx-3.5 my-3 grid overflow-hidden rounded-lg bg-slate-50/80 ring-1 ring-slate-200/70 sm:grid-cols-4">
+        {NAME_DIVERSION_DOCUMENTS.map((d, i) => {
+          const name = names[d.key];
+          return (
+            <div key={d.key} className={cn("min-w-0 px-3 py-2", i > 0 && "border-t border-slate-200/70 sm:border-l sm:border-t-0")}>
+              <dt className="text-[10.5px] font-semibold uppercase tracking-[0.05em] text-ink-4">{d.document}</dt>
+              <dd className={cn("truncate text-[13px]", name ? "font-semibold text-ink" : "italic text-ink-4")} title={name ?? undefined}>{name ?? "Not saved"}</dd>
+            </div>
+          );
+        })}
+      </dl>
+      {error ? (
+        <p className="mx-3.5 mb-3 flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-[12.5px] leading-[18px] text-amber-800">
+          <CircleAlert className="mt-px size-4 shrink-0" />
+          <span>{error} Close this window and update <strong className="font-semibold">Name Diversion Details → {label}</strong> in Settings.</span>
+        </p>
+      ) : null}
+    </section>
   );
 }
 

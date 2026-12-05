@@ -3025,3 +3025,71 @@ ok('042: deleting the student removes its affidavit rows', (await db.query('sele
 ok('042: the other student\'s affidavit is untouched', (await db.query('select count(*)::int n from student_generated_affidavits where student_id=$1',[sB])).rows[0].n===1);
 await as('exec','select delete_student_permanently($1)',[sB]);
 }
+
+// ---------------------------------------------------------------- 043 Name Diversion Details (per student, per person)
+{
+const sql043 = readSql(laterMigrations.find(name => name.startsWith('043')));
+const snap043 = async () => JSON.stringify((await db.query(`select (select count(*)::int from activity_logs) logs,
+  (select jsonb_agg(to_jsonb(s) order by s.id) from students s) students,
+  (select jsonb_agg(to_jsonb(a) order by a.id) from student_generated_affidavits a) affidavits`)).rows[0]);
+const before043 = await snap043();
+await db.exec(sql043);
+console.log('applied 043');
+ok('043: zero data loss (students, generated affidavits and activity unchanged)', before043 === await snap043());
+await db.exec(sql043);
+ok('043 is idempotent (second run changes nothing)', before043 === await snap043());
+
+const sA = (await as('exec',"insert into students(first_name,university_id,state) values('Diversion A',$1,'Goa') returning id",[uni]))[0].id;
+const sB = (await as('exec',"insert into students(first_name,university_id,state) values('Diversion B',$1,'Goa') returning id",[uni]))[0].id;
+const save = (user, student, role, passport, aadhaar, pan, bank) =>
+  as(user,'select save_name_diversion_profile($1,$2,$3,$4,$5,$6) r',[student, role, passport, aadhaar, pan, bank]).then(r => r[0].r);
+const rowOf = async (student, role) => (await db.query('select * from student_name_diversion_profiles where student_id=$1 and person_role=$2',[student, role])).rows[0];
+
+// Upsert per (student, person); blanks become null; whitespace is collapsed.
+const m1 = await save('exec', sA, 'mother', '  SUNITA   RAMESH NAIK ', 'SUNITA NAIK', '', null);
+ok('043: saves a person\'s names (blank → null, whitespace collapsed)', m1.person_role==='mother' && m1.passport_name==='SUNITA RAMESH NAIK'
+  && m1.aadhaar_name==='SUNITA NAIK' && m1.pan_name===null && m1.bank_statement_name===null && m1.updated_by===U.exec);
+const m2 = await save('fin', sA, 'mother', 'SUNITA RAMESH NAIK', null, 'SUNITA R NAIK', 'MRS SUNITA NAIK');
+ok('043: saving again updates the same row (one per student + person)', m2.id===m1.id && m2.aadhaar_name===null && m2.pan_name==='SUNITA R NAIK'
+  && m2.bank_statement_name==='MRS SUNITA NAIK' && m2.updated_by===U.fin);
+for (const role of ['student','father','sponsor']) await save('mgr', sA, role, null, null, null, null);
+ok('043: all four persons are stored separately; an all-null row is allowed', (await db.query('select count(*)::int n from student_name_diversion_profiles where student_id=$1',[sA])).rows[0].n===4
+  && (await rowOf(sA, 'sponsor')).passport_name===null);
+const unchanged = await rowOf(sA, 'mother');
+await save('exec', sA, 'mother', 'SUNITA RAMESH NAIK', null, 'SUNITA R NAIK', 'MRS SUNITA NAIK');
+ok('043: a save without changes keeps updated_at / updated_by', JSON.stringify(unchanged) === JSON.stringify(await rowOf(sA, 'mother')));
+
+// Student isolation.
+await save('exec', sB, 'mother', 'LATA RAO', 'LATA S RAO', null, null);
+ok('043: another student\'s mother is a separate row', (await rowOf(sA, 'mother')).passport_name==='SUNITA RAMESH NAIK' && (await rowOf(sB, 'mother')).passport_name==='LATA RAO');
+ok('043: the student\'s CRM profile is never written', (await db.query('select first_name from students where id=$1',[sA])).rows[0].first_name==='Diversion A');
+
+// Validation.
+await expectErr('043: unknown person is refused','exec','select save_name_diversion_profile($1,$2,null,null,null,null)',[sA,'uncle'],'VALIDATION_FAILED');
+await expectErr('043: missing student is refused','exec','select save_name_diversion_profile($1,$2,null,null,null,null)',[crypto.randomUUID(),'father'],'NOT_FOUND');
+await expectErr('043: names over 120 characters are refused','exec','select save_name_diversion_profile($1,$2,$3,null,null,null)',[sA,'father','X'.repeat(121)],'VALIDATION_FAILED');
+await expectErr('043: braces / angle brackets are refused','exec','select save_name_diversion_profile($1,$2,$3,null,null,null)',[sA,'father','{student_name}'],'VALIDATION_FAILED');
+
+// Activity: person + changed field names only, never the names themselves.
+const acts043 = (await db.query("select details from activity_logs where student_id=$1 and action='name_diversion.saved' order by created_at, id",[sA])).rows;
+ok('043: changes are logged with field names only', acts043.length===2 && acts043[0].details.person==='mother'
+  && JSON.stringify(acts043[1].details.fields)===JSON.stringify(['aadhaar_name','pan_name','bank_statement_name']) && !JSON.stringify(acts043).includes('SUNITA'));
+
+// RLS: every signed-in user reads; no direct writes; anon nothing.
+ok('043: every signed-in user reads the details', (await as('fin','select count(*)::int n from student_name_diversion_profiles where student_id=$1',[sA]))[0].n===4);
+await expectErr('043: anon cannot read','anon','select * from student_name_diversion_profiles',[],'permission denied');
+await expectErr('043: anon cannot save','anon','select save_name_diversion_profile($1,$2,null,null,null,null)',[sA,'father'],'permission denied');
+await expectErr('043: clients cannot insert directly','exec',"insert into student_name_diversion_profiles(student_id,person_role) values($1,'father')",[sB],'permission denied');
+await expectErr('043: clients cannot update directly','exec',"update student_name_diversion_profiles set passport_name='X' where student_id=$1",[sA],'permission denied');
+await expectErr('043: clients cannot delete directly','exec','delete from student_name_diversion_profiles where student_id=$1',[sA],'permission denied');
+try { await db.query("insert into student_name_diversion_profiles(student_id,person_role) values($1,'mother')",[sA]); ok('043: one row per (student, person)', false); }
+catch (e) { ok('043: one row per (student, person)', /unique|duplicate/i.test(e.message)); }
+try { await db.query("insert into student_name_diversion_profiles(student_id,person_role) values($1,'uncle')",[sB]); ok('043: the person check constraint holds', false); }
+catch (e) { ok('043: the person check constraint holds', /check/i.test(e.message)); }
+
+// Cascade: permanent deletion removes the student's rows; the other student keeps theirs.
+await as('exec','select delete_student_permanently($1)',[sA]);
+ok('043: deleting the student removes its name details (cascade)', (await db.query('select count(*)::int n from student_name_diversion_profiles where student_id=$1',[sA])).rows[0].n===0);
+ok('043: the other student\'s details are untouched', (await db.query('select count(*)::int n from student_name_diversion_profiles where student_id=$1',[sB])).rows[0].n===1);
+await as('exec','select delete_student_permanently($1)',[sB]);
+}

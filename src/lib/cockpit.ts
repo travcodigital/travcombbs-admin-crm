@@ -14,7 +14,7 @@ import type {
 import { paymentPlan } from "@/lib/dms";
 import { dayKey } from "@/lib/utils";
 import { loadCourierTracking, type CourierTrackingData } from "@/lib/courier/loader";
-import { affidavitEndpoints, type AffidavitHistoryEntry } from "@/lib/affidavits/registry";
+import { affidavitEndpoints, NAME_DIVERSION_ROLES, type AffidavitHistoryEntry, type NameDiversionProfileEntry } from "@/lib/affidavits/registry";
 
 const AFFIDAVIT_COLUMNS = "id, student_id, template_slug, affidavit_name, version, pdf_status, pdf_error, docx_file_size, pdf_file_size, generated_by, created_at, input_snapshot";
 
@@ -32,6 +32,22 @@ async function loadAffidavitHistory(supabase: Awaited<ReturnType<typeof createCl
     generated_by: r.generated_by, created_at: r.created_at, input_snapshot: r.input_snapshot ?? {}, endpoints: affidavitEndpoints(r),
   }));
   return { available: true, history };
+}
+
+/** 043: saved Name Diversion Details of ONE student (graceful when 043 is not applied yet, like 042). */
+async function loadNameDiversionProfiles(supabase: Awaited<ReturnType<typeof createClient>>, studentId: string) {
+  const { data, error } = await supabase.from("student_name_diversion_profiles")
+    .select("student_id, person_role, passport_name, aadhaar_name, pan_name, bank_statement_name, updated_at, updated_by").eq("student_id", studentId);
+  if (error) {
+    console.error("[cockpit] name diversion details unavailable", error.message);
+    return { available: false, profiles: [] as NameDiversionProfileEntry[] };
+  }
+  const roles = new Set<string>(NAME_DIVERSION_ROLES.map((r) => r.key));
+  const profiles: NameDiversionProfileEntry[] = (data ?? []).filter((r) => r.student_id === studentId && roles.has(r.person_role)).map((r) => ({
+    person_role: r.person_role, passport_name: r.passport_name, aadhaar_name: r.aadhaar_name, pan_name: r.pan_name,
+    bank_statement_name: r.bank_statement_name, updated_at: r.updated_at, updated_by: r.updated_by,
+  }));
+  return { available: true, profiles };
 }
 
 export type CockpitStaff = { id: string; name: string; role: AppRole; isActive: boolean };
@@ -89,6 +105,8 @@ export type CockpitData = {
    * storage paths). `available` is false when the table could not be read (migration 042 not applied yet).
    */
   affidavits: { available: boolean; history: AffidavitHistoryEntry[] };
+  /** 043: saved Name Diversion Details (one entry per person that has a saved row). */
+  nameDiversion: { available: boolean; profiles: NameDiversionProfileEntry[] };
 };
 
 /** The raw OCR payload stays on the server. */
@@ -115,7 +133,7 @@ export async function loadCockpit(studentId: string): Promise<CockpitData | null
   ]);
   if (!student.data || !overview.data) return null;
 
-  const [{ data: workflow }, { data: uni }, { data: ticket }, { data: visa }, { data: neet }, { data: neetHistory }, { data: neetCredentials }, courier, affidavits] = await Promise.all([
+  const [{ data: workflow }, { data: uni }, { data: ticket }, { data: visa }, { data: neet }, { data: neetHistory }, { data: neetCredentials }, courier, affidavits, nameDiversion] = await Promise.all([
     supabase.from("workflow_templates").select("name").eq("id", student.data.workflow_template_id).maybeSingle(),
     supabase.from("v_university_catalog").select("country_code").eq("id", student.data.university_id).maybeSingle(),
     supabase.from("student_flight_tickets").select("*").eq("student_id", studentId).eq("is_current", true).maybeSingle(),
@@ -130,6 +148,7 @@ export async function loadCockpit(studentId: string): Promise<CockpitData | null
         return { shipments: [], trackableDocuments: [], liveProviders: [], available: false };
       }),
     loadAffidavitHistory(supabase, studentId),
+    loadNameDiversionProfiles(supabase, studentId),
   ]);
   const now = new Date();
 
@@ -178,5 +197,6 @@ export async function loadCockpit(studentId: string): Promise<CockpitData | null
     neetCredentials: (neetCredentials ?? null) as import("./neet-credentials-model").NeetCredentials | null,
     courier: courier as CourierTrackingData & { available: boolean },
     affidavits,
+    nameDiversion,
   };
 }

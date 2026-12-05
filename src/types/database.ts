@@ -239,6 +239,20 @@ export type StudentGeneratedAffidavitRow = {
   created_at: string;
 };
 
+/** 043: one person's document-wise names for a student (one row per (student_id, person_role); written by save_name_diversion_profile). */
+export type StudentNameDiversionProfileRow = {
+  id: string;
+  student_id: string;
+  person_role: "student" | "mother" | "father" | "sponsor";
+  passport_name: string | null;
+  aadhaar_name: string | null;
+  pan_name: string | null;
+  bank_statement_name: string | null;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
 export type StudentStageRow = {
   id: string;
   student_id: string;
@@ -594,6 +608,8 @@ export type Database = {
       student_courier_events: Table<import("@/lib/courier/model").CourierEvent & { raw_event: Json | null }, never, never>;
       // 042: generated affidavits (append-only, versioned; written by record_student_affidavit only).
       student_generated_affidavits: Table<StudentGeneratedAffidavitRow, never, never>;
+      // 043: Name Diversion Details (read-only for clients; written by save_name_diversion_profile only).
+      student_name_diversion_profiles: Table<StudentNameDiversionProfileRow, never, never>;
       // 032: layout registry, per-layout stage lists and Payments-tab configuration (read-only for clients).
       dms_layouts: Table<{ code: import("@/lib/dms").DmsLayout; name: string; is_step_layout: boolean; created_at: string }, never, never>;
       dms_layout_stages: Table<{ layout: import("@/lib/dms").DmsLayout; stage_number: number; short_name: string; full_name: string; stage_kind: import("@/lib/dms").StageKind | null }, never, never>;
@@ -659,6 +675,9 @@ export type Database = {
       /** 042: records the next version of a generated affidavit (files already uploaded); returns the row as JSON. */
       record_student_affidavit: { Args: { p_id:string; p_student:string; p_template_slug:string; p_affidavit_name:string; p_input_snapshot:Json;
         p_docx_path:string; p_docx_size:number; p_pdf_path?:string|null; p_pdf_size?:number|null; p_pdf_status?:AffidavitPdfStatus; p_pdf_error?:string|null }; Returns:Json };
+      /** 043: upserts one person's Name Diversion Details (null / blank = not recorded); returns the row as JSON. */
+      save_name_diversion_profile: { Args: { p_student:string; p_person_role:string; p_passport_name:string|null; p_aadhaar_name:string|null;
+        p_pan_name:string|null; p_bank_statement_name:string|null }; Returns:Json };
       /** 040: { proceed, reason, shipment }; raises COOLDOWN within 60 s of the last attempt. */
       begin_courier_refresh: { Args: { p_shipment:string }; Returns:Json };
       /** 040: { ok, inserted_events, shipment }. */

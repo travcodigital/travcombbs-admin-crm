@@ -5,6 +5,7 @@ import { requireStaff } from "@/lib/auth";
 import {
   generateAffidavit, listAffidavitTemplates, prepareAffidavit, type GenerateAffidavitInput,
 } from "@/lib/affidavits/generator";
+import { saveNameDiversionProfile, type SaveNameDiversionProfileInput } from "@/lib/workflow-engine";
 
 /** 042: the affidavit templates and whether each applies to this student's country. */
 export async function listAffidavitTemplatesAction(studentId: string) {
@@ -28,6 +29,17 @@ export async function prepareAffidavitData(studentId: string, templateSlug: stri
 export async function generateStudentAffidavit(input: GenerateAffidavitInput) {
   await requireStaff();
   const result = await generateAffidavit(input);
+  if (result.ok) revalidatePath("/students", "layout");
+  return result;
+}
+
+/**
+ * 043: saves one person's Name Diversion Details (Passport / Aadhaar / PAN / Bank Statement names) for this student.
+ * Blank fields are saved as null. Only student_name_diversion_profiles is written — never the student's CRM fields.
+ */
+export async function saveNameDiversionProfileAction(input: SaveNameDiversionProfileInput) {
+  await requireStaff();
+  const result = await saveNameDiversionProfile(input);
   if (result.ok) revalidatePath("/students", "layout");
   return result;
 }
