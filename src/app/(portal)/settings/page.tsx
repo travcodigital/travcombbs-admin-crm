@@ -11,18 +11,29 @@ import { CurrencyDisplay } from "@/components/ui/currency-display";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Table, TableWrap, TBody, Td, Th, THead, Tr } from "@/components/ui/table";
 import type { CurrencyCode } from "@/types/database";
+import { SETTINGS_TABS, settingsTab } from "@/components/shell/nav";
+import { ForexCalculator } from "@/components/forex/forex-calculator";
+import { RefundRegister } from "@/components/students/refund-register";
+import { loadRefundRegister } from "@/lib/refunds";
+import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Settings" };
 
 export default async function SettingsPage({searchParams}:{searchParams:Promise<{tab?:string}>}) {
   await requireStaff();
   const supabase = await createClient();
-  const documents = (await searchParams).tab === "documents";
-  const tabs = <nav aria-label="Settings sections" className="flex gap-2 text-sm">
-    <Link href="/settings" className={`rounded-lg px-3 py-2 ${!documents?"bg-white shadow-card":"text-ink-3"}`}>General settings</Link>
-    <Link href="/settings?tab=documents" className={`rounded-lg px-3 py-2 ${documents?"bg-white shadow-card":"text-ink-3"}`}>Document Templates</Link>
+  const tab = settingsTab((await searchParams).tab);
+  const tabs = <nav aria-label="Settings sections" className="flex flex-wrap gap-2 text-sm">
+    {SETTINGS_TABS.map(t => <Link key={t.value} href={t.value === "general" ? "/settings" : `/settings?tab=${t.value}`} aria-current={tab === t.value ? "page" : undefined}
+      className={cn("rounded-lg px-3 py-2 transition-colors", tab === t.value ? "bg-white shadow-card" : "text-ink-3 hover:text-ink")}>{t.label}</Link>)}
   </nav>;
-  if (documents) {
+  // Forex Calculator and Refunds Register reuse their own components and loaders (moved here from the sidebar).
+  if (tab === "forex") return <div className="space-y-5"><h1 className="text-[22px] font-semibold">Settings</h1>{tabs}<ForexCalculator embedded /></div>;
+  if (tab === "refunds") {
+    const { rows, month } = await loadRefundRegister();
+    return <div className="space-y-5"><h1 className="text-[22px] font-semibold">Settings</h1>{tabs}<RefundRegister rows={rows} month={month} embedded /></div>;
+  }
+  if (tab === "documents") {
     const [stages,items] = await Promise.all([
       supabase.from("dms_stage_templates").select("*").order("sort_order").order("stage_number").throwOnError(),
       supabase.from("dms_item_templates").select("*").order("sort_order").order("id").throwOnError(),

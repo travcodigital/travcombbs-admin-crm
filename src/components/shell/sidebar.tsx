@@ -150,6 +150,7 @@ function VecoButton({ collapsible, onNavigate }: { collapsible: boolean; onNavig
 
 function SidebarBody({ profile, collapsible, onNavigate }: { profile: SidebarProfile; collapsible: boolean; onNavigate?: () => void }) {
   const { toggleRail, setMobileNavOpen } = useShell();
+  const onDashboard = usePathname() === "/";
   const name = profile.fullName?.trim() || profile.email;
   const c = (cls: string) => (collapsible ? cls : "");
 
@@ -157,11 +158,24 @@ function SidebarBody({ profile, collapsible, onNavigate }: { profile: SidebarPro
     <div className="flex h-full flex-col text-white">
       {/* Brand */}
       <div className={cn("flex h-16 shrink-0 items-center gap-2.5 px-4", c("rail-collapsed:justify-center rail-collapsed:px-0"))}>
-        <BrandMark />
-        <div className={cn("min-w-0 max-w-[150px] flex-1 opacity-100", FADE, c("rail-collapsed:max-w-0 rail-collapsed:flex-none rail-collapsed:opacity-0"))}>
-          <p className="text-[14.5px] font-bold leading-4 tracking-[-0.01em] text-white">Travco Ops</p>
-          <p className="mt-1 text-[9.5px] font-semibold tracking-[0.2em] text-indigo-300">ADMISSIONS</p>
-        </div>
+        {/* Brand → Command Center (the dashboard is no longer a sidebar item). */}
+        <Link
+          href="/"
+          onClick={onNavigate}
+          aria-label="Travco Ops · Command Center"
+          aria-current={onDashboard ? "page" : undefined}
+          title="Command Center"
+          className={cn(
+            "group/brand -mx-1.5 flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-1.5 py-1 outline-none transition-colors duration-200 hover:bg-white/[0.06] focus-visible:ring-2 focus-visible:ring-indigo-400/70",
+            c("rail-collapsed:mx-0 rail-collapsed:flex-none rail-collapsed:px-1"),
+          )}
+        >
+          <BrandMark className={cn("transition-[transform,box-shadow] duration-200 group-hover/brand:scale-[1.04]", onDashboard && "shadow-[0_0_0_3px_rgba(99,102,241,0.35)]")} />
+          <div className={cn("min-w-0 max-w-[150px] flex-1 opacity-100", FADE, c("rail-collapsed:max-w-0 rail-collapsed:flex-none rail-collapsed:opacity-0"))}>
+            <p className="text-[14.5px] font-bold leading-4 tracking-[-0.01em] text-white">Travco Ops</p>
+            <p className="mt-1 text-[9.5px] font-semibold tracking-[0.2em] text-indigo-300 transition-colors duration-200 group-hover/brand:text-indigo-200">ADMISSIONS</p>
+          </div>
+        </Link>
         {!collapsible ? (
           <button type="button" onClick={() => setMobileNavOpen(false)} aria-label="Close navigation" className="grid size-8 place-items-center rounded-lg bg-white/[0.06] text-slate-300 hover:bg-white/[0.12] hover:text-white">
             <X className="size-4" />

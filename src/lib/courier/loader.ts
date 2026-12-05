@@ -9,9 +9,10 @@ const SHIPMENT_COLUMNS = [
   "id", "student_id", "courier_slug", "courier_name", "tracking_number", "dispatch_date", "origin", "destination", "notes",
   "tracking_provider", "external_tracker_id", "status_bucket", "status_source", "provider_status_text", "provider_status_code",
   "latest_location", "latest_event_at", "expected_delivery_date", "delivered_at", "last_synced_at", "last_sync_attempt_at",
-  "last_sync_error", "consecutive_failures", "polling_stopped", "created_by", "updated_by", "created_at", "updated_at",
+  "last_sync_error", "consecutive_failures", "polling_stopped", "route_origin", "route_destination", "created_by", "updated_by", "created_at", "updated_at",
 ].join(", ");
-const EVENT_COLUMNS = "id, shipment_id, event_fingerprint, source, status_bucket, event_title, event_code, location, event_at, created_by, created_at";
+// The manual note is the only part of raw_event sent to the browser (provider payloads stay on the server).
+const EVENT_COLUMNS = "id, shipment_id, event_fingerprint, source, status_bucket, event_title, event_code, location, event_at, created_by, created_at, note:raw_event->>note";
 
 export type CourierTrackingData = {
   /** Newest parcel first; each with its documents and its timeline (newest scan first). Raw provider payloads stay on the server. */

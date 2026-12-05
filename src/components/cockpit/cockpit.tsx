@@ -20,6 +20,7 @@ import { DocumentRepository } from "@/components/dms/repository";
 import { ActivityTab, SettingsTab } from "./tab-misc";
 import { TravelTab } from "./tab-travel";
 import { NeetTab } from "./tab-neet";
+import { TrackingTab } from "./tab-tracking";
 import { VisaTab } from "./tab-visa";
 import { OverviewTab } from "./tab-overview";
 import { PaymentsTab } from "./tab-payments";
@@ -166,6 +167,7 @@ export function StudentCockpit({ data, viewer, initialTab }: { data: CockpitData
           {tab === "travel" ? <TravelTab /> : null}
           {tab === "activity" ? <ActivityTab /> : null}
           {tab === "neet" ? <NeetTab /> : null}
+          {tab === "tracking" ? <TrackingTab /> : null}
           {tab === "settings" ? <SettingsTab /> : null}
         </div>
       </div>

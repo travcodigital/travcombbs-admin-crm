@@ -1,5 +1,6 @@
 /**
- * Standardized download filenames: `student-name-document-name[-n].ext`.
+ * Standardized download filenames: `Student-name-document-name[-n].ext` — only the very first letter (the student
+ * name's) is capitalised; everything else stays lowercase and hyphen-separated.
  * Applied ONLY when a file is downloaded (signed-URL `download` option / Content-Disposition); storage objects and
  * `file_name` columns are never renamed. Pure and dependency-free so it runs on the client, the server and in
  * `npm run test:unit`.
@@ -25,6 +26,11 @@ export function slugifySegment(value: string | null | undefined): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/-+/g, "-")
     .replace(/^-|-$/g, "");
+}
+
+/** Uppercases only the first character when it is an ASCII letter ("prags-10th" → "Prags-10th"). */
+export function capitalizeFirstLetter(value: string): string {
+  return /^[a-z]/.test(value) ? value[0].toUpperCase() + value.slice(1) : value;
 }
 
 const baseName = (value: string) => value.split(/[\\/]/).pop() ?? value;
@@ -77,7 +83,7 @@ export function buildDownloadFilename(input: DownloadNameInput): string {
   const suffix = slugifySegment(input.suffix);
   if (suffix) parts.push(suffix);
   const stem = parts.join("-").replace(/-+/g, "-").slice(0, MAX_STEM).replace(/-$/, "");
-  return `${stem}.${resolveExtension(input.fileName, input.storagePath, input.mimeType)}`;
+  return `${capitalizeFirstLetter(stem)}.${resolveExtension(input.fileName, input.storagePath, input.mimeType)}`;
 }
 
 /** 1-based position of `target` in `siblings` after a stable sort (unknown target → 1). */
@@ -88,13 +94,16 @@ export function siblingIndex<T>(siblings: readonly T[], target: (item: T) => boo
 
 /**
  * Server-side guard for a client-supplied download name: keeps it a single, plain `stem.ext` (no paths, quotes or
- * control characters) so it is safe in a signed-URL `download` option or a Content-Disposition header.
+ * control characters) so it is safe in a signed-URL `download` option or a Content-Disposition header. A leading
+ * capital (the standardized student-name initial) is kept, so the server never lowercases it back.
  */
 export function safeDownloadName(name: string | null | undefined): string | null {
   if (!name) return null;
   const file = baseName(name);
   const dot = file.lastIndexOf(".");
-  const stem = slugifySegment(dot > 0 ? file.slice(0, dot) : file).slice(0, MAX_STEM);
-  if (!stem) return null;
+  const rawStem = dot > 0 ? file.slice(0, dot) : file;
+  const slug = slugifySegment(rawStem).slice(0, MAX_STEM);
+  if (!slug) return null;
+  const stem = /^[^A-Za-z0-9]*[A-Z]/.test(rawStem) ? capitalizeFirstLetter(slug) : slug;
   return `${stem}.${extensionOf(file) ?? "bin"}`;
 }

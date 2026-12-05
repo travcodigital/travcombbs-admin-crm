@@ -26,7 +26,6 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     label: "Workspace",
     items: [
-      { href: "/", label: "Command Center", icon: LayoutDashboard, keywords: ["home", "dashboard", "overview"] },
       { href: "/students", label: "Students", icon: GraduationCap, keywords: ["admissions", "pipeline", "management"] },
       { href: "/visa", label: "Visa Management", icon: Stamp, keywords: ["visa", "embassy", "application", "approval", "documents", "journey"] },
       { href: "/finance", label: "Finance", icon: Wallet, count: "payments", keywords: ["payments", "fees", "verify", "receipts", "collections"],
@@ -34,14 +33,29 @@ export const NAV_GROUPS: NavGroup[] = [
           { href: "/finance/master", label: "Finance Master", icon: Sheet, keywords: ["master sheet", "apf", "instalment", "second instalment", "hostel", "trc", "documentation", "personal expenses", "fee register"] },
         ],
       },
-      { href: "/refunds", label: "Refunds", icon: Undo2, count: "refunds" },
-      { href: "/forex", label: "Forex Calculator", icon: ArrowLeftRight, keywords: ["currency", "exchange", "rate", "fx", "convert", "usd", "inr"] },
     ],
   },
   {
     label: "Admin",
-    items: [{ href: "/settings", label: "Settings & Fees", icon: Settings2, keywords: ["templates", "universities", "roles"] }],
+    items: [{ href: "/settings", label: "Settings", icon: Settings2, keywords: ["templates", "universities", "roles", "fees", "forex", "refunds"] }],
   },
+];
+
+/** Settings sections (`/settings?tab=…`); Forex Calculator and Refunds live here instead of the sidebar. */
+export const SETTINGS_TABS = [
+  { value: "general", label: "General settings" },
+  { value: "documents", label: "Document Templates" },
+  { value: "forex", label: "Forex Calculator" },
+  { value: "refunds", label: "Refunds" },
+] as const;
+export type SettingsTab = (typeof SETTINGS_TABS)[number]["value"];
+export const settingsTab = (v: unknown): SettingsTab => SETTINGS_TABS.find((t) => t.value === v)?.value ?? "general";
+
+/** Pages reachable outside the sidebar (brand logo / Settings tabs) — still listed in the command palette. */
+export const EXTRA_PAGES: NavItem[] = [
+  { href: "/", label: "Command Center", icon: LayoutDashboard, keywords: ["home", "dashboard", "overview"] },
+  { href: "/settings?tab=refunds", label: "Refunds", icon: Undo2, keywords: ["refund", "register"] },
+  { href: "/settings?tab=forex", label: "Forex Calculator", icon: ArrowLeftRight, keywords: ["currency", "exchange", "rate", "fx", "convert", "usd", "inr"] },
 ];
 
 export const DASHBOARD_TABS = [
@@ -69,8 +83,6 @@ export function crumbsFor(pathname: string): { label: string; href?: string }[] 
   if (pathname === "/visa") return [{ label: "Visa Management" }];
   if (pathname === "/finance") return [{ label: "Finance" }];
   if (pathname === "/finance/master") return [{ label: "Finance", href: "/finance" }, { label: "Finance Master" }];
-  if (pathname === "/refunds") return [{ label: "Refunds" }];
-  if (pathname === "/forex") return [{ label: "Forex Calculator" }];
   if (pathname.startsWith("/settings")) return [{ label: "Settings & Fees" }];
   if (pathname.startsWith("/students")) {
     const parts = pathname.split("/").filter(Boolean);

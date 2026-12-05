@@ -13,6 +13,7 @@ import type {
 } from "@/types/database";
 import { paymentPlan } from "@/lib/dms";
 import { dayKey } from "@/lib/utils";
+import { loadCourierTracking, type CourierTrackingData } from "@/lib/courier/loader";
 
 export type CockpitStaff = { id: string; name: string; role: AppRole; isActive: boolean };
 
@@ -58,6 +59,12 @@ export type CockpitData = {
   neetHistory: import("./neet").NeetHistoryEntry[];
   /** 039: the safe NEET credentials (four fields + has_password); never the password or its ciphertext. */
   neetCredentials: import("./neet-credentials-model").NeetCredentials | null;
+  /**
+   * 040: courier parcels (documents + scan timeline, no raw provider payloads), the student's courier-eligible
+   * documents and which free providers are configured (ids only, never keys). `available` is false when the courier
+   * tables could not be read (e.g. migration 040 not applied yet) so the profile still renders.
+   */
+  courier: CourierTrackingData & { available: boolean };
 };
 
 /** The raw OCR payload stays on the server. */
@@ -84,7 +91,7 @@ export async function loadCockpit(studentId: string): Promise<CockpitData | null
   ]);
   if (!student.data || !overview.data) return null;
 
-  const [{ data: workflow }, { data: uni }, { data: ticket }, { data: visa }, { data: neet }, { data: neetHistory }, { data: neetCredentials }] = await Promise.all([
+  const [{ data: workflow }, { data: uni }, { data: ticket }, { data: visa }, { data: neet }, { data: neetHistory }, { data: neetCredentials }, courier] = await Promise.all([
     supabase.from("workflow_templates").select("name").eq("id", student.data.workflow_template_id).maybeSingle(),
     supabase.from("v_university_catalog").select("country_code").eq("id", student.data.university_id).maybeSingle(),
     supabase.from("student_flight_tickets").select("*").eq("student_id", studentId).eq("is_current", true).maybeSingle(),
@@ -92,6 +99,12 @@ export async function loadCockpit(studentId: string): Promise<CockpitData | null
     supabase.from("student_neet_records").select("*").eq("student_id", studentId).maybeSingle(),
     supabase.from("student_neet_history").select("*").eq("student_id", studentId).order("created_at", { ascending: false }).limit(100),
     supabase.rpc("get_neet_credentials", { p_student: studentId }),
+    loadCourierTracking(studentId, { items: dms.data.items, files: dms.data.files })
+      .then((c) => ({ ...c, available: true }))
+      .catch((cause: unknown) => {
+        console.error("[cockpit] courier tracking unavailable", cause);
+        return { shipments: [], trackableDocuments: [], liveProviders: [], available: false };
+      }),
   ]);
   const now = new Date();
 
@@ -138,5 +151,6 @@ export async function loadCockpit(studentId: string): Promise<CockpitData | null
     neetRecord: neet ? withoutRaw(neet) : null,
     neetHistory: neetHistory ?? [],
     neetCredentials: (neetCredentials ?? null) as import("./neet-credentials-model").NeetCredentials | null,
+    courier: courier as CourierTrackingData & { available: boolean },
   };
 }

@@ -3,7 +3,7 @@
 import { ArrowRight, CircleCheckBig, Lock } from "lucide-react";
 import { useCockpit } from "./context";
 import { bento, ProgressBar } from "./primitives";
-import { CompactChecklist, MarksheetApostille, StagesWorkspace } from "@/components/dms/workspace";
+import { CompactChecklist, MarksheetApostille, SLOT_GRID, StagesWorkspace } from "@/components/dms/workspace";
 import { SlideOverDrawer } from "@/components/ui/slide-over-drawer";
 import { StatusBadge, type BadgeTone } from "@/components/ui/status-badge";
 import { isStepLayout, liveSteps, stageLabel, stepItems, stepStatusLabel, stepTotals, type AdmissionStage, type Item, type NumberedStep, type StepStatus } from "@/lib/dms";
@@ -128,6 +128,9 @@ function StepLayoutStages() {
   </div>;
 }
 
+/** A step with at least this many document slots renders them as a two-column grid. */
+const GRID_MIN_SLOTS = 6;
+
 /** Every document slot of one step, using the shared uploader (progress, Retry, immediate file display). */
 function StepDrawer({ step, total, onClose }: { step: NumberedStep | null; total: number; onClose: () => void }) {
   const { data } = useCockpit();
@@ -137,17 +140,19 @@ function StepDrawer({ step, total, onClose }: { step: NumberedStep | null; total
   // Marksheet apostilles belong with the visa documents (the step holding Name Diversion), as before 031.
   const withApostilles = tree.some(item => item.special_kind === "name_diversion");
   const stage = step ? data.admissionStages.find(s => s.stage_number === step.stage_number) : undefined;
-  return <SlideOverDrawer open={Boolean(step && root)} onClose={onClose} width="lg"
+  // Document-heavy steps (e.g. Stage 01 · Document Collection) lay their slots out in two equal columns.
+  const grid = Boolean(root?.is_folder) && items.filter(item => item.parent_item_id === root?.id && !item.is_folder && item.status !== "not_applicable").length >= GRID_MIN_SLOTS;
+  return <SlideOverDrawer open={Boolean(step && root)} onClose={onClose} width={grid ? "xl" : "lg"}
     title={step ? <span className="flex min-w-0 items-center gap-2"><span className="figure rounded-md bg-blue-50 px-1.5 py-0.5 text-[12px] font-semibold text-blue-700">{stageLabel(step.number)}</span><span className="truncate">{step.title}</span></span> : ""}
     description={step ? <>Step {stageLabel(step.number)} of {total} · Stage {stageLabel(step.stage_number)} {stage?.full_name ?? ""} · {stepStatusLabel[step.status]}{step.required_items ? ` · ${step.completed_items}/${step.required_items} complete` : ""}</> : undefined}>
     {step && root && <div className="space-y-3">
       {!data.admissionProgress.activated && <p className="rounded-xl bg-amber-50 px-3.5 py-2.5 text-[12.5px] text-amber-800 ring-1 ring-amber-200/70">Pending Activation: uploads open once the Admission Fee is verified.</p>}
       {/* 032: compact document slots so 6–8 documents fit without scrolling; progress / Retry stay inline. */}
-      <ul className="space-y-1.5">
+      <ul className={grid ? SLOT_GRID : "space-y-1.5"}>
         {root.is_folder
-          ? <CompactChecklist items={items} parent={root.id} />
+          ? <CompactChecklist items={items} parent={root.id} grid={grid} />
           : <CompactChecklist items={[{ ...root, parent_item_id: null }]} />}
-        {withApostilles && data.visaApostilles.map(slot => <li key={slot.grade} className="list-none overflow-hidden rounded-xl border border-slate-200/80 bg-white"><ul><MarksheetApostille slot={slot} /></ul></li>)}
+        {withApostilles && data.visaApostilles.map(slot => <li key={slot.grade} className={cn("list-none overflow-hidden rounded-xl border border-slate-200/80 bg-white", grid && "md:col-span-2")}><ul><MarksheetApostille slot={slot} /></ul></li>)}
       </ul>
       <p className="text-[11.5px] text-ink-3">Files are stored once and also listed in Documents. PDF, JPG, PNG or WebP · up to 15 MB each.</p>
     </div>}

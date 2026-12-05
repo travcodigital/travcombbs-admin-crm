@@ -58,7 +58,7 @@ export function RefundDrawer({ onClose }: { onClose: () => void }) {
         const result = await markRefundAction({ studentId: data.student.id, amount, currency, date: text("date"),
           method, reference: text("reference"), reason: text("reason"), notes: text("notes"), receipt });
         if (!result.ok) return void toast.error(result.error.message);
-        toast.success("Student marked as refunded", { action: { label: "View in Refunds →", onClick: () => router.push("/refunds") } });
+        toast.success("Student marked as refunded", { action: { label: "View in Refunds →", onClick: () => router.push("/settings?tab=refunds") } });
         onClose();
       } catch {
         toast.error("Unable to confirm refund. Refresh the profile before retrying.");

@@ -4,10 +4,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { CARRIERS, COURIER_SLUGS, carrierTrackingUrl, universalTrackingUrls } from "../src/lib/courier/carriers.ts";
-import { mapSeventeenTrackStatus, mapShip24Milestone, toCourierSyncPayload, toIsoDate, toIsoTimestamp } from "../src/lib/courier/model.ts";
+import { CARRIERS, COURIER_SLUGS, carrierTrackingUrl, ship24CourierCodes, universalTrackingUrls } from "../src/lib/courier/carriers.ts";
+import {
+  COURIER_PENDING_REFRESH_COOLDOWN_SECONDS, COURIER_REFRESH_COOLDOWN_SECONDS, courierRefreshCooldownSeconds, courierRoute, isAwaitingFirstScan,
+  mapSeventeenTrackStatus, mapShip24Milestone, sharedLocalOffset, toCourierSyncPayload, toIsoDate, toIsoTimestamp,
+} from "../src/lib/courier/model.ts";
 import { courierEventFingerprint } from "../src/lib/courier/fingerprint.ts";
-import { parseShip24Response, parseShip24Tracking, ship24HttpFailure } from "../src/lib/courier/providers/ship24.ts";
+import { parseShip24Response, parseShip24Tracking, ship24HttpFailure, ship24TrackerCourierCodes } from "../src/lib/courier/providers/ship24.ts";
 import { parseSeventeenTrackInfo, parseSeventeenTrackRegistrationId } from "../src/lib/courier/providers/seventeen-track.ts";
 import { createCourierRegistry } from "../src/lib/courier/registry.ts";
 import {
@@ -30,6 +33,39 @@ const ship24Tracking = () => ({
     { eventId: "e-2", status: "Departed  facility", occurrenceDatetime: "2026-12-02T10:00:00Z", location: null, statusCode: null, statusMilestone: "in_transit" },
   ],
   statistics: { timestamps: { deliveredDatetime: "2026-12-04T12:30:00Z" } },
+});
+
+/**
+ * REAL Ship24 response (GET /trackers/{id}/results, 05/12/2026) for Blue Dart AWB 17991319850, tracker created with
+ * courierCode ["bluedart"]. Only the tracking item is kept; values are verbatim. Regression guard for the parser.
+ */
+const ship24LiveBlueDart = () => ({ "tracker": { "trackerId": "0ab08a35-dd4f-4797-9b02-fde92ecd8dee", "trackingNumber": "17991319850", "shipmentReference": null, "courierCode": [ "bluedart" ], "clientTrackerId": null, "isSubscribed": true, "isTracked": true, "createdAt": "2026-12-05T08:34:26.697Z" }, "shipment": { "shipmentId": "78f9f33e-944a-421f-8e4f-f87ba3b2871e", "statusCode": "delivery_delivered", "statusCategory": "delivery", "statusMilestone": "delivered", "originCountryCode": "IN", "destinationCountryCode": "IN", "delivery": { "estimatedDeliveryDate": null, "courierEstimatedDeliveryDate": null, "service": null, "signedBy": null }, "weight": null, "trackingNumbers": [ { "tn": "17991319850" } ], "recipient": { "name": null, "address": null, "postCode": null, "city": null, "subdivision": null } }, "events": [
+    {"eventId":"d1b9a916-cb87-49f8-904b-3ae6173fc99c","trackingNumber":"17991319850","eventTrackingNumber":"17991319850","status":"Shipment Delivered","occurrenceDatetime":"2026-12-05T11:41:00","order":null,"datetime":"2026-12-05T11:41:00.000Z","hasNoTime":false,"utcOffset":null,"location":"Mahendragarh","sourceCode":"bluedart-tracking","courierCode":"bluedart","statusCode":"delivery_delivered","statusCategory":"delivery","statusMilestone":"delivered"},
+    {"eventId":"71ce7901-331b-4a26-af1e-3476542bf6ff","trackingNumber":"17991319850","eventTrackingNumber":"17991319850","status":"Shipment Out For Delivery","occurrenceDatetime":"2026-12-05T11:19:00","order":null,"datetime":"2026-12-05T11:19:00.000Z","hasNoTime":false,"utcOffset":null,"location":"Mahendragarh","sourceCode":"bluedart-tracking","courierCode":"bluedart","statusCode":"delivery_out_for_delivery","statusCategory":"delivery","statusMilestone":"out_for_delivery"},
+    {"eventId":"6e460a82-109c-41f1-9314-ac8379a569da","trackingNumber":"17991319850","eventTrackingNumber":"17991319850","status":"Shipment Arrived","occurrenceDatetime":"2026-12-05T10:43:00","order":null,"datetime":"2026-12-05T10:43:00.000Z","hasNoTime":false,"utcOffset":null,"location":"Mahendragarh","sourceCode":"bluedart-tracking","courierCode":"bluedart","statusCode":null,"statusCategory":null,"statusMilestone":"in_transit"},
+    {"eventId":"c3c3543e-00e6-4052-aba9-6d30f00dbda5","trackingNumber":"17991319850","eventTrackingNumber":"17991319850","status":"Shipment Arrived","occurrenceDatetime":"2026-12-05T10:42:00","order":null,"datetime":"2026-12-05T10:42:00.000Z","hasNoTime":false,"utcOffset":null,"location":"Mahendragarh","sourceCode":"bluedart-tracking","courierCode":"bluedart","statusCode":null,"statusCategory":null,"statusMilestone":"in_transit"},
+    {"eventId":"4c2ca709-ee06-4098-a3d5-22b82cb505e0","trackingNumber":"17991319850","eventTrackingNumber":"17991319850","status":"Shipment Further Connected","occurrenceDatetime":"2026-12-05T04:15:00","order":null,"datetime":"2026-12-05T04:15:00.000Z","hasNoTime":false,"utcOffset":null,"location":"Delhi Hub","sourceCode":"bluedart-tracking","courierCode":"bluedart","statusCode":null,"statusCategory":null,"statusMilestone":"in_transit"},
+    {"eventId":"2d87e156-a7f5-4b4d-942f-f88cd7837004","trackingNumber":"17991319850","eventTrackingNumber":"17991319850","status":"Shipment Arrived At Hub","occurrenceDatetime":"2026-12-05T03:27:00","order":null,"datetime":"2026-12-05T03:27:00.000Z","hasNoTime":false,"utcOffset":null,"location":"Delhi Hub","sourceCode":"bluedart-tracking","courierCode":"bluedart","statusCode":null,"statusCategory":null,"statusMilestone":"in_transit"},
+    {"eventId":"2032ccdb-aa07-414a-84c3-e37106cd668c","trackingNumber":"17991319850","eventTrackingNumber":"17991319850","status":"Contact Customer Service","occurrenceDatetime":"2026-12-04T12:41:00","order":null,"datetime":"2026-12-04T12:41:00.000Z","hasNoTime":false,"utcOffset":null,"location":"Delhi Hub","sourceCode":"bluedart-tracking","courierCode":"bluedart","statusCode":null,"statusCategory":null,"statusMilestone":"in_transit"},
+    {"eventId":"54d96986-9dab-40d6-8d87-8c0c790b7140","trackingNumber":"17991319850","eventTrackingNumber":"17991319850","status":"Shipment Further Connected","occurrenceDatetime":"2026-12-04T05:00:00","order":null,"datetime":"2026-12-04T05:00:00.000Z","hasNoTime":false,"utcOffset":null,"location":"Mumbai Hub","sourceCode":"bluedart-tracking","courierCode":"bluedart","statusCode":null,"statusCategory":null,"statusMilestone":"in_transit"},
+    {"eventId":"45409aa0-9ed4-4ad2-b008-80a0b0732331","trackingNumber":"17991319850","eventTrackingNumber":"17991319850","status":"Shipment Arrived At Hub","occurrenceDatetime":"2026-12-03T10:38:00","order":null,"datetime":"2026-12-03T10:38:00.000Z","hasNoTime":false,"utcOffset":null,"location":"Mumbai Hub","sourceCode":"bluedart-tracking","courierCode":"bluedart","statusCode":null,"statusCategory":null,"statusMilestone":"in_transit"},
+    {"eventId":"b28e943d-dc15-47f1-b060-b6a0623d7789","trackingNumber":"17991319850","eventTrackingNumber":"17991319850","status":"Shipment Further Connected","occurrenceDatetime":"2026-12-03T05:48:00","order":null,"datetime":"2026-12-03T05:48:00.000Z","hasNoTime":false,"utcOffset":null,"location":"Goa  Hub","sourceCode":"bluedart-tracking","courierCode":"bluedart","statusCode":null,"statusCategory":null,"statusMilestone":"in_transit"},
+    {"eventId":"2a25c09b-8ec8-4793-8ba3-bfa4f6547802","trackingNumber":"17991319850","eventTrackingNumber":"17991319850","status":"Shipment Arrived At Hub","occurrenceDatetime":"2026-12-02T20:59:00","order":null,"datetime":"2026-12-02T20:59:00.000Z","hasNoTime":false,"utcOffset":null,"location":"Goa  Hub","sourceCode":"bluedart-tracking","courierCode":"bluedart","statusCode":null,"statusCategory":null,"statusMilestone":"in_transit"},
+    {"eventId":"394e42a7-785a-43e7-b233-fc00d9afb9d5","trackingNumber":"17991319850","eventTrackingNumber":"17991319850","status":"Shipment Further Connected","occurrenceDatetime":"2026-12-02T20:05:00","order":null,"datetime":"2026-12-02T20:05:00.000Z","hasNoTime":false,"utcOffset":null,"location":"Navelim","sourceCode":"bluedart-tracking","courierCode":"bluedart","statusCode":null,"statusCategory":null,"statusMilestone":"in_transit"},
+    {"eventId":"abd33074-5574-4560-82d2-6415d7011a30","trackingNumber":"17991319850","eventTrackingNumber":"17991319850","status":"Shipment Arrived","occurrenceDatetime":"2026-12-02T18:46:00","order":null,"datetime":"2026-12-02T18:46:00.000Z","hasNoTime":false,"utcOffset":null,"location":"Navelim","sourceCode":"bluedart-tracking","courierCode":"bluedart","statusCode":null,"statusCategory":null,"statusMilestone":"in_transit"},
+    {"eventId":"e828c09a-aad0-435b-8d60-b9273d7d8832","trackingNumber":"17991319850","eventTrackingNumber":"17991319850","status":"Shipment Picked Up","occurrenceDatetime":"2026-12-02T18:41:00","order":null,"datetime":"2026-12-02T18:41:00.000Z","hasNoTime":false,"utcOffset":null,"location":"Goa","sourceCode":"bluedart-tracking","courierCode":"bluedart","statusCode":null,"statusCategory":"transit","statusMilestone":"in_transit"},
+  ], "statistics": { "timestamps": { "infoReceivedDatetime": "2026-12-02T18:41:00", "inTransitDatetime": "2026-12-02T18:41:00", "outForDeliveryDatetime": "2026-12-05T11:19:00", "failedAttemptDatetime": null, "availableForPickupDatetime": null, "exceptionDatetime": null, "deliveredDatetime": "2026-12-05T11:41:00" } } });
+
+/** REAL Ship24 response for the same AWB when the tracker was created WITHOUT courierCode: auto-detect never matched. */
+const ship24LiveUnhinted = () => ({
+  tracker: { trackerId: "19e69696-aaa9-4d84-81b1-e70fca2a5f49", trackingNumber: "17991319850", shipmentReference: null, courierCode: [], clientTrackerId: null,
+    isSubscribed: true, isTracked: true, createdAt: "2026-12-05T08:26:53.836Z" },
+  shipment: { shipmentId: "e07a0eae-7f97-4a82-b86f-a2a5a0875a02", statusCode: null, statusCategory: null, statusMilestone: "pending", originCountryCode: null,
+    destinationCountryCode: null, delivery: { estimatedDeliveryDate: null, courierEstimatedDeliveryDate: null, service: null, signedBy: null }, weight: null,
+    trackingNumbers: [{ tn: "17991319850" }], recipient: { name: null, address: null, postCode: null, city: null, subdivision: null } },
+  events: [],
+  statistics: { timestamps: { infoReceivedDatetime: null, inTransitDatetime: null, outForDeliveryDatetime: null, failedAttemptDatetime: null,
+    availableForPickupDatetime: null, exceptionDatetime: null, deliveredDatetime: null } },
 });
 
 const seventeenItem = () => ({
@@ -91,6 +127,55 @@ test("Ship24: tracking item → normalised result, provider values only", () => 
   assert.equal(r.provider_status_text, "Delivered");
   assert.equal(r.latest_location, "Tbilisi");
   assert.equal(r.latest_event_at, "2026-12-04T12:30:00.000Z");
+});
+
+test("Ship24 LIVE (Blue Dart 17991319850): real scans, Delivered, local IST times, courier route", () => {
+  const r = parseShip24Response({ data: { trackings: [ship24LiveBlueDart()] } });
+  assert.equal(r.ok, true);
+  assert.equal(r.external_tracker_id, "0ab08a35-dd4f-4797-9b02-fde92ecd8dee");
+  assert.equal(r.status_bucket, "delivered");
+  assert.equal(r.provider_status_code, "delivery_delivered");
+  assert.equal(r.provider_status_text, "Shipment Delivered");
+  assert.equal(r.latest_location, "Mahendragarh");
+  assert.equal(r.events.length, 14);
+  assert.equal(new Set(r.events.map((e) => e.fingerprint)).size, 14, "every scan has its own fingerprint");
+  // occurrenceDatetime "2026-12-05T11:41:00" (utcOffset null) is 11:41 IST, not 11:41 UTC: both countries are IN.
+  assert.equal(r.latest_event_at, "2026-12-05T06:11:00.000Z");
+  assert.equal(r.delivered_at, "2026-12-05T06:11:00.000Z");
+  assert.equal(r.events.at(-1).title, "Shipment Picked Up");
+  assert.equal(r.events.at(-1).location, "Goa");
+  assert.equal(r.events.at(-1).event_at, "2026-12-02T13:11:00.000Z");
+  assert.equal(r.events.find((e) => e.title === "Shipment Arrived At Hub" && e.location?.startsWith("Goa")).location, "Goa Hub", "double spaces collapsed");
+  assert.deepEqual([...new Set(r.events.map((e) => e.status_bucket))], ["delivered", "out_for_delivery", "in_transit"]);
+  assert.equal(r.events[0].code, "delivery_delivered");
+  assert.equal(r.events[2].code, "in_transit", "statusCode null → milestone");
+  assert.deepEqual(r.events.map((e) => e.event_at), [...r.events.map((e) => e.event_at)].sort().reverse(), "newest first");
+  assert.equal(r.origin_country_code, "IN");
+  assert.equal(r.destination_country_code, "IN");
+  assert.equal(r.route_origin, "Goa");
+  assert.equal(r.route_destination, "Mahendragarh");
+  assert.equal(r.expected_delivery_date, null, "Ship24 sent no estimate: none invented");
+  assert.deepEqual(ship24TrackerCourierCodes(r.raw), ["bluedart"]);
+});
+
+test("Ship24 LIVE: the tracker registered without courierCode is an honest empty Pending Sync", () => {
+  const r = parseShip24Tracking(ship24LiveUnhinted());
+  assert.equal(r.ok, true);
+  assert.equal(r.status_bucket, "pending_sync");
+  assert.deepEqual(r.events, []);
+  assert.equal(r.route_origin, null);
+  assert.equal(r.route_destination, null);
+  assert.deepEqual(ship24TrackerCourierCodes(r.raw), []);
+});
+
+test("Ship24: an event's own utcOffset wins; multi-zone parcels read offset-less times as UTC", () => {
+  const t = ship24Tracking();
+  t.events = [{ eventId: "x", status: "Arrived", occurrenceDatetime: "2026-12-02T10:00:00", utcOffset: "+0400", location: "Tbilisi", statusMilestone: "in_transit" }];
+  assert.equal(parseShip24Tracking(t).events[0].event_at, "2026-12-02T06:00:00.000Z");
+  t.events[0].utcOffset = null;
+  assert.equal(parseShip24Tracking(t).events[0].event_at, "2026-12-02T10:00:00.000Z", "IN → GE: two zones, read as UTC (never guessed)");
+  t.events = [{ eventId: "y", status: "Old", datetime: "2026-12-02T10:00:00.000Z", location: null, statusMilestone: "in_transit" }];
+  assert.equal(parseShip24Tracking(t).events[0].event_at, "2026-12-02T10:00:00.000Z", "deprecated datetime still read");
 });
 
 test("Ship24: a fresh tracker with no events invents nothing", () => {
@@ -188,6 +273,39 @@ test("timestamps and dates are normalised without guessing", () => {
 });
 
 // ---------------------------------------------------------------- carriers
+test("every listed carrier sends verified Ship24 courier codes (max 3); only a custom courier auto-detects", () => {
+  const expected = {
+    bluedart: ["bluedart", "dhl-global-mail-asia"], dhl_ecommerce: ["dhl-global-mail-asia", "dhl-global-mail", "bluedart"], dtdc: ["dtdc"],
+    delhivery: ["delhivery"], india_post: ["in-post"], dhl: ["dhl-express", "dhl"], fedex: ["fedex"], aramex: ["aramex"], xpressbees: ["xpressbees"],
+    trackon: ["trackon"], professional_courier: ["the-professional-couriers"], other: [],
+  };
+  assert.deepEqual(Object.keys(expected).sort(), [...COURIER_SLUGS].sort());
+  for (const slug of COURIER_SLUGS) {
+    assert.deepEqual(ship24CourierCodes(CARRIERS[slug]), expected[slug], slug);
+    assert.ok(CARRIERS[slug].ship24Codes.length <= 3, slug);
+  }
+});
+
+test("courier-reported route, first-scan wait and the two refresh cooldowns", () => {
+  assert.deepEqual(courierRoute({ origin: "Panaji", destination: null, route_origin: "Goa", route_destination: "Mahendragarh" }),
+    { origin: "Panaji", originFromCourier: false, destination: "Mahendragarh", destinationFromCourier: true });
+  const api = { source: "api" }, manual = { source: "manual" };
+  assert.equal(courierRefreshCooldownSeconds({ status_bucket: "pending_sync", events: [] }), COURIER_PENDING_REFRESH_COOLDOWN_SECONDS);
+  assert.equal(courierRefreshCooldownSeconds({ status_bucket: "pending_sync", events: [manual] }), 15);
+  assert.equal(courierRefreshCooldownSeconds({ status_bucket: "in_transit", events: [api] }), COURIER_REFRESH_COOLDOWN_SECONDS);
+  assert.equal(isAwaitingFirstScan({ tracking_provider: "ship24", last_synced_at: "2026-12-05T08:00:00Z", events: [] }), true);
+  assert.equal(isAwaitingFirstScan({ tracking_provider: "ship24", last_synced_at: "2026-12-05T08:00:00Z", events: [api] }), false);
+  assert.equal(isAwaitingFirstScan({ tracking_provider: "ship24", last_synced_at: null, events: [] }), false);
+  assert.equal(isAwaitingFirstScan({ tracking_provider: "manual", last_synced_at: null, events: [manual] }), false);
+  assert.equal(sharedLocalOffset("IN", "IN"), "+05:30");
+  assert.equal(sharedLocalOffset("IN", null), "+05:30");
+  assert.equal(sharedLocalOffset("IN", "GE"), null);
+  assert.equal(sharedLocalOffset("RU"), null, "multi-zone country is never guessed");
+  assert.equal(sharedLocalOffset(), null);
+  assert.equal(toIsoTimestamp("2026-12-05T11:41:00", "+05:30"), "2026-12-05T06:11:00.000Z");
+  assert.equal(toIsoTimestamp("2026-12-05T11:41:00+01:00", "+05:30"), "2026-12-05T10:41:00.000Z", "an explicit offset always wins");
+});
+
 test("carrier catalog covers every slug and builds official tracking links", () => {
   assert.deepEqual(Object.keys(CARRIERS).sort(), [...COURIER_SLUGS].sort());
   assert.deepEqual(carrierTrackingUrl("dhl", " JD01 46/0 "), { url: "https://www.dhl.com/in-en/home/tracking/tracking-express.html?submit=1&tracking-id=JD01%2046%2F0", prefilled: true });
@@ -219,7 +337,81 @@ test("Ship24 is preferred; register POSTs /trackers/track with the bearer key", 
   assert.equal(r.provider, "ship24");
   assert.equal(calls.length, 1);
   assert.equal(calls[0].headers.Authorization, "Bearer s24");
-  assert.deepEqual(calls[0].body, { trackingNumber: "7890123456", shippingDate: "2026-12-01T00:00:00.000Z" }, "no guessed courierCode");
+  assert.deepEqual(calls[0].body, {
+    trackingNumber: "7890123456", courierCode: ["bluedart", "dhl-global-mail-asia"], shippingDate: "2026-12-01T00:00:00.000Z", originCountryCode: "IN",
+  }, "verified Ship24 codes + India origin for a domestic carrier");
+});
+
+test("Ship24: a custom courier is registered with auto-detect (no codes, no country guess)", async () => {
+  const { fetchImpl, calls } = stubFetch({ "POST /trackers/track": { status: 201, body: { data: { trackings: [ship24Tracking()] } } } });
+  await createCourierRegistry({ SHIP24_API_KEY: "s24" }, fetchImpl).register(shipment({ courier_slug: "other" }));
+  assert.deepEqual(calls[0].body, { trackingNumber: "7890123456", shippingDate: "2026-12-01T00:00:00.000Z" });
+});
+
+test("Ship24 refresh: an empty tracker registered without codes is re-created with them (live scans) and the old one unsubscribed", async () => {
+  const old = "19e69696-aaa9-4d84-81b1-e70fca2a5f49";
+  const { fetchImpl, calls } = stubFetch({
+    [`GET /trackers/${old}/results`]: { body: { data: { trackings: [ship24LiveUnhinted()] } } },
+    "GET /trackers/search/17991319850/results": { body: { data: { trackings: [ship24LiveUnhinted()] } } },
+    "POST /trackers/track": { status: 201, body: { data: { trackings: [ship24LiveBlueDart()] } } },
+    [`PATCH /trackers/${old}`]: { body: { data: { tracker: { trackerId: old, isSubscribed: false } } } },
+  });
+  const r = await createCourierRegistry({ SHIP24_API_KEY: "s24" }, fetchImpl)
+    .refresh(shipment({ tracking_number: "17991319850", tracking_provider: "ship24", external_tracker_id: old }));
+  assert.equal(r.ok, true);
+  assert.equal(r.external_tracker_id, "0ab08a35-dd4f-4797-9b02-fde92ecd8dee");
+  assert.equal(r.status_bucket, "delivered");
+  assert.equal(r.events.length, 14);
+  assert.deepEqual(calls.map((c) => c.method), ["GET", "GET", "POST", "PATCH"]);
+  assert.deepEqual(calls[2].body.courierCode, ["bluedart", "dhl-global-mail-asia"]);
+  assert.equal(calls[2].body.trackingNumber, "17991319850");
+  assert.deepEqual(calls[3].body, { isSubscribed: false });
+});
+
+test("Ship24 refresh: an existing hinted tracker with scans is adopted (no new credit), re-subscribed, old one unsubscribed", async () => {
+  const old = "19e69696-aaa9-4d84-81b1-e70fca2a5f49";
+  const found = ship24LiveBlueDart();
+  found.tracker.isSubscribed = false;
+  const other = ship24LiveBlueDart();
+  other.tracker = { ...other.tracker, trackerId: "foreign", courierCode: ["dtdc"] };
+  const { fetchImpl, calls } = stubFetch({
+    [`GET /trackers/${old}/results`]: { body: { data: { trackings: [ship24LiveUnhinted()] } } },
+    "GET /trackers/search/17991319850/results": { body: { data: { trackings: [other, found, ship24LiveUnhinted()] } } },
+    "PATCH /trackers/0ab08a35-dd4f-4797-9b02-fde92ecd8dee": { body: { data: {} } },
+    [`PATCH /trackers/${old}`]: { body: { data: {} } },
+  });
+  const r = await createCourierRegistry({ SHIP24_API_KEY: "s24" }, fetchImpl)
+    .refresh(shipment({ tracking_number: "17991319850", tracking_provider: "ship24", external_tracker_id: old }));
+  assert.equal(r.external_tracker_id, "0ab08a35-dd4f-4797-9b02-fde92ecd8dee", "a tracker hinted with another courier is never adopted");
+  assert.equal(r.events.length, 14);
+  assert.deepEqual(calls.map((c) => `${c.method} ${c.body ? JSON.stringify(c.body) : ""}`.trim()),
+    ["GET", "GET", 'PATCH {"isSubscribed":true}', 'PATCH {"isSubscribed":false}']);
+  assert.ok(!calls.some((c) => c.method === "POST"), "no new tracker");
+});
+
+test("Ship24 refresh: a tracker already hinted with our codes is only read (no re-registration)", async () => {
+  const hinted = ship24LiveUnhinted();
+  hinted.tracker.courierCode = ["bluedart", "dhl-global-mail-asia"];
+  const { fetchImpl, calls } = stubFetch({ "GET /trackers/t-1/results": { body: { data: { trackings: [hinted] } } } });
+  const r = await createCourierRegistry({ SHIP24_API_KEY: "s24" }, fetchImpl).refresh(shipment({ tracking_provider: "ship24", external_tracker_id: "t-1" }));
+  assert.equal(r.status_bucket, "pending_sync");
+  assert.equal(calls.length, 1);
+  const custom = stubFetch({ "GET /trackers/t-2/results": { body: { data: { trackings: [ship24LiveUnhinted()] } } } });
+  await createCourierRegistry({ SHIP24_API_KEY: "s24" }, custom.fetchImpl).refresh(shipment({ courier_slug: "other", tracking_provider: "ship24", external_tracker_id: "t-2" }));
+  assert.equal(custom.calls.length, 1, "a custom courier has no codes to add");
+});
+
+test("Ship24 refresh: if re-creating the tracker fails, the failure is returned and the old tracker is left alone", async () => {
+  const { fetchImpl, calls } = stubFetch({
+    "GET /trackers/t-3/results": { body: { data: { trackings: [ship24LiveUnhinted()] } } },
+    "GET /trackers/search/7890123456/results": { status: 500, body: null },
+    "POST /trackers/track": { status: 402, body: null },
+  });
+  const r = await createCourierRegistry({ SHIP24_API_KEY: "s24" }, fetchImpl).refresh(shipment({ tracking_provider: "ship24", external_tracker_id: "t-3" }));
+  assert.equal(r.ok, false);
+  assert.equal(r.code, "QUOTA_EXCEEDED");
+  assert.deepEqual(calls.map((c) => c.method), ["GET", "GET", "POST"]);
+  assert.equal(ship24HttpFailure(400, { errors: [{ code: "tracker_conflict", message: "x" }] }).message.includes("dispatch date"), true);
 });
 
 for (const status of [402, 429]) {
@@ -304,6 +496,8 @@ test("sync payload carries provider values and events, and failures carry only t
   const p = toCourierSyncPayload(parseShip24Tracking(ship24Tracking()));
   assert.equal(p.ok, true);
   assert.equal(p.events.length, 3);
+  assert.equal(p.route_origin, "Panaji");
+  assert.equal(p.route_destination, "Tbilisi");
   assert.deepEqual(Object.keys(p.events[0]).sort(), ["code", "event_at", "fingerprint", "location", "raw", "status_bucket", "title"]);
   assert.deepEqual(toCourierSyncPayload({ ok: false, provider: "ship24", code: "NETWORK_ERROR", message: "x", transient: true, quotaExceeded: false }),
     { ok: false, provider: "ship24", error_code: "NETWORK_ERROR", error_message: "x" });

@@ -564,7 +564,7 @@ function DocumentSlot({ item }: { item: Item }) {
   const uploaded = files.length > 0 || item.status === "completed";
   const upload = (batch: File[], previous: string | null = null) => { if (batch.length && canUpload) uploads.start(item, batch, previous); };
   const drop = useFileDrop(upload, { disabled: !canUpload, multiple: true });
-  return <li className={cn(slotCls, "transition-colors duration-150", drop.active && DROP_ACTIVE)} {...drop.handlers}>
+  return <li className={cn(slotCls, "min-w-0 transition-colors duration-150", drop.active && DROP_ACTIVE)} {...drop.handlers}>
     <div className="flex min-w-0 items-center gap-2">
       <p className={cn("min-w-0 flex-1 truncate text-[13px] font-medium", item.status === "not_applicable" ? "text-ink-3" : "text-ink")} title={item.title}>
         {item.title}
@@ -597,39 +597,62 @@ function SlotFile({ file, onReplace }: { file: DmsFile; onReplace?: (file: File)
   </li>;
 }
 
+/** Grid for document-heavy steps (e.g. Stage 01 · Document Collection): one column on mobile, two equal columns from md. */
+export const SLOT_GRID = "grid grid-cols-1 gap-3 md:grid-cols-2";
+/** In the 2-column grid, rows that are not plain document slots span both columns. */
+const FULL_ROW = "md:col-span-2";
+
+/**
+ * Display-only pairing for the 2-column grid (template order is untouched): the two marksheets share the first row,
+ * the next two certificates the second, then the Student Passport opens the ID documents (Passport | Aadhaar,
+ * PAN | Mother's Aadhaar …). Lists without exactly that shape keep their template order.
+ */
+function pairDocumentSlots(rows: Item[]): Item[] {
+  const passport = rows.find(item => item.special_kind === "student_passport");
+  const marksheets = rows.filter(item => item.special_kind === "marksheet");
+  if (!passport || marksheets.length !== 2 || rows.some(item => item.is_folder)) return rows;
+  const rest = rows.filter(item => item !== passport && item.special_kind !== "marksheet");
+  if (rest.length < 2) return rows;
+  return [...marksheets, ...rest.slice(0, 2), passport, ...rest.slice(2)];
+}
+
 /**
  * Step drawer checklist (032): a tight list of document slots. Upload documents use DocumentSlot; special rows
  * (Test Schedule, payment rows, Name Diversion, manual tasks) keep their full controls inside the same frame;
  * sub-folders become a small heading followed by their slots.
  */
-export function CompactChecklist({ items, parent = null }: { items: Item[]; parent?: string | null }) {
+export function CompactChecklist({ items, parent = null, grid = false }: { items: Item[]; parent?: string | null;
+  /** Two-column layout: the caller renders the list as SLOT_GRID; special rows, headings and toggles span both columns. */
+  grid?: boolean }) {
   const { data } = useCockpit();
   const view: ViewOpts = { showTag: false };
-  const rows = items.filter(item => item.parent_item_id === parent).sort(taskOrder);
+  const sorted = items.filter(item => item.parent_item_id === parent).sort(taskOrder);
+  const rows = grid ? pairDocumentSlots(sorted) : sorted;
+  const wide = grid ? FULL_ROW : null;
   const hidden = rows.filter(item => !item.is_folder && item.status === "not_applicable"
     && (item.condition_rule === "none" || data.dmsFiles.some(file => file.dms_item_id === item.id)));
   const slot = (item: Item) => {
-    if (item.special_kind === "name_diversion") return <li key={item.id} className={cn(slotCls, "p-0")}><ul><NameDiversion item={item} view={view} rows={items.filter(child => child.parent_item_id === item.id)} /></ul></li>;
+    if (item.special_kind === "name_diversion") return <li key={item.id} className={cn(slotCls, "p-0", wide)}><ul><NameDiversion item={item} view={view} rows={items.filter(child => child.parent_item_id === item.id)} /></ul></li>;
     if (item.special_kind === "test_schedule" || item.payment_category || item.is_activation_payment || isManualTask(item))
-      return <li key={item.id} className={cn(slotCls, "overflow-hidden p-0")}><ul><ItemRow item={item} view={view} /></ul></li>;
+      return <li key={item.id} className={cn(slotCls, "overflow-hidden p-0", wide)}><ul><ItemRow item={item} view={view} /></ul></li>;
     return <DocumentSlot key={item.id} item={item} />;
   };
   return <>
     {rows.filter(item => item.is_folder || item.status !== "not_applicable").map(item => {
       if (!item.is_folder) return slot(item);
       const tally = progress(items.filter(child => child.parent_item_id === item.id));
-      return <li key={item.id} className="list-none space-y-1.5 pt-1">
+      return <li key={item.id} className={cn("list-none space-y-1.5 pt-1", wide)}>
         <p className="flex items-center gap-2 px-1 text-[12px] font-semibold text-ink-2">
           <span className="min-w-0 flex-1 truncate">{item.title}</span>
           <span className="tabular font-normal text-ink-3">{tally.done}/{tally.count}</span>
         </p>
-        <ul className="space-y-1.5"><CompactChecklist items={items} parent={item.id} /></ul>
+        <ul className={grid ? SLOT_GRID : "space-y-1.5"}><CompactChecklist items={items} parent={item.id} grid={grid} /></ul>
       </li>;
     })}
-    {hidden.length > 0 && <li className="list-none">
+    {hidden.length > 0 && <li className={cn("list-none", wide)}>
       <details>
         <summary className="cursor-pointer list-none px-1 py-1 text-[12px] font-medium text-ink-3 hover:text-ink-2 [&::-webkit-details-marker]:hidden">Show {hidden.length} not applicable</summary>
-        <ul className="mt-1.5 space-y-1.5">{hidden.map(slot)}</ul>
+        <ul className={cn("mt-1.5", grid ? SLOT_GRID : "space-y-1.5")}>{hidden.map(slot)}</ul>
       </details>
     </li>}
   </>;

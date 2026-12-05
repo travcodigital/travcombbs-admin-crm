@@ -14,7 +14,11 @@ export type RegisterInput = {
   destinationCountryCode?: string | null;
 };
 
-export type RefreshInput = { trackingNumber: string; carrier: CarrierInfo; externalTrackerId: string };
+export type RefreshInput = {
+  trackingNumber: string; carrier: CarrierInfo; externalTrackerId: string;
+  /** YYYY-MM-DD; used only if the provider has to re-create a tracker that was registered without courier hints. */
+  dispatchDate?: string | null;
+};
 
 /**
  * A free multi-carrier tracking API. `register` creates (or re-uses) the provider's tracker and returns its current

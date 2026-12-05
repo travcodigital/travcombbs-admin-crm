@@ -121,7 +121,7 @@ export function StudentHeader({ tab, counts }: { tab: CockpitTab; counts: Partia
       </div>
 
       <div className="flex h-12 shrink-0 items-center justify-between gap-4 bg-white px-7">
-        <nav role="tablist" aria-label="Student views" className="flex h-full min-w-0 items-center gap-6 overflow-x-auto">
+        <nav role="tablist" aria-label="Student views" className="flex h-full min-w-0 items-center gap-3.5 overflow-x-auto min-[1440px]:gap-6">
           {COCKPIT_TABS.map((t) => {
             const active = t.value === tab;
             return (

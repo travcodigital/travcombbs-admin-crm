@@ -33,7 +33,9 @@ function exportCsv(rows: RefundRow[]) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function RefundRegister({rows, month}:{rows:(RefundRow & { passport_number: string | null })[]; month:string}) {
+/** `embedded` (Settings → Refunds): the title becomes an h2 under the page's own h1. */
+export function RefundRegister({rows, month, embedded = false}:{rows:(RefundRow & { passport_number: string | null })[]; month:string; embedded?: boolean}) {
+  const Heading = embedded ? "h2" : "h1";
   const router = useRouter();
   const [query,setQuery] = useState("");
   const [country,setCountry] = useState("");
@@ -52,7 +54,7 @@ export function RefundRegister({rows, month}:{rows:(RefundRow & { passport_numbe
   ];
   return <div className="space-y-5">
     <header className="flex flex-wrap justify-between gap-3">
-      <div><h1 className="text-[26px] font-bold tracking-tight">Refunds</h1><p className="mt-1 text-sm text-ink-3">{rows.length} refunded {rows.length === 1 ? "student" : "students"}</p></div>
+      <div><Heading className="text-[26px] font-bold tracking-tight">Refunds</Heading><p className="mt-1 text-sm text-ink-3">{rows.length} refunded {rows.length === 1 ? "student" : "students"}</p></div>
       <div className="flex gap-2"><Button variant="secondary" onClick={() => exportCsv(filtered)}><Download/>Export CSV</Button>
         <Button variant="secondary" disabled={refreshing} onClick={() => start(() => router.refresh())}><RefreshCw className={refreshing ? "animate-spin" : ""}/>Refresh</Button></div>
     </header>

@@ -1,9 +1,7 @@
 "use client";
 
-import { useState, useTransition, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { ArrowRight, CircleCheckBig, Contact, PencilLine, Plus, ShieldCheck, Wallet } from "lucide-react";
-import { toast } from "sonner";
-import { updateStudentAction } from "@/app/actions/workflow";
 import { CopyableChip } from "@/components/ui/copyable-chip";
 import { CurrencyDisplay } from "@/components/ui/currency-display";
 import { categoryLabel, groupOf, isPaymentDocument, isStepLayout, liveSteps, progress, stageLabel, stepItems, stepTotals, visaStages, type Item } from "@/lib/dms";
@@ -39,8 +37,6 @@ const isPaymentRow = (i: Item) => Boolean(i.payment_category) || i.is_activation
 export function OverviewTab() {
   const { data, actions } = useCockpit();
   const { student: s, admissionStages: stages, admissionProgress: ap } = data;
-  const [passportUpdated, setPassportUpdated] = useState(s.passport_updated);
-  const [saving, start] = useTransition();
 
   const current = stages.find((st) => st.status === "in_progress");
   // 031/032 (step layouts): the next step is the first incomplete numbered step (Georgia 1–22 / 1–21, Russia 1–11).
@@ -51,7 +47,8 @@ export function OverviewTab() {
   const totals = stepTotals(data.dmsSteps);
   const nextUnit = next && stepItems(data.dmsItems, next.step_item_id).some((i) => !i.is_folder && i.requires_upload && !i.is_activation_payment) ? "docs" : "tasks";
   const passportStatus = normalizePassportStatus(s.passport_status);
-  // Alternative Number replaced the Guardian field: older records show their guardian phone here (never lost).
+  // Alternative Number replaced the Guardian field (shown in Parents' Contact Details): older records show their
+  // guardian phone there (never lost).
   const altNumber = s.alternate_phone ?? s.guardian_phone;
   const legacyGuardianName = s.guardian_name && s.guardian_phone && s.guardian_phone === altNumber ? s.guardian_name : null;
   const cityState = [s.residential_city ?? s.city, s.residential_state ?? s.state].filter(Boolean).join(", ");
@@ -59,6 +56,7 @@ export function OverviewTab() {
   const parents = [
     { relation: "Father", name: s.father_name, phone: s.father_phone, passport: s.father_passport_no },
     { relation: "Mother", name: s.mother_name, phone: s.mother_phone, passport: s.mother_passport_no },
+    ...(altNumber ? [{ relation: "Alternative", name: legacyGuardianName, phone: altNumber, passport: null }] : []),
     // Legacy only: a guardian phone that differs from the Alternative Number stays visible (read-only).
     ...((s.guardian_phone && s.guardian_phone !== altNumber) || (s.guardian_name && !s.guardian_phone) ? [{ relation: "Guardian", name: s.guardian_name, phone: s.guardian_phone, passport: null }] : []),
   ].filter((p) => p.name || p.phone || p.passport);
@@ -77,19 +75,6 @@ export function OverviewTab() {
   const nextGroup = groupOf(data.paymentPlan, nextCategory?.key);
   const nextName = nextCategory ? categoryLabel(nextCategory) : nextFee?.name ?? "";
   const nextTitle = nextGroup ? `${nextName} · ${nextGroup.label}` : nextName;
-
-  const togglePassport = () => {
-    const next = !passportUpdated;
-    setPassportUpdated(next);
-    start(async () => {
-      const res = await updateStudentAction({ studentId: s.id, passportUpdated: next });
-      if (res.ok) toast.success(`Passport marked ${next ? "updated" : "not updated"}`);
-      else {
-        setPassportUpdated(!next);
-        toast.error(res.error.message);
-      }
-    });
-  };
 
   return (
     <div className="grid grid-cols-1 items-stretch gap-3.5 lg:grid-cols-12">
@@ -115,43 +100,31 @@ export function OverviewTab() {
             </> : null}
           </Field>
           <Field label="Mobile Number">{phoneChip(s.phone, "Mobile number")}</Field>
-          <Field label="Alternative Number">
-            {altNumber ? <span className="flex min-w-0 flex-col items-start gap-0.5">
-              {phoneChip(altNumber, "Alternative number")}
-              {legacyGuardianName ? <span className="truncate text-[11.5px] font-normal text-ink-3" title="Saved earlier as the guardian contact">{legacyGuardianName}</span> : null}
-            </span> : null}
-          </Field>
+          <Field label="City & State"><span className="break-words">{cityState || null}</span></Field>
           <Field label="Nationality">{s.nationality || null}</Field>
           <Field label="Country">{s.residential_country || null}</Field>
         </dl>
 
         <dl className={BLOCK}>
-          <Field label="Passport Details">
-            <div className="flex flex-col items-start gap-1.5">
-              {s.passport_number ? <span className="figure break-all text-sm text-ink">{s.passport_number}</span> : <span className="font-normal text-slate-400">—</span>}
-              <button type="button" disabled={saving} onClick={togglePassport} title={`Passport copy ${passportUpdated ? "updated" : "not updated"} · click to toggle`}
-                className={cn("inline-flex h-[22px] w-fit shrink-0 items-center rounded-full px-2 text-[11.5px] font-medium transition-all duration-200 disabled:opacity-60", passportUpdated ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100" : "bg-amber-50 text-amber-700 hover:bg-amber-100")}>
-                {passportUpdated ? "Updated" : "Not updated"}
-              </button>
-            </div>
-          </Field>
+          <Field label="Passport Details">{s.passport_number ? <span className="figure break-all text-sm text-ink">{s.passport_number}</span> : null}</Field>
           <Field label="Passport Status">
             {passportStatus ? <span className={cn("inline-flex h-[22px] w-fit items-center rounded-full px-2 text-[11.5px] font-semibold", PASSPORT_TONE[passportStatus])}>{PASSPORT_STATUSES[passportStatus]}</span> : null}
           </Field>
-          <Field label="Aadhaar Details">{s.aadhaar_number ? <span className="figure text-sm text-ink">•••• •••• {s.aadhaar_number.slice(-4)}</span> : null}</Field>
-          <Field label="City & State"><span className="break-words">{cityState || null}</span></Field>
+          <Field label="Aadhaar Details" className="sm:col-span-2">{s.aadhaar_number ? <span className="figure text-sm text-ink">•••• •••• {s.aadhaar_number.slice(-4)}</span> : null}</Field>
 
           <div className="col-span-2 border-t border-slate-200/70 pt-3 sm:col-span-4">
             <p className={LABEL}>Parents&apos; Contact Details</p>
             {parents.length ? (
-              <ul className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <ul className={cn("mt-2 grid grid-cols-1 gap-3", parents.length > 3 ? "sm:grid-cols-2 xl:grid-cols-4" : "sm:grid-cols-3")}>
                 {parents.map((p) => (
                   <li key={p.relation} className="flex min-w-0 flex-col gap-1.5 rounded-xl bg-white p-3 ring-1 ring-slate-900/[0.04]">
                     <div className="flex min-w-0 items-center gap-2">
                       <span className="inline-flex h-[18px] shrink-0 items-center rounded-full bg-amber-50 px-1.5 text-[10.5px] font-semibold text-amber-700">{p.relation}</span>
-                      <p className={cn("truncate text-sm font-medium", p.name ? "text-slate-900" : "font-normal text-slate-400")} title={p.name ?? undefined}>{p.name ?? "—"}</p>
+                      {p.relation === "Alternative"
+                        ? <p className={cn("truncate text-sm", p.name ? "font-medium text-slate-900" : "text-ink-3")} title={p.name ? "Saved earlier as the guardian contact" : undefined}>{p.name ?? "Alternative Number"}</p>
+                        : <p className={cn("truncate text-sm font-medium", p.name ? "text-slate-900" : "font-normal text-slate-400")} title={p.name ?? undefined}>{p.name ?? "—"}</p>}
                     </div>
-                    <div className="flex">{phoneChip(p.phone, `${p.relation} phone`) ?? <span className="text-[12px] text-slate-400">No phone</span>}</div>
+                    <div className="flex">{phoneChip(p.phone, p.relation === "Alternative" ? "Alternative number" : `${p.relation} phone`) ?? <span className="text-[12px] text-slate-400">No phone</span>}</div>
                     {p.passport ? <span className="text-[11.5px] text-ink-3" title={`${p.relation}'s passport`}>Passport <span className="figure text-ink-2">{p.passport}</span></span> : null}
                   </li>
                 ))}

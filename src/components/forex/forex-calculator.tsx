@@ -38,7 +38,8 @@ const istStamp = (iso: string | null | undefined) => (iso ? `${formatDateTime(is
 /** "5:35 PM" for today's quotes, "03/12/2026, 05:35 PM" for older ones (daily reference), always IST. */
 const updatedLabel = (iso: string) => (dayKey(iso) === dayKey(new Date()) ? formatTime(iso) : formatShortDateTime(iso));
 
-export function ForexCalculator() {
+/** `embedded` (Settings → Forex Calculator): the title becomes an h2 under the page's own h1. */
+export function ForexCalculator({ embedded = false }: { embedded?: boolean } = {}) {
   const [amountInput, setAmountInput] = useState("1000");
   const [from, setFrom] = useState("USD");
   const [to, setTo] = useState("INR");
@@ -195,7 +196,9 @@ export function ForexCalculator() {
             <ArrowLeftRight className="size-5" />
           </div>
           <div className="min-w-0">
-            <h1 className="text-[20px] font-semibold tracking-tight text-ink">Forex Calculator</h1>
+            {embedded
+              ? <h2 className="text-[20px] font-semibold tracking-tight text-ink">Forex Calculator</h2>
+              : <h1 className="text-[20px] font-semibold tracking-tight text-ink">Forex Calculator</h1>}
             <p className="text-[13px] text-ink-3">Live market reference rates with optional rate markup</p>
           </div>
         </div>

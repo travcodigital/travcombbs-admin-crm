@@ -94,6 +94,9 @@ export function parseSeventeenTrackInfo(item: unknown): ProviderTrackingResult |
     delivered_at: deliveredAt ?? (bucket === "delivered" ? latestAt : null),
     origin_country_code: cleanText(shipper.country, 3),
     destination_country_code: cleanText(recipient.country, 3),
+    // Courier-reported route: first scan location → delivery scan location, else the country codes.
+    route_origin: [...unique].reverse().find((e) => e.location)?.location ?? cleanText(shipper.country, 3),
+    route_destination: (bucket === "delivered" ? unique.find((e) => e.status_bucket === "delivered")?.location : null) ?? cleanText(recipient.country, 3),
     events: unique,
     raw: item,
   };
@@ -194,5 +197,5 @@ export class SeventeenTrackProvider implements CourierProvider {
 export const emptySeventeenTrackResult = (number: string, carrier: number | null): ProviderTrackingResult => ({
   ok: true, provider: "17track", external_tracker_id: seventeenTrackRegistrationId(number, carrier), status_bucket: null,
   provider_status_text: null, provider_status_code: null, latest_location: null, latest_event_at: null, expected_delivery_date: null,
-  delivered_at: null, origin_country_code: null, destination_country_code: null, events: [], raw: null,
+  delivered_at: null, origin_country_code: null, destination_country_code: null, route_origin: null, route_destination: null, events: [], raw: null,
 });

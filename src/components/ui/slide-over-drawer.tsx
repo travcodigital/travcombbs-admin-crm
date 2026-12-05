@@ -36,7 +36,7 @@ export function SlideOverDrawer({
   description?: ReactNode;
   footer?: ReactNode;
   side?: "right" | "left";
-  width?: "sm" | "md" | "kpi" | "form" | "lg";
+  width?: "sm" | "md" | "kpi" | "form" | "lg" | "xl";
   children: ReactNode;
   stickyContent?: ReactNode;
 }) {
@@ -114,6 +114,7 @@ export function SlideOverDrawer({
           width === "kpi" && "max-w-[520px]",
           width === "form" && "max-w-[560px]",
           width === "lg" && "max-w-2xl",
+          width === "xl" && "max-w-4xl",
           open ? "translate-x-0" : side === "right" ? "translate-x-full" : "-translate-x-full",
         )}
       >

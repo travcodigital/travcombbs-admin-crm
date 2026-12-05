@@ -63,6 +63,7 @@ export function createCourierRegistry(env: CourierEnv = process.env as CourierEn
     if (owner && shipment.external_tracker_id) {
       return owner.refresh({
         trackingNumber: shipment.tracking_number, carrier: carrierFor(shipment.courier_slug), externalTrackerId: shipment.external_tracker_id,
+        dispatchDate: shipment.dispatch_date ?? null,
       });
     }
     // Manual parcel, a tracker that was never created, or its provider's key was removed: (re-)register.

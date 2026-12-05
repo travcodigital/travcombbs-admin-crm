@@ -17,7 +17,10 @@ export async function createCourierShipment(input: CreateCourierShipmentInput) {
   return result;
 }
 
-/** 040: refresh live scans (60 s cooldown; reads the existing tracker, no new shipment credit; delivered = not polled). */
+/**
+ * 040/041: refresh live scans (60 s cooldown, 15 s while waiting for the first scan; reads the existing tracker — an
+ * empty tracker registered without courier hints is replaced once, see Ship24Provider.refresh; delivered = not polled).
+ */
 export async function refreshCourierShipment(shipmentId: string) {
   const result = await refreshShipment(shipmentId);
   // A failed sync still stamps last_sync_error on the parcel, so the page is refreshed either way (except cooldown).

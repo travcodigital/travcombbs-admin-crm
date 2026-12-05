@@ -1,9 +1,6 @@
-import { requireStaff } from "@/lib/auth";
-import { ForexCalculator } from "@/components/forex/forex-calculator";
+import { redirect } from "next/navigation";
 
-export const metadata = { title: "Forex Calculator" };
-
-export default async function ForexPage() {
-  await requireStaff();
-  return <ForexCalculator />;
+/** The Forex Calculator now lives under Settings → Forex Calculator; old links land there. */
+export default function ForexPage() {
+  redirect("/settings?tab=forex");
 }

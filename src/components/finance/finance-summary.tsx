@@ -37,7 +37,7 @@ export function FinanceMetrics({ verified, pending, due, refunds, students, curr
         });
         const currencies: CurrencyCode[] = currency === "all" ? ["INR", "USD", ...[...balances.keys()].filter(code => code !== "INR" && code !== "USD")] : [currency];
         return <KpiCard key={title} title={title} scope={scope} rows={rows} tab="payments"
-          secondary={index === 3 ? { href: "/refunds", label: "Open Refunds Register →" } : undefined}
+          secondary={index === 3 ? { href: "/settings?tab=refunds", label: "Open Refunds Register →" } : undefined}
           className={cn("rounded-xl border-line py-4 pl-4 shadow-card", index === 1 && pending.length > 0 && "border-amber-200 bg-amber-50/60")}>
           <span className="flex items-center gap-2 text-[13px] font-bold text-ink">
             <span className={cn("grid size-8 shrink-0 place-items-center rounded-lg bg-indigo-50 text-indigo-700", index === 1 && (pending.length ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-700"))}><Icon size={16} /></span>

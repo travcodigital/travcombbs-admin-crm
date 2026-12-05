@@ -64,7 +64,7 @@ export function MetricRow({ kpis, students, roster }: { kpis: DashboardKpis; stu
         {kpis.stage_four} active in Stage 4
       </MetricCard>
       <MetricCard icon={<Undo2 />} iconClass="bg-rose-50 text-rose-600" title="Refunds" rows={refunded}
-        secondary={{ href: "/refunds", label: "Open full /refunds page →" }}>
+        secondary={{ href: "/settings?tab=refunds", label: "Open Refunds Register →" }}>
         {refunded.length ? (["INR", "USD", "EUR"] as const).filter(c => kpis.refund_totals[c]).map(c => formatCurrency(kpis.refund_totals[c] ?? 0, c)).join(" · ") : "No refunds processed"}
       </MetricCard>
     </div>

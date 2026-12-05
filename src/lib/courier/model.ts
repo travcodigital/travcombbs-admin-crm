@@ -50,6 +50,9 @@ export type ProviderTrackingResult = {
   delivered_at: string | null;
   origin_country_code: string | null;
   destination_country_code: string | null;
+  /** Courier-reported route (first scan / delivery scan location, else the country code); shown when staff left Origin / Destination blank. */
+  route_origin: string | null;
+  route_destination: string | null;
   events: NormalizedCourierEvent[];
   raw: unknown;
 };
@@ -97,6 +100,8 @@ export function toCourierSyncPayload(outcome: ProviderOutcome): Record<string, u
     latest_event_at: outcome.latest_event_at,
     expected_delivery_date: outcome.expected_delivery_date,
     delivered_at: outcome.delivered_at,
+    route_origin: outcome.route_origin,
+    route_destination: outcome.route_destination,
     events: outcome.events.map((e) => ({
       fingerprint: e.fingerprint, status_bucket: e.status_bucket, title: e.title, code: e.code, location: e.location, event_at: e.event_at, raw: e.raw ?? null,
     })),
@@ -148,17 +153,33 @@ const ISO_NO_OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/;
 const ISO_WITH_OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i;
 
 /**
- * Provider timestamp → ISO-8601 (UTC) or null. A time without an offset is read as UTC (never as this machine's local
- * time, so the result does not depend on where the server runs). Anything unparseable is null.
+ * Provider timestamp → ISO-8601 (UTC) or null. A time without an offset is read at `localOffset` (e.g. "+05:30") when
+ * the caller knows the scan's timezone, else as UTC (never as this machine's local time, so the result does not depend
+ * on where the server runs). Anything unparseable is null.
  */
-export function toIsoTimestamp(value: unknown): string | null {
+export function toIsoTimestamp(value: unknown, localOffset: string | null = null): string | null {
   if (typeof value !== "string") return null;
+  const offset = localOffset && /^[+-]\d{2}:\d{2}$/.test(localOffset) ? localOffset : "Z";
   let v = value.trim().replace(" ", "T");
-  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) v = `${v}T00:00:00Z`;
-  else if (ISO_NO_OFFSET.test(v)) v = `${v}Z`;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) v = `${v}T00:00:00${offset}`;
+  else if (ISO_NO_OFFSET.test(v)) v = `${v}${offset}`;
   else if (!ISO_WITH_OFFSET.test(v)) return null;
   const t = Date.parse(v);
   return Number.isNaN(t) ? null : new Date(t).toISOString();
+}
+
+/**
+ * UTC offsets of the single-timezone countries our parcels move within. A provider scan time without an offset is the
+ * courier's local wall-clock time (Ship24 `occurrenceDatetime`, `utcOffset: null`); when every known country of the
+ * parcel shares one of these zones, that is the zone. Multi-zone or unknown → null (read as UTC, never guessed).
+ */
+const SINGLE_ZONE_OFFSETS: Record<string, string> = { IN: "+05:30", GE: "+04:00" };
+export function sharedLocalOffset(...countryCodes: (string | null | undefined)[]): string | null {
+  const known = countryCodes.filter((c): c is string => Boolean(c)).map((c) => c.toUpperCase());
+  if (known.length === 0) return null;
+  const zones = new Set(known.map((c) => SINGLE_ZONE_OFFSETS[c] ?? `?${c}`));
+  const [only] = zones;
+  return zones.size === 1 && !only.startsWith("?") ? only : null;
 }
 
 /** Provider date / datetime → YYYY-MM-DD (the date as the provider wrote it, no timezone shift) or null. */
@@ -189,6 +210,8 @@ export type CourierShipmentDocument = {
 export type CourierEvent = {
   id: string; shipment_id: string; event_fingerprint: string; source: "api" | "manual"; status_bucket: CourierStatusBucket | null;
   event_title: string; event_code: string | null; location: string | null; event_at: string | null; created_by: string | null; created_at: string;
+  /** Manual updates only: the staff note (read as raw_event->>note; absent on freshly returned RPC rows). */
+  note?: string | null;
 };
 export type CourierShipment = {
   id: string; student_id: string; courier_slug: string; courier_name: string; tracking_number: string; dispatch_date: string | null;
@@ -196,6 +219,8 @@ export type CourierShipment = {
   external_tracker_id: string | null; status_bucket: CourierStatusBucket; status_source: CourierStatusSource;
   provider_status_text: string | null; provider_status_code: string | null; latest_location: string | null; latest_event_at: string | null;
   expected_delivery_date: string | null; delivered_at: string | null; last_synced_at: string | null; last_sync_attempt_at: string | null;
+  /** 041: courier-reported route (provider data only; staff-entered origin / destination always win on screen). */
+  route_origin: string | null; route_destination: string | null;
   last_sync_error: string | null; consecutive_failures: number; polling_stopped: boolean;
   created_by: string | null; updated_by: string | null; created_at: string; updated_at: string;
 };
@@ -203,3 +228,21 @@ export type CourierShipmentWithDetails = CourierShipment & { documents: CourierS
 
 /** Seconds between two manual refreshes of one parcel (enforced by begin_courier_refresh). */
 export const COURIER_REFRESH_COOLDOWN_SECONDS = 60;
+/** 041: shorter cooldown while a parcel is still waiting for its first courier scan (async trackers fill in quickly). */
+export const COURIER_PENDING_REFRESH_COOLDOWN_SECONDS = 15;
+/** The cooldown begin_courier_refresh applies to this parcel: 15 s while Pending Sync with no courier scan, else 60 s. */
+export const courierRefreshCooldownSeconds = (s: Pick<CourierShipmentWithDetails, "status_bucket" | "events">): number =>
+  s.status_bucket === "pending_sync" && !s.events.some((e) => e.source === "api")
+    ? COURIER_PENDING_REFRESH_COOLDOWN_SECONDS : COURIER_REFRESH_COOLDOWN_SECONDS;
+
+/** Synced with the provider, but the courier has not published a scan yet (never shown as a successful scan update). */
+export const isAwaitingFirstScan = (s: Pick<CourierShipmentWithDetails, "tracking_provider" | "last_synced_at" | "events">): boolean =>
+  s.tracking_provider !== "manual" && Boolean(s.last_synced_at) && !s.events.some((e) => e.source === "api");
+
+/** Route shown for a parcel: what staff typed, else what the courier reported (flagged so the UI can say so). */
+export function courierRoute(s: Pick<CourierShipment, "origin" | "destination" | "route_origin" | "route_destination">) {
+  return {
+    origin: s.origin ?? s.route_origin ?? null, originFromCourier: !s.origin && Boolean(s.route_origin),
+    destination: s.destination ?? s.route_destination ?? null, destinationFromCourier: !s.destination && Boolean(s.route_destination),
+  };
+}
