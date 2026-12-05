@@ -23,7 +23,7 @@ import { z } from "zod";
 import type { PostgrestError } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import type { AppRole, Database, Json } from "@/types/database";
+import type { AppRole, Database, Json, StudentGeneratedAffidavitRow } from "@/types/database";
 import { PAYMENT_CATEGORY_KEYS, PAYMENT_GROUP_KEYS } from "@/lib/dms";
 import { MAX_SEGMENTS, VISA_ENTRIES, type TravelDocRecord, type TravelDocType } from "@/lib/travel-docs";
 import { NEET_FIELD_KEYS, NEET_FIELD_MAX, type NeetRecord } from "@/lib/neet";
@@ -1342,4 +1342,45 @@ export async function applyCourierWebhookUpdate(update: WebhookUpdate): Promise<
   });
   if (error) return { ok: false, error: mapDbError(error) };
   return ok(Number(data ?? 0));
+}
+
+// ---------------------------------------------------------------------------
+// 042: Student Affidavit Generator. The document is rendered and its files uploaded by src/lib/affidavits/generator.ts
+// (user-scoped storage client, insert-only policy); this records the version (append-only) + activity line.
+// ---------------------------------------------------------------------------
+const affidavitRecordSchema = z.looseObject({
+  id: z.uuid(), student_id: z.uuid(), template_slug: z.string(), affidavit_name: z.string(), version: z.number().int().positive(),
+  docx_storage_path: z.string(), docx_file_size: z.coerce.number(), pdf_storage_path: z.string().nullable(),
+  pdf_file_size: z.coerce.number().nullable(), pdf_status: z.enum(["ready", "unavailable", "failed"]), pdf_error: z.string().nullable(),
+  generated_by: z.string().nullable(), created_at: z.string(), input_snapshot: z.record(z.string(), z.unknown()),
+});
+const parseAffidavitRecord = (data: unknown) => affidavitRecordSchema.parse(data) as unknown as StudentGeneratedAffidavitRow;
+
+export const recordStudentAffidavitInput = z.object({
+  id: z.uuid(),
+  studentId: z.uuid(),
+  templateSlug: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/),
+  affidavitName: z.string().trim().min(1).max(200),
+  inputSnapshot: z.record(z.string(), z.string()),
+  docxPath: z.string().min(1).max(500),
+  docxSize: z.number().int().positive(),
+  pdfPath: z.string().min(1).max(500).nullable(),
+  pdfSize: z.number().int().positive().nullable(),
+  pdfStatus: z.enum(["ready", "unavailable", "failed"]),
+  pdfError: z.string().max(500).nullable(),
+});
+export type RecordStudentAffidavitInput = z.input<typeof recordStudentAffidavitInput>;
+
+/** Records one generated affidavit as the next version for (student, template); never overwrites an earlier one. */
+export async function recordStudentAffidavit(input: RecordStudentAffidavitInput) {
+  return run({
+    operation: "record_student_affidavit", schema: recordStudentAffidavitInput, input, entityType: "student_generated_affidavit",
+    entity: (i) => ({ studentId: i.studentId, entityId: i.id }),
+    execute: (sb, i) => sb.rpc("record_student_affidavit", {
+      p_id: i.id, p_student: i.studentId, p_template_slug: i.templateSlug, p_affidavit_name: i.affidavitName,
+      p_input_snapshot: i.inputSnapshot as Json, p_docx_path: i.docxPath, p_docx_size: i.docxSize,
+      p_pdf_path: i.pdfPath, p_pdf_size: i.pdfSize, p_pdf_status: i.pdfStatus, p_pdf_error: i.pdfError,
+    }),
+    parse: parseAffidavitRecord,
+  });
 }

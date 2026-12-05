@@ -2876,3 +2876,152 @@ ok('040: courier tracking adds no storage paths to purge', !purged040.some(p => 
 ok('040: the other student is untouched', (await db.query('select count(*)::int n from students where id=$1',[other040])).rows[0].n===1);
 await as('exec','select delete_student_permanently($1)',[other040]);
 }
+
+// ---------------------------------------------------------------- 041 Courier tracker recovery
+{
+const sql041 = readSql(laterMigrations.find(name => name.startsWith('041')));
+const snap041 = async () => JSON.stringify((await db.query(`select (select count(*)::int from activity_logs) logs,
+  (select jsonb_agg(to_jsonb(s) order by s.id) from student_courier_shipments s) parcels,
+  (select jsonb_agg(to_jsonb(e) order by e.id) from student_courier_events e) events`)).rows[0]);
+const before041 = await snap041();
+await db.exec(sql041);
+console.log('applied 041');
+await db.exec(sql041);
+ok('041 is idempotent and changes no parcel or event', before041 === await snap041());
+
+const s041 = (await as('exec',"insert into students(first_name,university_id,state) values('Courier 041',$1,'Goa') returning id",[uni]))[0].id;
+const create = (s) => as('exec','select create_courier_shipment($1,$2::jsonb,$3::jsonb) r',[s041, JSON.stringify(s), JSON.stringify([{ document_name:'Originals', is_custom:true }])]).then(r => r[0].r);
+const base = { courier_slug:'bluedart', courier_name:'Blue Dart', tracking_number:'17991319850', tracking_provider:'manual' };
+const q1 = await create(base);
+ok('041: DHL eCommerce is a valid courier', (await create({ ...base, courier_slug:'dhl_ecommerce', courier_name:'DHL eCommerce' })).courier_slug==='dhl_ecommerce');
+await expectErr('041: an unknown courier is still refused','exec','select create_courier_shipment($1,$2::jsonb,$3::jsonb)',[s041,JSON.stringify({...base,courier_slug:'pigeon',tracking_number:'AB999'}),JSON.stringify([{document_name:'X',is_custom:true}])],'VALIDATION_FAILED');
+await expectErr('041: fn_courier_slugs is internal','exec','select fn_courier_slugs()',[],'permission denied');
+
+// Cooldown: 15 s while waiting for the first courier scan.
+const begin = id => as('exec','select begin_courier_refresh($1) r',[id]).then(r => r[0].r);
+const attemptAgo = (id, s) => db.query(`update student_courier_shipments set last_sync_attempt_at=now()-make_interval(secs => $2) where id=$1`,[id, s]);
+ok('041: first refresh proceeds', (await begin(q1.id)).proceed===true);
+await expectErr('041: a pending parcel still has a short cooldown','exec','select begin_courier_refresh($1)',[q1.id],'COOLDOWN');
+await attemptAgo(q1.id, 16);
+ok('041: a pending parcel can be refreshed again after 15 s', (await begin(q1.id)).proceed===true);
+
+// A tracker registered without hints and with no scans: an empty sync keeps the parcel Pending Sync…
+const sync = (id, result) => as('exec','select record_courier_sync($1,$2::jsonb) r',[id, JSON.stringify(result)]).then(r => r[0].r);
+const res = (extra) => ({ ok:true, provider:'ship24', external_tracker_id:'old-trk', status_bucket:'pending_sync', provider_status_text:null, provider_status_code:null,
+  latest_location:null, latest_event_at:null, expected_delivery_date:null, delivered_at:null, route_origin:null, route_destination:null, events:[], raw:null, ...extra });
+let r = await sync(q1.id, res({}));
+ok('041: an empty sync stays Pending Sync with the first tracker id', r.shipment.status_bucket==='pending_sync' && r.shipment.external_tracker_id==='old-trk' && r.shipment.status_source==='none');
+// …and the re-created (hinted) tracker is adopted together with its real scans and the courier-reported route.
+const ev = (id, bucket, title, at, loc) => ({ fingerprint:`ship24:id:${id}`, status_bucket:bucket, title, code:null, location:loc, event_at:at, raw:{} });
+r = await sync(q1.id, res({ external_tracker_id:'new-trk', status_bucket:'delivered', provider_status_text:'Shipment Delivered', provider_status_code:'delivery_delivered',
+  latest_location:'Mahendragarh', latest_event_at:'2026-12-05T06:11:00Z', delivered_at:'2026-12-05T06:11:00Z', route_origin:'Goa', route_destination:'Mahendragarh',
+  events:[ev('a','in_transit','Shipment Picked Up','2026-12-02T13:11:00Z','Goa'), ev('b','delivered','Shipment Delivered','2026-12-05T06:11:00Z','Mahendragarh')] }));
+ok('041: a parcel with no courier scans adopts the re-created tracker', r.shipment.external_tracker_id==='new-trk' && r.inserted_events===2
+  && r.shipment.status_bucket==='delivered' && r.shipment.polling_stopped===true);
+ok('041: the courier-reported route is stored; staff origin / destination untouched', r.shipment.route_origin==='Goa' && r.shipment.route_destination==='Mahendragarh'
+  && r.shipment.origin===null && r.shipment.destination===null);
+r = await sync(q1.id, res({ external_tracker_id:'third-trk', route_origin:null, route_destination:null }));
+ok('041: once real scans exist the tracker id and route are kept', r.shipment.external_tracker_id==='new-trk' && r.shipment.route_origin==='Goa' && r.shipment.status_bucket==='delivered');
+
+// A parcel with real scans keeps the 60 s cooldown.
+const q2 = await create({ ...base, tracking_number:'AB1000' });
+await sync(q2.id, res({ external_tracker_id:'t2', status_bucket:'in_transit', events:[ev('c','in_transit','Arrived','2026-12-02T10:00:00Z','Delhi')] }));
+await attemptAgo(q2.id, 20);
+await expectErr('041: a parcel with courier scans keeps the 60 s cooldown','exec','select begin_courier_refresh($1)',[q2.id],'COOLDOWN');
+await attemptAgo(q2.id, 61);
+ok('041: …and refreshes after 60 s', (await begin(q2.id)).proceed===true);
+await as('exec','select delete_student_permanently($1)',[s041]);
+}
+
+// ---------------------------------------------------------------- 042 Student Affidavit Generator (versioned, append-only)
+{
+const sql042 = readSql(laterMigrations.find(name => name.startsWith('042')));
+const snap042 = async () => JSON.stringify((await db.query(`select (select count(*)::int from activity_logs) logs,
+  (select jsonb_agg(to_jsonb(s) order by s.id) from students s) students,
+  (select jsonb_agg(to_jsonb(f) order by f.id) from student_dms_files f) files,
+  (select jsonb_agg(to_jsonb(r) order by r.id) from student_neet_records r) neet`)).rows[0]);
+const before042 = await snap042();
+await db.exec(sql042);
+console.log('applied 042');
+ok('042: zero data loss (students, DMS files, NEET records and activity unchanged)', before042 === await snap042());
+await db.exec(sql042);
+ok('042 is idempotent (second run changes nothing)', before042 === await snap042());
+const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const mimes = (await db.query("select allowed_mime_types m from storage.buckets where id='student-documents'")).rows[0].m;
+ok('042: the private bucket accepts DOCX once and keeps its other types', mimes.filter(m => m===DOCX).length===1
+  && ['application/pdf','image/jpeg','image/png','image/webp'].every(m => mimes.includes(m)));
+
+const sA = (await as('exec',"insert into students(first_name,university_id,state) values('Affidavit A',$1,'Goa') returning id",[uni]))[0].id;
+const sB = (await as('exec',"insert into students(first_name,university_id,state) values('Affidavit B',$1,'Goa') returning id",[uni]))[0].id;
+const folder = (s, id) => `affidavits/${s}/${id}/`;
+const put = (user, name) => as(user,"insert into storage.objects(bucket_id,name) values('student-documents',$1)",[name]);
+const record = (user, { id, student, slug='financial-sponsorship', snapshot={ student_name:'Affidavit A' }, docx, docxSize=24000, pdf=null, pdfSize=null, status='unavailable', error=null }) =>
+  as(user,'select record_student_affidavit($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10,$11) r',
+    [id, student, slug, 'Affidavit of Financial Support', JSON.stringify(snapshot), docx, docxSize, pdf, pdfSize, status, error]).then(r => r[0].r);
+const fresh = async (student, withPdf = true, user = 'exec') => {
+  const id = crypto.randomUUID();
+  const docx = folder(student, id) + 'financial-sponsorship.docx', pdf = folder(student, id) + 'financial-sponsorship.pdf';
+  await put(user, docx); if (withPdf) await put(user, pdf);
+  return { id, docx, pdf };
+};
+
+// Storage: insert-only affidavits/<student>/<new id>/<file>.docx|pdf.
+const f1 = await fresh(sA);
+ok('042: any signed-in user can upload generated files to affidavits/<student>/<id>/', (await as('fin','select count(*)::int n from storage.objects where name in ($1,$2)',[f1.docx, f1.pdf]))[0].n===2);
+await expectErr('042: an unknown student folder is refused','exec',"insert into storage.objects(bucket_id,name) values('student-documents',$1)",[`affidavits/${crypto.randomUUID()}/${crypto.randomUUID()}/a.docx`],'row-level security');
+await expectErr('042: a non-uuid affidavit folder is refused','exec',"insert into storage.objects(bucket_id,name) values('student-documents',$1)",[`affidavits/${sA}/latest/a.docx`],'row-level security');
+await expectErr('042: other file types are refused','exec',"insert into storage.objects(bucket_id,name) values('student-documents',$1)",[folder(sA, crypto.randomUUID())+'a.exe'],'row-level security');
+await expectErr('042: nested folders are refused','exec',"insert into storage.objects(bucket_id,name) values('student-documents',$1)",[folder(sA, crypto.randomUUID())+'x/a.pdf'],'row-level security');
+await expectErr('042: anon cannot upload','anon',"insert into storage.objects(bucket_id,name) values('student-documents',$1)",[folder(sA, crypto.randomUUID())+'a.pdf'],'permission denied');
+
+// Guardrails.
+await expectErr('042: the DOCX must be uploaded first','exec','select record_student_affidavit($1,$2,$3,$4,$5::jsonb,$6,$7)',
+  [crypto.randomUUID(), sA, 'financial-sponsorship', 'X', '{}', folder(sA, crypto.randomUUID())+'a.docx', 100],'VALIDATION_FAILED');
+{ const id = crypto.randomUUID();
+  await expectErr('042: a missing DOCX object is refused','exec','select record_student_affidavit($1,$2,$3,$4,$5::jsonb,$6,$7)',[id, sA, 'financial-sponsorship', 'X', '{}', folder(sA, id)+'a.docx', 100],'FILE_REQUIRED'); }
+await expectErr('042: a path in another student\'s folder is refused (isolation)','exec','select record_student_affidavit($1,$2,$3,$4,$5::jsonb,$6,$7)',[f1.id, sB, 'financial-sponsorship', 'X', '{}', f1.docx, 100],'VALIDATION_FAILED');
+await expectErr('042: ready needs a PDF','exec','select record_student_affidavit($1,$2,$3,$4,$5::jsonb,$6,$7,null,null,$8)',[f1.id, sA, 'financial-sponsorship', 'X', '{}', f1.docx, 100, 'ready'],'VALIDATION_FAILED');
+await expectErr('042: a PDF cannot be attached unless ready','exec','select record_student_affidavit($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10)',[f1.id, sA, 'financial-sponsorship', 'X', '{}', f1.docx, 100, f1.pdf, 50, 'failed'],'VALIDATION_FAILED');
+await expectErr('042: unknown PDF status is refused','exec','select record_student_affidavit($1,$2,$3,$4,$5::jsonb,$6,$7,null,null,$8)',[f1.id, sA, 'financial-sponsorship', 'X', '{}', f1.docx, 100, 'maybe'],'VALIDATION_FAILED');
+await expectErr('042: the snapshot must be an object','exec','select record_student_affidavit($1,$2,$3,$4,$5::jsonb,$6,$7)',[f1.id, sA, 'financial-sponsorship', 'X', '[]', f1.docx, 100],'VALIDATION_FAILED');
+await expectErr('042: a bad template slug is refused','exec','select record_student_affidavit($1,$2,$3,$4,$5::jsonb,$6,$7)',[f1.id, sA, 'Financial Sponsorship', 'X', '{}', f1.docx, 100],'VALIDATION_FAILED');
+await expectErr('042: a missing student is refused','exec','select record_student_affidavit($1,$2,$3,$4,$5::jsonb,$6,$7)',[f1.id, crypto.randomUUID(), 'financial-sponsorship', 'X', '{}', f1.docx, 100],'NOT_FOUND');
+await expectErr('042: anon cannot record','anon','select record_student_affidavit($1,$2,$3,$4,$5::jsonb,$6,$7)',[f1.id, sA, 'financial-sponsorship', 'X', '{}', f1.docx, 100],'permission denied');
+
+// Versioning: regenerating creates version + 1 and never overwrites the earlier version.
+const v1 = await record('exec', { id: f1.id, student: sA, docx: f1.docx, pdf: f1.pdf, pdfSize: 9000, status: 'ready', snapshot: { student_name:'Affidavit A', sponsor_aadhaar_number:'1234 5678 9012' } });
+ok('042: first generation is version 1 with its PDF', v1.version===1 && v1.pdf_status==='ready' && v1.pdf_storage_path===f1.pdf && v1.generated_by===U.exec && v1.pdf_error===null);
+const v1Row = JSON.stringify((await db.query('select * from student_generated_affidavits where id=$1',[v1.id])).rows[0]);
+const f2 = await fresh(sA, false, 'mgr');
+const v2 = await record('mgr', { id: f2.id, student: sA, docx: f2.docx, status: 'unavailable', error: 'No PDF converter is configured.', snapshot: { student_name:'Affidavit A (edited)' } });
+ok('042: regenerating creates version 2 (PDF unavailable keeps its reason)', v2.version===2 && v2.pdf_status==='unavailable' && v2.pdf_storage_path===null && v2.pdf_error==='No PDF converter is configured.');
+ok('042: version 1 is unchanged after regenerating', v1Row === JSON.stringify((await db.query('select * from student_generated_affidavits where id=$1',[v1.id])).rows[0]));
+const f3 = await fresh(sA, false);
+const other = await record('exec', { id: f3.id, student: sA, slug: 'undertaking', docx: f3.docx });
+ok('042: versions count per template', other.version===1);
+const fb = await fresh(sB, false);
+const b1 = await record('exec', { id: fb.id, student: sB, docx: fb.docx, snapshot: { student_name:'Affidavit B' } });
+ok('042: versions count per student (isolation)', b1.version===1 && b1.student_id===sB);
+await expectErr('042: the same affidavit id cannot be recorded twice','exec','select record_student_affidavit($1,$2,$3,$4,$5::jsonb,$6,$7)',[f1.id, sA, 'financial-sponsorship', 'X', '{}', f1.docx, 100],'DUPLICATE');
+await expectErr('042: a recorded version\'s folder cannot receive new files','exec',"insert into storage.objects(bucket_id,name) values('student-documents',$1)",[folder(sA, v1.id)+'financial-sponsorship-2.docx'],'row-level security');
+const acts = (await db.query("select details from activity_logs where student_id=$1 and action='affidavit.generated' order by created_at, id",[sA])).rows;
+ok('042: every generation is logged in activity without the entered values', acts.length===3 && acts[0].details.version===1 && acts[1].details.version===2
+  && !JSON.stringify(acts).includes('1234 5678 9012'));
+
+// RLS: every signed-in user reads; no direct writes; rows immutable.
+ok('042: every signed-in user reads the history', (await as('fin','select count(*)::int n from student_generated_affidavits where student_id=$1',[sA]))[0].n===3);
+await expectErr('042: anon cannot read affidavits','anon','select * from student_generated_affidavits',[],'permission denied');
+await expectErr('042: clients cannot insert directly','exec',"insert into student_generated_affidavits(student_id,template_slug,affidavit_name,version,docx_storage_path,docx_file_size,pdf_status) values($1,'x','x',9,'p',1,'unavailable')",[sA],'permission denied');
+await expectErr('042: clients cannot update','exec',"update student_generated_affidavits set version=9 where student_id=$1",[sA],'permission denied');
+await expectErr('042: clients cannot delete','exec','delete from student_generated_affidavits where student_id=$1',[sA],'permission denied');
+try { await db.query("update student_generated_affidavits set affidavit_name='x' where id=$1",[v1.id]); ok('042: rows are immutable (owner update refused)', false); }
+catch (e) { ok('042: rows are immutable (owner update refused)', e.hint==='IMMUTABLE'); }
+ok('042: no student profile column was written', (await db.query('select first_name from students where id=$1',[sA])).rows[0].first_name==='Affidavit A');
+
+// Permanent deletion returns every DOCX + PDF and removes the rows; the other student is untouched.
+const purged042 = (await as('exec','select delete_student_permanently($1) p',[sA]))[0].p;
+ok('042: delete_student_permanently returns every generated DOCX and PDF', [f1.docx, f1.pdf, f2.docx, f3.docx].every(p => purged042.includes('student-documents/'+p)));
+ok('042: deleting the student removes its affidavit rows', (await db.query('select count(*)::int n from student_generated_affidavits where student_id=$1',[sA])).rows[0].n===0);
+ok('042: the other student\'s affidavit is untouched', (await db.query('select count(*)::int n from student_generated_affidavits where student_id=$1',[sB])).rows[0].n===1);
+await as('exec','select delete_student_permanently($1)',[sB]);
+}
