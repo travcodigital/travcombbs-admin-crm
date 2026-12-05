@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useTransition, type DragEvent } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { FileUp, GraduationCap, IdCard, LoaderCircle, Paperclip, Phone, Trash2, TriangleAlert, UserRound } from "lucide-react";
 import { toast } from "sonner";
@@ -23,6 +23,7 @@ import { Modal } from "@/components/ui/modal";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { SlideOverDrawer } from "@/components/ui/slide-over-drawer";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { useFileDrop } from "@/components/ui/use-file-drop";
 import { cn, dayKey, formatDate, formatTime, isoToIndian } from "@/lib/utils";
 import { INTERVIEW_KIND_LABEL } from "@/components/dashboard/shared";
 import { FormCard, LocationFields, MinorBadge, NeetToggle, ParentContactFields } from "@/components/students/student-fields";
@@ -365,7 +366,6 @@ export function PaymentEntryDrawer({ fee, open, today, pendingSum, onClose, pick
   const [paidOn, setPaidOn] = useState(today);
   const [notes, setNotes] = useState("");
   const [file, setFile] = useState<File | null>(null);
-  const [drag, setDrag] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [stage, setStage] = useState<string | null>(null);
   const [pending, start] = useTransition();
@@ -388,6 +388,7 @@ export function PaymentEntryDrawer({ fee, open, today, pendingSum, onClose, pick
     setError(null);
     setFile(f);
   };
+  const drop = useFileDrop((files) => pick(files[0]), { disabled: pending });
 
   const submit = () =>
     start(async () => {
@@ -485,17 +486,8 @@ export function PaymentEntryDrawer({ fee, open, today, pendingSum, onClose, pick
             <button
               type="button"
               onClick={() => input.current?.click()}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDrag(true);
-              }}
-              onDragLeave={() => setDrag(false)}
-              onDrop={(e: DragEvent) => {
-                e.preventDefault();
-                setDrag(false);
-                pick(e.dataTransfer.files?.[0]);
-              }}
-              className={cn("flex w-full flex-col items-center gap-1 rounded-lg border border-dashed px-4 py-5 text-center transition-colors", drag ? "border-accent bg-accent-tint" : "border-line-strong hover:bg-hover")}
+              {...drop.handlers}
+              className={cn("flex w-full flex-col items-center gap-1 rounded-lg border border-dashed px-4 py-5 text-center transition-colors", drop.active ? "border-accent bg-accent-tint" : "border-line-strong hover:bg-hover")}
             >
               {file ? (
                 <>

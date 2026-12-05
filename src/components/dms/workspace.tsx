@@ -23,6 +23,8 @@ import { ACCEPT_ATTR, formatBytes, validateFile } from "@/lib/uploads";
 import { documentFile, dmsPath, prepareFile, putObject, registerObject, UploadError } from "@/lib/dms-upload";
 import { mergeFiles, UploadQueue, useUploads } from "./upload-manager";
 import { cn, formatDateTime, formatShortDateTime } from "@/lib/utils";
+import { DROP_ACTIVE, useFileDrop, type FileDropHandlers } from "@/components/ui/use-file-drop";
+import { dmsFileDownloadName } from "@/lib/dms-download-name";
 
 // ---------------------------------------------------------------- shared look (matches Overview)
 const softBtn = "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full bg-slate-50 px-3 text-[12.5px] font-medium text-ink-2 ring-1 ring-slate-900/[0.05] transition-colors duration-150 hover:bg-slate-100 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:size-3.5";
@@ -47,8 +49,9 @@ function Tag({ children, className }: { children: ReactNode; className?: string 
 }
 
 /** One task row: icon tile · step + title + quiet meta · status + actions. Details render below without extra boxes. */
-function Row({ icon, tone, title, meta, children, details, muted }: { icon: ReactNode; tone: IconTone; title: ReactNode; meta?: ReactNode; children?: ReactNode; details?: ReactNode; muted?: boolean; step?: Item }) {
-  return <li className="list-none">
+function Row({ icon, tone, title, meta, children, details, muted, drop }: { icon: ReactNode; tone: IconTone; title: ReactNode; meta?: ReactNode; children?: ReactNode; details?: ReactNode; muted?: boolean; step?: Item;
+  /** Drop files anywhere on the row (useFileDrop); the row looks the same at rest. */ drop?: { handlers: FileDropHandlers; active: boolean } }) {
+  return <li className={cn("list-none transition-colors duration-150", drop?.active && DROP_ACTIVE)} {...drop?.handlers}>
     <div className="flex min-h-[60px] flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 transition-colors duration-150 hover:bg-slate-50/60">
       <RowIcon tone={tone}>{icon}</RowIcon>
       <div className="min-w-40 flex-1">
@@ -71,11 +74,13 @@ export function FileChip({ file, replace }: { file: DmsFile; replace?: (file: Fi
   const { staffName, data } = useCockpit();
   const linked = file.payment_id ? data.payments.find(payment => payment.id === file.payment_id) : null;
   const [preview, setPreview] = useState("");
+  const drop = useFileDrop(files => replace?.(files[0]), { disabled: !replace });
   async function open(download: boolean) {
-    const url = await openStoredFile("student-documents", file.storage_path, download, file.file_name);
+    const name = download ? dmsFileDownloadName({ studentName: data.student.full_name, ...data }, file) : file.file_name;
+    const url = await openStoredFile("student-documents", file.storage_path, download, name);
     if (url && !download) setPreview(url);
   }
-  return <div className="flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-2 text-[12px] ring-1 ring-slate-900/[0.05]">
+  return <div {...(replace ? drop.handlers : {})} className={cn("flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-2 text-[12px] ring-1 ring-slate-900/[0.05] transition-colors duration-150", drop.active && DROP_ACTIVE)}>
     <FileText size={15} className="shrink-0 text-blue-500" />
     <div className="min-w-32 flex-1 break-all">
       <p className="font-medium text-ink">{file.file_name}</p>
@@ -300,8 +305,12 @@ export function OperationalRow({ item, view, onRemove }: { item: Item; view: Vie
     setExpanded(true);
     uploads.start(item, batch, previous);
   }
+  // Same queue as the Upload input (it accepts more files while uploading); off when uploads are not allowed.
+  const rowDrop = useFileDrop(upload, { disabled: !canUpload || busy, multiple: true });
+  const boxDrop = useFileDrop(upload, { disabled: !canUpload || busy, multiple: true });
 
   return <Row icon={item.status === "completed" ? <CircleCheckBig /> : paymentDoc ? <Wallet /> : <FileText />} tone={iconTone} title={item.title} muted={item.status === "not_applicable"}
+    drop={canUpload ? rowDrop : undefined}
     meta={<>
       {tagFor(item, view)}
       {paymentDoc && <Tag className="bg-emerald-50 text-emerald-700">Payment doc</Tag>}
@@ -316,8 +325,8 @@ export function OperationalRow({ item, view, onRemove }: { item: Item; view: Vie
       {expanded && <fieldset disabled={busy || readOnly} className="mx-4 mb-3 ml-[60px] space-y-3 rounded-xl bg-slate-50/80 p-4 text-[12px]">
         <label className="block"><span className="micro-label">Remarks</span><Textarea className="mt-1 min-h-16 bg-white text-[13px]" value={notes} onChange={event => setNotes(event.target.value)} maxLength={10000} /></label>
         {!readOnly && notes !== (item.remarks ?? "") && <button type="button" className={softBtn} onClick={() => save({ remarks: notes || null })}>Save remarks</button>}
-        {canUpload && <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-white p-3.5 font-medium text-ink-2 transition-colors duration-150 hover:border-blue-400 hover:text-blue-600 focus-within:ring-2 focus-within:ring-blue-500/30"
-          onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); upload(Array.from(event.dataTransfer.files)); }}>
+        {canUpload && <label className={cn("flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-white p-3.5 font-medium text-ink-2 transition-colors duration-150 hover:border-blue-400 hover:text-blue-600 focus-within:ring-2 focus-within:ring-blue-500/30", boxDrop.active && DROP_ACTIVE)}
+          {...boxDrop.handlers}>
           <Upload size={15} />{uploading ? "Uploading… drop more files to queue them" : "Drop files or choose files"}
           <input className="sr-only" type="file" multiple accept={ACCEPT_ATTR} onChange={event => { upload(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
         </label>}
@@ -383,7 +392,6 @@ export function MarksheetApostille({ slot }: { slot: VisaApostille }) {
   const [expanded, setExpanded] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState("");
-  const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const item = data.dmsItems.find(item => item.id === slot.item_id);
@@ -407,7 +415,6 @@ export function MarksheetApostille({ slot }: { slot: VisaApostille }) {
     setOpen(false);
     setFile(null);
     setError("");
-    setDragging(false);
   }, [busy]);
   function selectFile(next: File | undefined) {
     if (!next || busy) return;
@@ -415,11 +422,16 @@ export function MarksheetApostille({ slot }: { slot: VisaApostille }) {
     setError(invalid ?? "");
     setFile(invalid ? null : next);
   }
+  const modalDrop = useFileDrop(files => selectFile(files[0]), { disabled: busy });
+  // Dropping on the row = choosing the file for "Add apostille": the same dialog opens with it selected.
+  const canAdd = !completed && hasOriginal && editable;
+  const rowDrop = useFileDrop(files => { selectFile(files[0]); setOpen(true); }, { disabled: !canAdd || busy || open });
 
   if (!item) return <Row icon={<Stamp />} tone="slate" title={slot.title} meta={<span>The Onboarding record is missing. Add it in Stage 01 to attach an apostilled copy (optional).</span>}>
     <Pill tone="amber" label="Pending" />
   </Row>;
   return <Row icon={completed ? <CircleCheckBig /> : <Stamp />} tone={completed ? "emerald" : "violet"} title={item.title}
+    drop={canAdd ? rowDrop : undefined}
     meta={<><Tag>Apostille</Tag><span>Optional</span>{dot}<span>{hasOriginal ? "Original from Onboarding" : "Upload the original in Stage 01 first"}</span></>}
     details={<>
       {expanded && <div className="mx-4 mb-3 ml-[60px] space-y-2 rounded-xl bg-slate-50/80 p-4">
@@ -436,11 +448,9 @@ export function MarksheetApostille({ slot }: { slot: VisaApostille }) {
         }}>
           <button type="button" disabled={busy}
             onClick={() => input.current?.click()}
-            onDragOver={event => { event.preventDefault(); if (!busy) setDragging(true); }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={event => { event.preventDefault(); setDragging(false); selectFile(event.dataTransfer.files[0]); }}
+            {...modalDrop.handlers}
             className={cn("flex w-full flex-col items-center gap-2 rounded-xl border border-dashed p-6 text-center transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 disabled:opacity-60",
-              dragging ? "border-indigo-500 bg-indigo-100" : "border-indigo-200 bg-indigo-50/50 hover:border-indigo-400 hover:bg-indigo-50")}>
+              modalDrop.active ? "border-indigo-500 bg-indigo-100" : "border-indigo-200 bg-indigo-50/50 hover:border-indigo-400 hover:bg-indigo-50")}>
             <Upload size={20} className="pointer-events-none text-indigo-600" />
             <span className="pointer-events-none text-sm font-medium">Drop the apostilled marksheet here</span>
             <span className="pointer-events-none text-xs text-ink-3">PDF, JPG, PNG or WebP · up to 15 MB</span>
@@ -553,7 +563,8 @@ function DocumentSlot({ item }: { item: Item }) {
   const canUpload = item.status !== "not_applicable";
   const uploaded = files.length > 0 || item.status === "completed";
   const upload = (batch: File[], previous: string | null = null) => { if (batch.length && canUpload) uploads.start(item, batch, previous); };
-  return <li className={slotCls} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); upload(Array.from(event.dataTransfer.files)); }}>
+  const drop = useFileDrop(upload, { disabled: !canUpload, multiple: true });
+  return <li className={cn(slotCls, "transition-colors duration-150", drop.active && DROP_ACTIVE)} {...drop.handlers}>
     <div className="flex min-w-0 items-center gap-2">
       <p className={cn("min-w-0 flex-1 truncate text-[13px] font-medium", item.status === "not_applicable" ? "text-ink-3" : "text-ink")} title={item.title}>
         {item.title}
@@ -568,15 +579,21 @@ function DocumentSlot({ item }: { item: Item }) {
       </label>}
     </div>
     {files.length > 0 && <ul className="mt-1.5 space-y-1">
-      {files.map(file => <li key={file.id} className="flex min-w-0 items-center gap-2">
-        <span className="min-w-0 flex-1"><FileLink file={file} /></span>
-        {canUpload && <label className="shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 text-[11.5px] font-medium text-ink-3 hover:bg-slate-100 hover:text-ink focus-within:ring-2 focus-within:ring-blue-500/30">
-          Replace<input aria-label={`Replace ${file.file_name}`} className="sr-only" type="file" accept={ACCEPT_ATTR}
-            onChange={event => { const next = event.target.files?.[0]; if (next) upload([next], file.id); event.target.value = ""; }} />
-        </label>}
-      </li>)}
+      {files.map(file => <SlotFile key={file.id} file={file} onReplace={canUpload ? next => upload([next], file.id) : undefined} />)}
     </ul>}
     <UploadQueue itemId={item.id} className="mt-2" />
+  </li>;
+}
+
+/** A current file under a DocumentSlot: preview link + Replace; dropping a file on this line replaces it. */
+function SlotFile({ file, onReplace }: { file: DmsFile; onReplace?: (file: File) => void }) {
+  const drop = useFileDrop(files => onReplace?.(files[0]), { disabled: !onReplace });
+  return <li {...(onReplace ? drop.handlers : {})} className={cn("flex min-w-0 items-center gap-2 rounded-md transition-colors duration-150", drop.active && DROP_ACTIVE)}>
+    <span className="min-w-0 flex-1"><FileLink file={file} /></span>
+    {onReplace && <label className="shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 text-[11.5px] font-medium text-ink-3 hover:bg-slate-100 hover:text-ink focus-within:ring-2 focus-within:ring-blue-500/30">
+      Replace<input aria-label={`Replace ${file.file_name}`} className="sr-only" type="file" accept={ACCEPT_ATTR}
+        onChange={event => { const next = event.target.files?.[0]; if (next) onReplace(next); event.target.value = ""; }} />
+    </label>}
   </li>;
 }
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { Fragment, startTransition, useEffect, useId, useRef, useState, useTransition, type ChangeEvent, type ComponentProps, type DragEvent, type ReactNode } from "react";
+import { Fragment, startTransition, useEffect, useId, useRef, useState, useTransition, type ChangeEvent, type ComponentProps, type ReactNode } from "react";
 import {
   AlertTriangle, Check, ChevronRight, Clock, Eye, FileUp, LoaderCircle, PencilLine, Plane, Plus,
   RotateCcw, ScanText, Stamp, Trash2, UploadCloud, X,
@@ -23,6 +23,7 @@ import { IndianDateInput, IndianDateTimeInput } from "@/components/ui/indian-dat
 import { Modal } from "@/components/ui/modal";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { openStoredFile } from "@/components/dms/file-actions";
+import { useFileDrop } from "@/components/ui/use-file-drop";
 import { relativeTime, useCockpit } from "./context";
 import { BentoCard } from "./primitives";
 
@@ -86,7 +87,6 @@ export function useTravelDoc<T extends TravelDocType>(docType: T, initial: Trave
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [preview, setPreview] = useState("");
-  const [dragging, setDragging] = useState(false);
   const controller = useRef<AbortController | null>(null);
   const doneTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const startToastId = useId();
@@ -185,16 +185,6 @@ export function useTravelDoc<T extends TravelDocType>(docType: T, initial: Trave
     }
   };
 
-  const dragProps = {
-    onDragOver: (event: DragEvent) => { event.preventDefault(); if (!busy) setDragging(true); },
-    onDragLeave: () => setDragging(false),
-    onDrop: (event: DragEvent) => {
-      event.preventDefault();
-      setDragging(false);
-      const file = event.dataTransfer.files?.[0];
-      if (file) startFile(file, "drop");
-    },
-  };
   /** "Re-scan": reads the file already stored (same storage path) again — no new upload, no picker. */
   const rescan = () => {
     if (!record) return;
@@ -266,6 +256,9 @@ export function useTravelDoc<T extends TravelDocType>(docType: T, initial: Trave
     }
     void run(prepared, null);
   };
+
+  // Same path as the picker (startFile); ignored while a file is uploading / being read.
+  const { active: dragging, handlers: dragProps } = useFileDrop((files) => startFile(files[0], "drop"), { disabled: busy });
 
   /** onChange of the native file input inside "Upload New" / the upload bar (see TravelDocFilePicker). */
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -446,7 +439,7 @@ export function TravelDocOcrCard<T extends TravelDocType>({ docType, initial }: 
   const { record } = doc;
   return (
     <section aria-label={docType === "visa" ? "Visa Record" : "Flight Itinerary"} {...doc.dragProps}
-      className={cn("overflow-hidden rounded-2xl bg-white shadow-[0_4px_20px_rgba(15,23,42,0.04)] ring-1 ring-slate-900/[0.05] transition-shadow", doc.dragging && "ring-2 ring-blue-300")}>
+      className={cn("overflow-hidden rounded-2xl bg-white shadow-[0_4px_20px_rgba(15,23,42,0.04)] ring-1 ring-slate-900/[0.05] transition-shadow", doc.dragging && "ring-2 ring-blue-500/60")}>
       <DocActionBar doc={doc} title={docType === "visa" ? "Visa Record" : "Flight Itinerary"} viewLabel={doc.copy.view}
         editLabel={docType === "visa" ? "Edit Details" : "Edit Flight"} emptyNote="" />
       {doc.scan ? <div className="border-b border-slate-100 px-6 py-3">{doc.progress}</div> : null}

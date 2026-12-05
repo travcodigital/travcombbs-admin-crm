@@ -59,8 +59,8 @@ export async function reviewDocumentAction(input: Parameters<typeof reviewDocume
   return result;
 }
 
-/** 60-second signed URL (preview) or a download URL. Storage RLS decides access. */
-export async function signedFileUrlAction(bucket: "student-documents" | "payment-receipts", path: string, download = false) {
+/** 60-second signed URL (preview) or a download URL (string = standardized download filename). Storage RLS decides access. */
+export async function signedFileUrlAction(bucket: "student-documents" | "payment-receipts", path: string, download: boolean | string = false) {
   return createSignedFileUrl(bucket, path, 60, download);
 }
 

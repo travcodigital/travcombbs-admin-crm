@@ -8,6 +8,7 @@ import { bento } from "@/components/cockpit/primitives";
 import { useCockpit } from "@/components/cockpit/context";
 import { PAYMENT_FILE_ROLES, stageLabel } from "@/lib/dms";
 import { cn, formatDateTime } from "@/lib/utils";
+import { dmsFileDownloadName, paymentFileDownloadName } from "@/lib/dms-download-name";
 import { openStoredFile, type StoredBucket } from "./file-actions";
 
 type Kind = "document" | "payment" | "apostille";
@@ -23,6 +24,8 @@ type RepoFile = {
   kind: Kind;
   bucket: StoredBucket;
   path: string;
+  /** Standardized download filename (lib/download-filename); storage keeps the original name. */
+  downloadName: string;
 };
 
 const fileNameFromPath = (path: string) => path.split("/").pop()?.replace(/^\d+-/, "") ?? path;
@@ -34,6 +37,7 @@ function useRepositoryFiles(): RepoFile[] {
     const items = new Map(data.dmsItems.map((i) => [i.id, i]));
     const payments = new Map(data.payments.map((p) => [p.id, p]));
     const rows: RepoFile[] = [];
+    const source = { studentName: data.student.full_name, ...data };
     for (const f of data.dmsFiles) {
       const item = items.get(f.dms_item_id);
       if (!item || !f.is_current) continue;
@@ -51,6 +55,7 @@ function useRepositoryFiles(): RepoFile[] {
         kind: f.file_kind === "apostille" ? "apostille" : f.payment_id ? "payment" : "document",
         bucket: "student-documents",
         path: f.storage_path,
+        downloadName: dmsFileDownloadName(source, f),
       });
     }
     // Receipts logged in Finance before the DMS existed live in the payment-receipts bucket.
@@ -70,6 +75,7 @@ function useRepositoryFiles(): RepoFile[] {
         kind: "payment",
         bucket: "payment-receipts",
         path: p.legacy_receipt_path,
+        downloadName: paymentFileDownloadName(source, p, "receipt", { fileName: fileNameFromPath(p.legacy_receipt_path), storagePath: p.legacy_receipt_path }),
       });
     }
     return rows.sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt));
@@ -105,7 +111,7 @@ function FileTile({ file, onPreview }: { file: RepoFile; onPreview: (file: RepoF
         </p>
         <div className="flex gap-1.5">
           <button type="button" onClick={preview} aria-label={`Preview ${file.fileName}`} className={cn(pillBtn, "bg-blue-50 text-blue-700 hover:bg-blue-100")}><Eye /> Preview</button>
-          <button type="button" onClick={() => openStoredFile(file.bucket, file.path, true, file.fileName)} aria-label={`Download ${file.fileName}`}
+          <button type="button" onClick={() => openStoredFile(file.bucket, file.path, true, file.downloadName)} aria-label={`Download ${file.fileName}`}
             className={cn(pillBtn, "bg-slate-50 text-ink-2 ring-1 ring-slate-900/[0.05] hover:bg-slate-100 hover:text-ink")}><Download /> Download</button>
         </div>
       </div>

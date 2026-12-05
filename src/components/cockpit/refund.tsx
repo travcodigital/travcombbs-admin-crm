@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState, useTransition } from "react";
+import { useCallback, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { ReceiptText, Undo2 } from "lucide-react";
 import { toast } from "sonner";
@@ -11,8 +11,9 @@ import { IndianDateInput } from "@/components/ui/indian-date-input";
 import { SlideOverDrawer } from "@/components/ui/slide-over-drawer";
 import { Modal } from "@/components/ui/modal";
 import { formatCurrency } from "@/components/ui/currency-display";
+import { DROP_ACTIVE, useFileDrop } from "@/components/ui/use-file-drop";
 import { ACCEPT_ATTR, safeFileName, uploadToBucket, validateFile } from "@/lib/uploads";
-import { formatDate } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import type { RefundCurrency, RefundRow } from "@/types/database";
 import { useCockpit } from "./context";
 
@@ -28,6 +29,14 @@ export function RefundDrawer({ onClose }: { onClose: () => void }) {
   const [currency, setCurrency] = useState<RefundCurrency>(() => currencies.find(c => total(c) > 0) ?? "INR");
   const [amount, setAmount] = useState(() => String(total(currency) || ""));
   const [pending, start] = useTransition();
+  // Dropping a file onto the receipt field fills the same native input, so submit() validates and uploads it as before.
+  const receiptInput = useRef<HTMLInputElement>(null);
+  const receiptDrop = useFileDrop((files) => {
+    if (!receiptInput.current) return;
+    const transfer = new DataTransfer();
+    transfer.items.add(files[0]);
+    receiptInput.current.files = transfer.files;
+  }, { disabled: pending });
 
   const closeDrawer = useCallback(() => { if (!pending) onClose(); }, [pending, onClose]);
 
@@ -77,7 +86,7 @@ export function RefundDrawer({ onClose }: { onClose: () => void }) {
       <Field label="Reference / UTR no." htmlFor="reference"><Input id="reference" name="reference" maxLength={150}/></Field>
       <Field label="Reason" htmlFor="refund-reason" required><Textarea required id="refund-reason" name="reason" maxLength={1000}/></Field>
       <Field label="Notes" htmlFor="refund-notes"><Textarea id="refund-notes" name="notes" maxLength={2000}/></Field>
-      <Field label="Refund receipt" htmlFor="refund-receipt" hint="Optional · PDF, JPEG, PNG or WebP up to 10 MB"><Input type="file" id="refund-receipt" name="receipt" accept={ACCEPT_ATTR}/></Field>
+      <Field label="Refund receipt" htmlFor="refund-receipt" hint="Optional · PDF, JPEG, PNG or WebP up to 10 MB"><Input ref={receiptInput} type="file" id="refund-receipt" name="receipt" accept={ACCEPT_ATTR} {...receiptDrop.handlers} className={cn("transition-colors duration-150", receiptDrop.active && DROP_ACTIVE)}/></Field>
     </form>
   </SlideOverDrawer>;
 }

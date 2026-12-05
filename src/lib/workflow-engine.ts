@@ -30,6 +30,7 @@ import { NEET_FIELD_KEYS, NEET_FIELD_MAX, type NeetRecord } from "@/lib/neet";
 import { NEET_CREDENTIAL_MAX, NEET_PASSWORD_MAX, type NeetCredentials } from "@/lib/neet-credentials-model";
 import { NeetCredentialsKeyError, assertNeetKey, decryptNeetPassword, encryptNeetPassword, type EncryptedSecret } from "@/lib/neet-credentials";
 import { onboardStudentInput, optional, updateStudentInput, type OnboardStudentInput, type UpdateStudentInput } from "@/lib/schemas/student";
+import { safeDownloadName } from "@/lib/download-filename";
 
 // ---------------------------------------------------------------------------
 // Result types
@@ -458,17 +459,22 @@ export async function requestAdditionalDocument(input: z.input<typeof requestDoc
   });
 }
 
-/** Short-lived signed URL for a private object. Access is checked by storage RLS. */
+/**
+ * Short-lived signed URL for a private object. Access is checked by storage RLS.
+ * `download`: false = inline preview; true = attachment under the stored name; a string = attachment under that
+ * standardized name (lib/download-filename) — storage is never renamed, only the response's Content-Disposition.
+ */
 export async function createSignedFileUrl(
   bucket: "student-documents" | "payment-receipts",
   path: string,
   expiresInSeconds = 60,
-  download = false,
+  download: boolean | string = false,
 ): Promise<EngineResult<{ url: string }>> {
   const supabase = await createClient();
+  const name = typeof download === "string" ? safeDownloadName(download) : null;
   const { data, error } = await supabase.storage
     .from(bucket)
-    .createSignedUrl(path, expiresInSeconds, download ? { download: path.split("/").pop() ?? true } : undefined);
+    .createSignedUrl(path, expiresInSeconds, download ? { download: name ?? path.split("/").pop() ?? true } : undefined);
   if (error || !data) return fail("FORBIDDEN", "File not found or access denied.");
   return ok({ url: data.signedUrl });
 }

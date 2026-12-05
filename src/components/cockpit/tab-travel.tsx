@@ -59,7 +59,7 @@ function TravelFlightCard() {
   return (
     <section aria-label="Travel & Flight" {...(ticket ? doc.dragProps : {})}
       className={cn("overflow-hidden rounded-2xl bg-white shadow-[0_4px_20px_rgba(15,23,42,0.04)] ring-1 ring-slate-900/[0.05] transition-shadow",
-        ticket && doc.dragging && "ring-2 ring-blue-300")}>
+        ticket && doc.dragging && "ring-2 ring-blue-500/60")}>
 
       {/* A. Action bar */}
       <DocActionBar doc={doc} title="Travel & Flight" viewLabel="View Ticket" editLabel="Edit Flight"

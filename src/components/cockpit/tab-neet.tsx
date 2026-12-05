@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { startTransition, useEffect, useId, useRef, useState, useTransition, type ChangeEvent, type ComponentProps, type DragEvent, type ReactNode } from "react";
+import { startTransition, useEffect, useId, useRef, useState, useTransition, type ChangeEvent, type ComponentProps, type ReactNode } from "react";
 import {
   AlertTriangle, Check, ChevronDown, Download, Eye, FileText, GraduationCap, History, LoaderCircle, PencilLine, RefreshCw,
   RotateCcw, ScanText, UploadCloud, X,
@@ -21,6 +21,8 @@ import { Field, Input } from "@/components/ui/form";
 import { Modal } from "@/components/ui/modal";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { openStoredFile } from "@/components/dms/file-actions";
+import { useFileDrop } from "@/components/ui/use-file-drop";
+import { buildDownloadFilename } from "@/lib/download-filename";
 import { relativeTime, useCockpit } from "./context";
 import { NeetCredentialsCard } from "./neet-credentials-card";
 import { BentoCard, BentoHeader } from "./primitives";
@@ -68,7 +70,6 @@ export function NeetTab() {
     setReview(null);
     setEditing(false);
   }
-  const [dragging, setDragging] = useState(false);
   const [preview, setPreview] = useState<{ url: string; name: string; mime: string } | null>(null);
   const running = useRef(false);
   const controller = useRef<AbortController | null>(null);
@@ -145,22 +146,27 @@ export function NeetTab() {
     event.currentTarget.value = "";
     if (file) startFile(file);
   };
-  const dragProps = {
-    onDragOver: (event: DragEvent) => { event.preventDefault(); if (!busy) setDragging(true); },
-    onDragLeave: (event: DragEvent) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); },
-    onDrop: (event: DragEvent) => {
-      event.preventDefault();
-      setDragging(false);
-      const file = event.dataTransfer.files?.[0];
-      if (file) startFile(file);
-    },
-  };
+  // Same path as the picker (startFile); ignored while a scorecard is uploading / being read.
+  const { active: dragging, handlers: dragProps } = useFileDrop((files) => startFile(files[0]), { disabled: busy });
 
   const openFile = async (path: string, name: string, mime: string | null) => {
     const url = await openStoredFile("student-documents", path, false, name);
     if (url) setPreview({ url, name, mime: mime ?? "application/pdf" });
   };
-  const downloadFile = (path: string, name: string) => void openStoredFile("student-documents", path, true, name);
+  /**
+   * Standardized name: "<student>-neet-scorecard.<ext>" for the current scorecard; earlier (replaced) scorecards are
+   * numbered by upload order (-2, -3…) so downloads never collide.
+   */
+  const downloadFile = (path: string, name: string) => {
+    const older = [...data.neetHistory].sort((a, b) => a.created_at.localeCompare(b.created_at))
+      .flatMap((e) => [e.previous_storage_path, e.storage_path])
+      .filter((p): p is string => Boolean(p) && p !== record?.storage_path)
+      .filter((p, i, all) => all.indexOf(p) === i);
+    const position = path === record?.storage_path ? 1 : older.indexOf(path) + 2;
+    void openStoredFile("student-documents", path, true, buildDownloadFilename({
+      studentName: data.student.full_name, documentName: "NEET Scorecard", fileName: name, storagePath: path, index: Math.max(1, position),
+    }));
+  };
 
   const saved = (next: NeetRecord, message: string) => {
     setRecord(next);
@@ -178,7 +184,7 @@ export function NeetTab() {
   return (
     <div className="space-y-4">
       <BentoCard aria-label="NEET Scorecard" {...(record ? dragProps : {})}
-        className={cn("overflow-hidden transition-shadow", record && dragging && "ring-2 ring-blue-300")}>
+        className={cn("overflow-hidden transition-shadow", record && dragging && "ring-2 ring-blue-500/60")}>
         <BentoHeader icon={<GraduationCap />} tone="bg-indigo-100 text-indigo-600" title="NEET Scorecard" meta={pill}
           description={record ? (
             <span className="flex min-w-0 flex-wrap items-center gap-x-1.5">

@@ -10,6 +10,8 @@ import { toast } from "sonner";
 import { confirmStudentPaymentAction, markAdmissionDuesClearedAction } from "@/app/actions/payments";
 import { sendFile } from "@/components/dms/workspace";
 import { openStoredFile } from "@/components/dms/file-actions";
+import { DROP_ACTIVE, useFileDrop } from "@/components/ui/use-file-drop";
+import { paymentFileDownloadName } from "@/lib/dms-download-name";
 import { celebrateGateUnlock } from "@/components/finance/payment-toast";
 import { Button } from "@/components/ui/button";
 import { CurrencyDisplay, formatCurrency } from "@/components/ui/currency-display";
@@ -313,11 +315,20 @@ function FileSlot({ payment, role, onPreview }: { payment: PaymentRecord; role: 
   const item = data.dmsItems.find((i) => i.id === payment.receipt_item_id)
     ?? data.dmsItems.find((i) => i.payment_category === payment.category && !i.is_archived && !i.is_folder);
   const linked = role === "receipt"
-    ? (payment.receipt_path ? { bucket: "student-documents" as const, path: payment.receipt_path, name: payment.receipt_file_name ?? "receipt" }
-      : payment.legacy_receipt_path ? { bucket: "payment-receipts" as const, path: payment.legacy_receipt_path, name: "receipt" } : null)
-    : (() => { const f = data.dmsFiles.find((x) => x.id === payment[ROLE_FILE_ID[role]]); return f ? { bucket: "student-documents" as const, path: f.storage_path, name: f.file_name } : null; })();
+    ? (payment.receipt_path ? { bucket: "student-documents" as const, path: payment.receipt_path, name: payment.receipt_file_name ?? "receipt", mime: null }
+      : payment.legacy_receipt_path ? { bucket: "payment-receipts" as const, path: payment.legacy_receipt_path, name: "receipt", mime: null } : null)
+    : (() => { const f = data.dmsFiles.find((x) => x.id === payment[ROLE_FILE_ID[role]]); return f ? { bucket: "student-documents" as const, path: f.storage_path, name: f.file_name, mime: f.mime_type } : null; })();
+  const attach = async (file: File | undefined) => {
+    if (!file || busy || !item) return;
+    setBusy(true);
+    const failure = await sendFile(item, file, "original", null, payment.id, role).finally(() => setBusy(false));
+    if (!failure) router.refresh();
+  };
+  const drop = useFileDrop((files) => void attach(files[0]), { disabled: busy || Boolean(linked) || payment.status === "rejected" || !item });
 
   if (linked) {
+    const downloadName = paymentFileDownloadName({ studentName: data.student.full_name, ...data }, payment, role,
+      { fileName: linked.name === "receipt" ? null : linked.name, storagePath: linked.path, mimeType: linked.mime });
     const preview = async () => { const url = await openStoredFile(linked.bucket, linked.path, false); if (url) onPreview(`${label} · ${payment.payment_ref}`, url); };
     return (
       <div className="flex min-w-0 items-center gap-2 rounded-xl bg-white px-3 py-2 ring-1 ring-slate-900/[0.05]">
@@ -327,21 +338,15 @@ function FileSlot({ payment, role, onPreview }: { payment: PaymentRecord; role: 
           <p className="truncate text-[11.5px] text-ink-3" title={linked.name}>{linked.name}</p>
         </div>
         <button type="button" onClick={preview} className={cn(miniBtn, "text-ink-2 hover:bg-slate-100 hover:text-ink")}><Eye /> Preview</button>
-        <button type="button" onClick={() => openStoredFile(linked.bucket, linked.path, true, linked.name)} aria-label={`Download ${label}`} className={cn(miniBtn, "text-ink-2 hover:bg-slate-100 hover:text-ink")}><Download /></button>
+        <button type="button" onClick={() => openStoredFile(linked.bucket, linked.path, true, downloadName)} aria-label={`Download ${label}`} className={cn(miniBtn, "text-ink-2 hover:bg-slate-100 hover:text-ink")}><Download /></button>
       </div>
     );
   }
   if (payment.status === "rejected" || !item) return null;
-  const attach = async (file: File | undefined) => {
-    if (!file || busy) return;
-    setBusy(true);
-    const failure = await sendFile(item, file, "original", null, payment.id, role).finally(() => setBusy(false));
-    if (!failure) router.refresh();
-  };
   return (
     <>
-      <button type="button" disabled={busy} onClick={() => input.current?.click()}
-        className="flex min-w-0 items-center gap-2 rounded-xl border border-dashed border-slate-300 bg-white/60 px-3 py-2 text-left transition-colors duration-150 hover:border-blue-400 hover:bg-blue-50/40 disabled:opacity-60">
+      <button type="button" disabled={busy} onClick={() => input.current?.click()} {...drop.handlers}
+        className={cn("flex min-w-0 items-center gap-2 rounded-xl border border-dashed border-slate-300 bg-white/60 px-3 py-2 text-left transition-colors duration-150 hover:border-blue-400 hover:bg-blue-50/40 disabled:opacity-60", drop.active && DROP_ACTIVE)}>
         <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-slate-100 text-ink-3 [&_svg]:size-3.5">{busy ? <LoaderCircle className="animate-spin" /> : <Paperclip />}</span>
         <span className="min-w-0 flex-1">
           <span className="block text-[12.5px] font-medium text-ink-2">{label}</span>

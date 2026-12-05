@@ -20,6 +20,7 @@ import { PAYMENT_METHODS, useCockpit } from "./context";
 import { ReviseFee } from "./fee-editor";
 import { categoryByKey, categoryStatus, istInputToIso, istLocalInput, summarizeCategory, type CategorySummary } from "./payment-model";
 import { ForexCalcButton } from "@/components/forex/in-place-forex-modal";
+import { DROP_ACTIVE, useFileDrop } from "@/components/ui/use-file-drop";
 import { MoneyInput, RemainingBreakdown, UsdInrRow, type BreakdownRow } from "./payment-fields";
 
 const money = (value: string) => /^\d+(?:\.\d{1,2})?$/.test(value.trim());
@@ -44,6 +45,7 @@ function FileSlot({ role, file, onChange, required }: { role: PaymentFileRole; f
     setProblem(null);
     onChange(f);
   };
+  const drop = useFileDrop((files) => pick(files[0]));
   return (
     <div className="min-w-0">
       <p className="mb-1.5 text-[12.5px] font-medium text-ink">{label}{required ? <span className="text-rose-600"> *</span> : <span className="font-normal text-ink-4"> · optional</span>}</p>
@@ -58,9 +60,9 @@ function FileSlot({ role, file, onChange, required }: { role: PaymentFileRole; f
         </div>
       ) : (
         <button type="button" onClick={() => input.current?.click()}
-          onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); pick(e.dataTransfer.files[0]); }}
+          {...drop.handlers}
           className={cn("flex w-full items-center justify-center gap-2 rounded-xl border border-dashed bg-white px-3 py-3 text-[12.5px] font-medium text-ink-2 transition-colors hover:border-blue-400 hover:bg-blue-50/40 hover:text-blue-700",
-            problem ? "border-rose-300" : "border-line-strong")}>
+            problem ? "border-rose-300" : "border-line-strong", drop.active && DROP_ACTIVE)}>
           <Upload className="size-4" /> Upload {label}
         </button>
       )}
