@@ -1,4 +1,4 @@
-// Finance Master (/finance/master) shared model. Types, category mapping, the loader's pure row builder and the
+// Finance (/finance — formerly Finance Master) shared model. Types, category mapping, the loader's pure row builder and the
 // consolidation / transaction grouping used by the sheets AND the Excel export, so what is exported is exactly what is
 // displayed (server + client safe, no I/O).
 //
@@ -82,6 +82,8 @@ export type MasterStudent = {
   universityShort: string;
   country: string;
   intake: string | null;
+  /** students.created_at — the default sheet order is oldest registration first. */
+  createdAt: string;
   cells: Record<MasterCategory, MasterCell>;
 };
 
@@ -112,7 +114,7 @@ export const sumMoney = (values: (number | null | undefined)[]) => fromCents(val
 type Num = number | string | null | undefined;
 export type RawStudent = {
   id: string; student_code: string; full_name: string; status: string; intake: string | null; academic_year: string | null;
-  university_id: string; university_name: string; university_short_name: string; country_name: string;
+  university_id: string; university_name: string; university_short_name: string; country_name: string; created_at: string;
 };
 export type RawBalance = {
   student_id: string; fee_category: string; currency: string | null; applicable_fee: Num; total_received: Num;
@@ -125,6 +127,11 @@ export type RawPayment = {
 };
 
 const MASTER_SET = new Set<string>(ALL_MASTER_CATEGORIES);
+
+/** Default order everywhere on /finance: the student's creation time, oldest first (id breaks ties) — never name or payment date. */
+export const byCreatedAsc = (a: { created_at: string; id: string }, b: { created_at: string; id: string }) =>
+  a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id);
+const studentOrder = (a: MasterStudent, b: MasterStudent) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
 const num = (n: Num) => (n === null || n === undefined || n === "" ? null : Number(n));
 
 /** The students ids that have at least one actual (non-rejected) Finance Master payment record. */
@@ -147,7 +154,7 @@ function cellStatus(b: RawBalance | undefined, billed: boolean, settled: boolean
 /**
  * Builds the Finance Master students: every relevant student (see isRelevantStudent), rejected records dropped. Cell
  * money is only the actual records; status / remaining balance come from v_student_fee_balances — a fee with nothing
- * logged becomes "pending", never a fake record.
+ * logged becomes "pending", never a fake record. Students come back oldest registration first (created_at ASC).
  */
 export function buildMasterStudents(students: RawStudent[], balances: RawBalance[], payments: RawPayment[]): MasterStudent[] {
   const paymentsOf = new Map<string, MasterPayment[]>();
@@ -167,7 +174,7 @@ export function buildMasterStudents(students: RawStudent[], balances: RawBalance
   const balanceOf = new Map(balances.map((b) => [`${b.student_id}:${b.fee_category}`, b]));
 
   const out: MasterStudent[] = [];
-  for (const s of students) {
+  for (const s of [...students].sort(byCreatedAsc)) {
     if (!isRelevantStudent(s.status, ALL_MASTER_CATEGORIES.some((c) => paymentsOf.has(`${s.id}:${c}`)))) continue;
     const cells = {} as Record<MasterCategory, MasterCell>;
     for (const category of ALL_MASTER_CATEGORIES) {
@@ -193,7 +200,7 @@ export function buildMasterStudents(students: RawStudent[], balances: RawBalance
     out.push({
       id: s.id, code: s.student_code, name: s.full_name, status: s.status, universityId: s.university_id,
       university: s.university_name, universityShort: s.university_short_name, country: s.country_name,
-      intake: [s.intake, s.academic_year].filter(Boolean).join(" · ") || null, cells,
+      intake: [s.intake, s.academic_year].filter(Boolean).join(" · ") || null, createdAt: s.created_at, cells,
     });
   }
   return out;
@@ -219,7 +226,7 @@ export function rowStatus(student: MasterStudent, cats: readonly MasterCategory[
 /** Main-sheet rows: every student with money logged or a fee due on the sheet (Paid, Partial, Awaiting and Pending). */
 export const sheetRows = (students: MasterStudent[], cats: readonly MasterCategory[]) => students.filter((s) => rowStatus(s, cats) !== null);
 
-/** Count of rows per status (header counters). */
+/** Count of rows per status. */
 export function statusCounts(students: MasterStudent[], cats: readonly MasterCategory[]): Record<MasterStatus, number> {
   const out: Record<MasterStatus, number> = { paid: 0, partial: 0, awaiting: 0, pending: 0 };
   for (const s of students) { const st = rowStatus(s, cats); if (st) out[st] += 1; }
@@ -395,10 +402,10 @@ export function separateTransactions(student: MasterStudent, modeOf: (p: MasterP
   return isSeparatePayer(student, txns) ? txns : [];
 }
 
-/** Separate Payments rows of many students, latest payment first, then by student name. */
+/** Separate Payments rows of many students: oldest-registered student first, then each student's transfers by date. */
 export function allSeparateTransactions(students: MasterStudent[], modeOf: (p: MasterPayment) => string) {
   return students.flatMap((s) => separateTransactions(s, modeOf)).sort((a, b) =>
-    b.paidOn.localeCompare(a.paidOn) || a.student.name.localeCompare(b.student.name) || a.key.localeCompare(b.key));
+    studentOrder(a.student, b.student) || a.paidOn.localeCompare(b.paidOn) || a.key.localeCompare(b.key));
 }
 
 /** Totals over the displayed transactions — every record counted once (equals the Excel SUM of the same rows). */

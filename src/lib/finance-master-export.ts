@@ -1,5 +1,6 @@
-// Finance Master → formatted .xlsx (browser only). exceljs is imported on demand so the sheet itself stays light.
-// The caller passes the exact filtered rows and the exact Filtered Total it displays; this module only formats them.
+// Finance sheets / Payment Logs → formatted .xlsx. exceljs is imported on demand so the pages stay light.
+// The caller passes the exact filtered rows and their totals; this module only formats them. buildXlsx is DOM-free
+// (unit-tested); downloadXlsx is the browser wrapper.
 
 export type XlsxKind = "text" | "usd" | "inr" | "date";
 export type XlsxColumn = {
@@ -44,15 +45,16 @@ function colLetter(n: number) {
   return s;
 }
 
-/** "Finance_Master_Second_Instalment_05-12-2026.xlsx" (today in IST). */
-export function exportFileName(sheetLabel: string) {
+/** "Finance_Second_Instalment_05-12-2026.xlsx" (today in IST); `prefix` names the page (e.g. "Payment_Logs"). */
+export function exportFileName(sheetLabel: string, prefix = "Finance") {
   const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "Asia/Kolkata" })
     .formatToParts(new Date()).map((x) => [x.type, x.value]));
   const slug = sheetLabel.replace(/&/g, "and").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "");
-  return `Finance_Master_${slug}_${p.day}-${p.month}-${p.year}.xlsx`;
+  return [prefix, slug, `${p.day}-${p.month}-${p.year}`].filter(Boolean).join("_") + ".xlsx";
 }
 
-export async function downloadXlsx(sheet: XlsxSheet, fileName: string) {
+/** The workbook bytes (no DOM): title, filter line, grouped header, typed body cells and the SUM total row. */
+export async function buildXlsx(sheet: XlsxSheet) {
   const { default: ExcelJS } = await import("exceljs");
   const wb = new ExcelJS.Workbook();
   wb.creator = "Travco Ops Portal";
@@ -154,7 +156,11 @@ export async function downloadXlsx(sheet: XlsxSheet, fileName: string) {
   ws.views = [{ state: "frozen", xSplit: 1, ySplit: headBottom }];
   ws.autoFilter = { from: { row: headBottom, column: 1 }, to: { row: Math.max(headBottom, lastBody), column: cols.length } };
 
-  const buffer = await wb.xlsx.writeBuffer();
+  return wb.xlsx.writeBuffer();
+}
+
+export async function downloadXlsx(sheet: XlsxSheet, fileName: string) {
+  const buffer = await buildXlsx(sheet);
   const url = URL.createObjectURL(new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
   const a = document.createElement("a");
   a.href = url;

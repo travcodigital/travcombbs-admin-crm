@@ -152,7 +152,7 @@ function CalendarPopover({ anchor, value, min, max, onPick, onClear, onClose }: 
   const sel = "h-7 rounded-md border border-line bg-surface px-1.5 text-[12.5px] font-medium text-ink outline-none focus:border-accent";
 
   return createPortal(
-    <div ref={panel} role="dialog" aria-label="Choose date"
+    <div ref={panel} role="dialog" aria-label="Choose date" data-portal-panel=""
       style={{ position: "fixed", top: pos?.top ?? -9999, left: pos?.left ?? -9999 }}
       className="z-[80] w-72 rounded-xl border border-line bg-surface p-3 shadow-overlay animate-pop-in">
       <div className="mb-2 flex items-center gap-1.5">

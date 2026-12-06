@@ -2,12 +2,12 @@ import "server-only";
 
 import { createClient } from "@/lib/supabase/server";
 import {
-  ALL_MASTER_CATEGORIES, buildMasterStudents, isRelevantStudent, payingStudentIds,
+  ALL_MASTER_CATEGORIES, buildMasterStudents, byCreatedAsc, isRelevantStudent, payingStudentIds,
   type FinanceMasterData, type MasterCategory, type RawBalance, type RawPayment, type RawStudent,
 } from "@/lib/finance-master-model";
 
 /**
- * Finance Master (/finance/master), read-only. Reads (1) the actual non-rejected payment records (v_payment_records),
+ * Finance (/finance; /finance/master redirects here), read-only. Reads (1) the actual non-rejected payment records (v_payment_records),
  * (2) every relevant student (v_student_overview: tracked statuses, plus any student owning a record) and (3) their fee
  * balances (v_student_fee_balances, 029/032). Main sheets show Paid / Partial / Pending from those balances; money is
  * only ever the actual records — no record is fabricated for an unpaid fee and nothing is recomputed or stored.
@@ -19,7 +19,7 @@ const PAGE = 1000;
 const CHUNK = 150;
 
 /** Reads every row of a PostgREST query in pages (the API caps one response at 1000 rows). */
-async function readAll<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>) {
+export async function readAll<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>) {
   const rows: T[] = [];
   for (;;) {
     const { data, error } = await page(rows.length, rows.length + PAGE - 1);
@@ -29,7 +29,7 @@ async function readAll<T>(page: (from: number, to: number) => PromiseLike<{ data
   }
 }
 
-const chunks = <T,>(list: T[]) => Array.from({ length: Math.ceil(list.length / CHUNK) }, (_, i) => list.slice(i * CHUNK, (i + 1) * CHUNK));
+export const chunks = <T,>(list: T[]) => Array.from({ length: Math.ceil(list.length / CHUNK) }, (_, i) => list.slice(i * CHUNK, (i + 1) * CHUNK));
 
 export async function loadFinanceMaster(): Promise<{ ok: true; data: FinanceMasterData } | { ok: false; message: string }> {
   try {
@@ -43,10 +43,10 @@ export async function loadFinanceMaster(): Promise<{ ok: true; data: FinanceMast
     // 2. Every relevant student: tracked statuses (Pending shown) + any student owning an actual record.
     const paying = new Set(payingStudentIds(payments));
     const overview: RawStudent[] = await readAll((from, to) => db.from("v_student_overview")
-      .select("id, student_code, full_name, status, intake, academic_year, university_id, university_name, university_short_name, country_name")
-      .order("full_name").order("id").range(from, to));
-    const students = overview.filter((s) => isRelevantStudent(s.status, paying.has(s.id)))
-      .sort((a, b) => a.full_name.localeCompare(b.full_name) || a.id.localeCompare(b.id));
+      .select("id, student_code, full_name, status, intake, academic_year, university_id, university_name, university_short_name, country_name, created_at")
+      .order("created_at").order("id").range(from, to));
+    // Oldest registration first (created_at ASC) — buildMasterStudents keeps this order for every sheet.
+    const students = overview.filter((s) => isRelevantStudent(s.status, paying.has(s.id))).sort(byCreatedAsc);
 
     // 3. Their fee balances (applicability, settled state, remaining balance) — the only source of "Pending".
     const parts = await Promise.all(chunks(students.map((s) => s.id)).map((part) => readAll((from, to) => db.from("v_student_fee_balances")
@@ -56,6 +56,6 @@ export async function loadFinanceMaster(): Promise<{ ok: true; data: FinanceMast
 
     return { ok: true, data: { generatedAt: new Date().toISOString(), students: buildMasterStudents(students, balances, payments) } };
   } catch (e) {
-    return { ok: false, message: e instanceof Error ? e.message : "The Finance Master sheet could not be loaded." };
+    return { ok: false, message: e instanceof Error ? e.message : "The Finance sheets could not be loaded." };
   }
 }

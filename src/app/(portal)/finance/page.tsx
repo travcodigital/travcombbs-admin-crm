@@ -1,20 +1,19 @@
 import type { Metadata } from "next";
 import { CircleAlert } from "lucide-react";
-import { FinanceHub } from "@/components/finance/finance-hub";
+import { FinanceMaster } from "@/components/finance/finance-master";
 import { EmptyState } from "@/components/ui/empty-state";
 import { requireStaff } from "@/lib/auth";
-import type { FinanceSnapshot } from "@/lib/finance";
-import { createClient } from "@/lib/supabase/server";
+import { loadFinanceMaster } from "@/lib/finance-master";
 
 export const metadata: Metadata = { title: "Finance" };
+// Always read the live ledger: a payment saved on any student's Payments tab shows on the next visit.
+export const dynamic = "force-dynamic";
 
 export default async function FinancePage() {
   await requireStaff();
-  const supabase = await createClient();
-  const { data, error } = await supabase.rpc("get_finance_dashboard");
-  if (error || !data) {
-    return <EmptyState icon={<CircleAlert />} title="Finance unavailable"
-      description={error?.code === "PGRST202" ? "Apply migration 006_finance_hub.sql to enable Finance." : "The financial snapshot could not be loaded."} />;
+  const result = await loadFinanceMaster();
+  if (!result.ok) {
+    return <EmptyState icon={<CircleAlert />} title="Finance unavailable" description={result.message} />;
   }
-  return <FinanceHub snapshot={data as unknown as FinanceSnapshot} />;
+  return <FinanceMaster data={result.data} />;
 }

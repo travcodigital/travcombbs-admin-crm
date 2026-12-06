@@ -21,9 +21,12 @@ const pay = (student_id, category, { group = null, usd = 100, inr = 0, ref = nul
   paid_on: day, paid_at: null, logged_at: `${day}T10:00:00Z`, payment_method: "bank_transfer", payment_channel: "wsfx",
   payment_mode: "SWIFT", transaction_reference: ref, remarks: null, status, payment_group_id: group,
 });
-const overview = (id, status = "active") => ({
+let created = 0;
+/** created_at follows fixture order (first listed = registered first), unless given. */
+const overview = (id, status = "active", createdAt = null) => ({
   id, student_code: `TRV-${id}`, full_name: id, status, intake: "Sept", academic_year: "2026",
   university_id: "u1", university_name: "Uni", university_short_name: "U", country_name: "Georgia",
+  created_at: createdAt ?? new Date(Date.UTC(2026, 0, 1) + (++created) * 60_000).toISOString(),
 });
 /**
  * v_student_fee_balances rows for every master category, as the view computes them: excluded categories omitted (025/032),
@@ -222,7 +225,7 @@ test("Separate Payments: Hostel Fee alone, bundled subset, and combined + hostel
   noPending(txns);
 });
 
-test("Separate Payments: multiple genuine transfers — each record in exactly one row, latest first", () => {
+test("Separate Payments: multiple genuine transfers — each record in exactly one row, oldest payment first", () => {
   const students = cohort({
     multi: [
       P("second_instalment", { group: "g7", usd: 3000, day: "2026-09-01" }), P("trc_fee", { group: "g7", usd: 200, day: "2026-09-01" }),
@@ -231,11 +234,38 @@ test("Separate Payments: multiple genuine transfers — each record in exactly o
     ],
   });
   const txns = separate(students);
-  assert.deepEqual(txns.map((t) => t.categories), [["personal_expenses"], ["hostel_fee"], ["documents_processing_fee"], ["second_instalment", "trc_fee"]]);
-  assert.equal(txns[0].status, "awaiting");
+  assert.deepEqual(txns.map((t) => t.categories), [["second_instalment", "trc_fee"], ["documents_processing_fee"], ["hostel_fee"], ["personal_expenses"]]);
+  assert.equal(txns[3].status, "awaiting");
   assert.equal(txns.find((t) => t.categories.length === 2).bundled, true);
   assert.deepEqual(new Set(txns.flatMap((t) => ids(t.payments))).size, 5);
   assert.ok(txns.every((t) => t.status === "paid" || t.status === "awaiting"), "only real transaction statuses");
+});
+
+// ================================================================ default order: student created_at ASC (oldest first)
+test("Finance sheets: students are ordered by registration (created_at ASC) — not by name or payment date", () => {
+  const raw = [
+    overview("Zara", "active", "2026-01-05T09:00:00Z"), overview("Aman", "active", "2026-03-01T09:00:00Z"),
+    overview("Mira", "active", "2025-11-20T09:00:00Z"), overview("Bela", "active", "2026-01-05T09:00:00Z"),
+  ];
+  const payments = [pay("Aman", "admission_fee", { inr: 50000, usd: 0, day: "2026-01-01" }), pay("Mira", "admission_fee", { inr: 50000, usd: 0, day: "2026-12-01" })];
+  const students = buildMasterStudents(raw, raw.flatMap((s) => balances(s.id, payments)), payments);
+  // Same timestamp → id breaks the tie (Bela < Zara), so the order is always stable.
+  assert.deepEqual(names(students), ["Mira", "Bela", "Zara", "Aman"]);
+  assert.deepEqual(names(sheet1(students)), ["Mira", "Bela", "Zara", "Aman"], "filters keep the order (sheet rows are a stable subset)");
+  assert.deepEqual(names(sheet1(students).filter((s) => rowStatus(s, SHEET1_CATEGORIES) === "pending")), ["Bela", "Zara"]);
+  // Pagination slices the same ordered list.
+  const page = (n, size) => sheet1(students).slice((n - 1) * size, n * size);
+  assert.deepEqual([...names(page(1, 2)), ...names(page(2, 2))], names(sheet1(students)));
+});
+
+test("Separate Payments: rows follow the student's registration order, then each student's payment dates", () => {
+  const raw = [overview("late", "active", "2026-06-01T00:00:00Z"), overview("early", "active", "2025-06-01T00:00:00Z")];
+  const payments = [
+    pay("late", "hostel_fee", { usd: 100, day: "2026-01-01" }),
+    pay("early", "hostel_fee", { usd: 100, day: "2026-12-01" }), pay("early", "trc_fee", { usd: 50, day: "2026-02-01" }),
+  ];
+  const txns = separate(buildMasterStudents(raw, raw.flatMap((s) => balances(s.id, payments)), payments));
+  assert.deepEqual(txns.map((t) => `${t.student.name}:${t.paidOn}`), ["early:2026-02-01", "early:2026-12-01", "late:2026-01-01"]);
 });
 
 // ---------------------------------------------------------------- 039 AES-256-GCM

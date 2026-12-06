@@ -21,6 +21,8 @@ export function Popover({
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
+      // Portalled children (e.g. the IndianDateInput calendar) live outside `ref`; a click there is still inside.
+      if (e.target instanceof Element && e.target.closest("[data-portal-panel]")) return;
       if (!ref.current?.contains(e.target as Node)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
