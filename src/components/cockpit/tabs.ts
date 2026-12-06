@@ -1,8 +1,9 @@
 // Plain (server + client) module: tab ids for the cockpit `?tab=` param.
-export type CockpitTab = "overview" | "stages" | "payments" | "documents" | "visa" | "travel" | "activity" | "neet" | "tracking" | "settings";
+export type CockpitTab = "overview" | "stages" | "timeline" | "payments" | "documents" | "visa" | "travel" | "activity" | "neet" | "tracking" | "settings";
 export const COCKPIT_TABS: { value: CockpitTab; label: string }[] = [
   { value: "overview", label: "Overview" },
   { value: "stages", label: "Stages" },
+  { value: "timeline", label: "Timeline" },
   { value: "payments", label: "Payments" },
   { value: "documents", label: "Documents" },
   { value: "visa", label: "Visa" },

@@ -6,16 +6,20 @@
 // the same way — a debounced, coalesced router.refresh() — so pages re-read the same RPCs / views as on first load
 // and never patch or recompute state client-side.
 
-/** Tables in the supabase_realtime publication (migration 047 §E). Keep in step with that migration. */
-export const CRM_REALTIME_TABLES = [
+/** Workflow tables in the supabase_realtime publication (migration 047 §E). */
+export const WORKFLOW_REALTIME_TABLES = [
   "student_dms_items", "student_dms_files", "payment_transactions", "student_fees", "student_flight_tickets", "student_visa_records",
 ] as const;
+/** Process Timeline tables in the publication (migration 048 §F): deadlines, reminders and the audit log. */
+export const TIMELINE_TABLES = ["student_timeline_steps", "student_timeline_reminders", "student_timeline_events"] as const;
+/** Every published table (047 + 048). Keep in step with those migrations (pinned by tests/realtime-sync.test.mjs). */
+export const CRM_REALTIME_TABLES = [...WORKFLOW_REALTIME_TABLES, ...TIMELINE_TABLES] as const;
 export type CrmTable = (typeof CRM_REALTIME_TABLES)[number];
 
-/** Student Profile: every published table (documents, payments, fees, travel) — scoped to the one student. */
+/** Student Profile: every published table (documents, payments, fees, travel, timeline) — scoped to the one student. */
 export const STUDENT_PROFILE_TABLES: readonly CrmTable[] = CRM_REALTIME_TABLES;
 /** Visa Management: readiness + journey read items / files / visa records; payment-linked steps read payments + fees. */
-export const VISA_TABLES: readonly CrmTable[] = CRM_REALTIME_TABLES;
+export const VISA_TABLES: readonly CrmTable[] = WORKFLOW_REALTIME_TABLES;
 /**
  * Finance + Payment Logs: the ledger. Attaching a payment file stamps payment_transactions.*_file_id, and fee balances
  * live on student_fees, so plain document uploads elsewhere never re-fetch Finance.

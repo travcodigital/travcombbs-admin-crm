@@ -2,7 +2,7 @@
 // emitCrmChange(); listeners in this tab (useCrmRealtime) hear it at once through a window CustomEvent, and other tabs
 // of the same browser through a BroadcastChannel — both before the Supabase Realtime event comes back. Payloads carry
 // only a student id and table names, never document or payment content.
-import { CRM_SYNC_CHANNEL, CRM_SYNC_EVENT, CRM_SYNC_MESSAGE, type CrmChange, type CrmTable } from "@/lib/realtime-sync";
+import { CRM_SYNC_CHANNEL, CRM_SYNC_EVENT, CRM_SYNC_MESSAGE, TIMELINE_TABLES, type CrmChange, type CrmTable } from "@/lib/realtime-sync";
 
 let channel: BroadcastChannel | null | undefined;
 let listeners = 0;
@@ -34,3 +34,10 @@ export function emitCrmChange(change: { studentId: string | null; tables: readon
   } catch { /* closed channel: Realtime still delivers */ }
   return hasCrmListener();
 }
+
+/**
+ * 048: announce a Process Timeline mutation (reminder Done, Visa Duration) made through a revalidating Server Action.
+ * Payment / document / visa mutations need nothing extra: the database updates the timeline rows in the same
+ * transaction, and Student Profile subscribes to the timeline tables (STUDENT_PROFILE_TABLES).
+ */
+export const emitTimelineChange = (studentId: string, refreshed = true) => emitCrmChange({ studentId, tables: TIMELINE_TABLES, refreshed });

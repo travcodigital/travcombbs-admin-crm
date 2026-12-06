@@ -12,11 +12,14 @@ const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
 
 // ---------------------------------------------------------------- tables
-test("published tables match migration 047 §E exactly", () => {
-  const sql = readFileSync(new URL("../supabase/migrations/047_workflow_sync_and_visa_config.sql", import.meta.url), "utf8");
-  const list = /foreach t in array array\[([^\]]+)\]/.exec(sql)?.[1];
-  assert.ok(list, "publication list found");
-  assert.deepEqual([...CRM_REALTIME_TABLES].sort(), list.split(",").map((s) => s.trim().replace(/'/g, "")).sort());
+test("published tables match migrations 047 §E + 048 §F exactly", () => {
+  const published = ["047_workflow_sync_and_visa_config.sql", "048_process_timeline.sql"].flatMap((file) => {
+    const sql = readFileSync(new URL(`../supabase/migrations/${file}`, import.meta.url), "utf8");
+    const list = /foreach t in array array\[([^\]]+)\]/.exec(sql)?.[1];
+    assert.ok(list, `publication list found in ${file}`);
+    return list.split(",").map((s) => s.trim().replace(/'/g, ""));
+  });
+  assert.deepEqual([...CRM_REALTIME_TABLES].sort(), published.sort());
   for (const t of [...STUDENT_PROFILE_TABLES, ...VISA_TABLES, ...FINANCE_TABLES, ...DOCUMENT_TABLES, ...PAYMENT_TABLES]) assert.ok(CRM_REALTIME_TABLES.includes(t), t);
 });
 

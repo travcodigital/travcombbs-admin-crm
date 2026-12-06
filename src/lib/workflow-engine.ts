@@ -27,6 +27,9 @@ import type { AppRole, Database, Json, StudentGeneratedAffidavitRow, StudentName
 import { PAYMENT_CATEGORY_KEYS, PAYMENT_GROUP_KEYS } from "@/lib/dms";
 import { MAX_SEGMENTS, VISA_ENTRIES, type TravelDocRecord, type TravelDocType } from "@/lib/travel-docs";
 import { MAX_LEGS, type FlightItinerary } from "@/lib/departures-model";
+import {
+  TIMELINE_EVENT_TYPES, TIMELINE_STATUSES, type TimelineReminder, type TimelineSnapshot, type TimelineStatus,
+} from "@/lib/process-timeline-model";
 import { NEET_FIELD_KEYS, NEET_FIELD_MAX, type NeetRecord } from "@/lib/neet";
 import { NEET_CREDENTIAL_MAX, NEET_PASSWORD_MAX, type NeetCredentials } from "@/lib/neet-credentials-model";
 import { NeetCredentialsKeyError, assertNeetKey, decryptNeetPassword, encryptNeetPassword, type EncryptedSecret } from "@/lib/neet-credentials";
@@ -1460,3 +1463,78 @@ export async function updateFlightItinerary(input: UpdateFlightItineraryInput) {
     parse: parseItinerary,
   });
 }
+
+// ---------------------------------------------------------------------------
+// 048: Process Timeline — persistent reminders (Done) and the Visa Duration that sets the Visa Received deadline.
+// Deadlines, activations and completions are never written from here: the database derives them from payments,
+// checklist steps and visa records in the same transaction (fn_sync_student_timeline).
+// ---------------------------------------------------------------------------
+const timelineReminderSchema = z.looseObject({
+  id: z.uuid(), student_id: z.uuid(), reminder_type: z.string(), rule_code: z.string().nullable(), title: z.string(), message: z.string(),
+  is_persistent_modal: z.boolean(), triggered_at: z.string(), acknowledged_at: z.string().nullable(), acknowledged_by: z.string().nullable(),
+  resolved_at: z.string().nullable(),
+});
+export const timelineSnapshotSchema = z.looseObject({
+  student_id: z.string(),
+  layout: z.string().nullable(),
+  configured: z.boolean(),
+  today: z.iso.date(),
+  steps: z.array(z.looseObject({
+    id: z.uuid(), rule_code: z.string(), rule_kind: z.enum(["step", "stage_window"]), stage_number: z.number().int(), step_order: z.number().int().nullable(),
+    eval_order: z.number().int(), title: z.string(), is_applicable: z.boolean(), due_date_ist: z.iso.date().nullable(),
+    completed_date_ist: z.iso.date().nullable(), delay_days: z.number().int().nullable(), overdue_days: z.number().int(),
+    status: z.enum(TIMELINE_STATUSES as [TimelineStatus, ...TimelineStatus[]]), visa_processing_days: z.number().int().nullable(),
+  })),
+  reminders: z.array(timelineReminderSchema),
+  events: z.array(z.looseObject({ id: z.number().int(), event_type: z.enum(TIMELINE_EVENT_TYPES), created_at: z.string() })),
+});
+const parseTimelineSnapshot = (data: unknown) => timelineSnapshotSchema.parse(data) as unknown as TimelineSnapshot;
+
+const acknowledgeReminderInput = z.object({ studentId: z.uuid(), reminderId: z.uuid() });
+/** Marks a timeline reminder Done (acknowledged_at / acknowledged_by, audited). Idempotent; Done is permanent. */
+export async function acknowledgeTimelineReminder(input: z.input<typeof acknowledgeReminderInput>) {
+  return run({
+    operation: "acknowledge_timeline_reminder", schema: acknowledgeReminderInput, input, entityType: "student_timeline_reminder",
+    entity: (i) => ({ studentId: i.studentId, entityId: i.reminderId }),
+    execute: (sb, i) => sb.rpc("acknowledge_timeline_reminder", { p_student: i.studentId, p_reminder: i.reminderId }),
+    parse: (data) => timelineReminderSchema.parse(data) as unknown as TimelineReminder,
+  });
+}
+
+const visaDurationInput = z.object({
+  studentId: z.uuid(),
+  days: z.union([z.literal(10), z.literal(15), z.literal(30)], { error: "Choose a visa duration of 10, 15 or 30 days." }),
+});
+/**
+ * Stores the Visa Duration (10 | 15 | 30 days) on the student's Visa Application timeline row, (re)calculates the Visa
+ * Received deadline (+N calendar days from Visa Application completion) and everything downstream, all audited.
+ * Returns the student's full timeline snapshot.
+ */
+export async function setVisaProcessingDays(input: z.input<typeof visaDurationInput>) {
+  return run({
+    operation: "set_visa_processing_days", schema: visaDurationInput, input, entityType: "student",
+    entity: (i) => ({ studentId: i.studentId, entityId: i.studentId }),
+    execute: (sb, i) => sb.rpc("set_visa_processing_days", { p_student: i.studentId, p_days: i.days }),
+    parse: parseTimelineSnapshot,
+  });
+}
+
+/**
+ * Daily overdue sweep (system job: no user session; /api/cron/timeline-sweep). The service-role-only
+ * fn_sync_overdue_timeline_events records one task_marked_overdue per open past-due step per IST day and the
+ * due-today / overdue reminders, idempotently.
+ */
+export async function runTimelineOverdueSweep(): Promise<EngineResult<TimelineSweepResult>> {
+  let admin: ReturnType<typeof createAdminClient>;
+  try { admin = createAdminClient(); } catch {
+    return fail("CONFIG_MISSING", "The timeline sweep needs SUPABASE_SECRET_KEY (or SUPABASE_SERVICE_ROLE_KEY) on the server.");
+  }
+  const { data, error } = await admin.rpc("fn_sync_overdue_timeline_events", {});
+  if (error) return { ok: false, error: mapDbError(error) };
+  return ok(z.looseObject({
+    today: z.string(), overdue_marked: z.number(), reminders_created: z.number(), reminders_updated: z.number(), snapshots_refreshed: z.number(),
+  }).parse(data) as TimelineSweepResult);
+}
+export type TimelineSweepResult = {
+  today: string; overdue_marked: number; reminders_created: number; reminders_updated: number; snapshots_refreshed: number;
+};

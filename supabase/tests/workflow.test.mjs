@@ -3578,3 +3578,320 @@ await expectErr('047: anon cannot read document links','anon','select * from v_s
 for (const id of [g, h, k, n, lt, ru]) await as('exec','select delete_student_permanently($1)',[id]);
 ok('047: permanent deletion still works with the deferred sync', (await db.query('select count(*)::int c from students where id = any($1)',[[g,h,k,n,lt,ru]])).rows[0].c===0);
 }
+
+// ---------------------------------------------------------------- 048 Process Timeline (deadlines · reminders · delay tracking)
+{
+const sql048 = readSql(laterMigrations.find(name => name.startsWith('048')));
+const uniId = async code => (await as('exec','select id from universities where code=$1',[code]))[0].id;
+const enroll = async (name, code='SEU') => (await as('exec',
+  "insert into students(first_name,university_id,date_of_birth,state) values($1,$2,(current_date - interval '20 years')::date,'Goa') returning id",[name,await uniId(code)]))[0].id;
+const activate = (sid, ago='3 hours') => as('exec',`select record_admission_payment($1,'full',0,(select amount from student_fees where student_id=$1 and code='ADMISSION_FEE' and retired_at is null),now()-interval '${ago}','upi')`,[sid]);
+const byCode = async (sid, code) => (await db.query('select i.* from student_dms_items i join dms_item_templates t on t.id=i.template_item_id where i.student_id=$1 and t.code=$2 and not i.is_archived',[sid,code])).rows[0];
+const putFile = async (sid, item, name) => {
+  const path = `dms/${sid}/stage-${item.stage_number}/${item.tab_category}/${item.id}/${crypto.randomUUID()}-${name}.pdf`;
+  await as('exec',"insert into storage.objects(bucket_id,name) values('student-documents',$1)",[path]);
+  return path;
+};
+const register = async (sid, item, name, replace=null) =>
+  (await as('exec',"select register_dms_file($1,$2,$3,'application/pdf',321,$4) id",[item.id, await putFile(sid,item,name), name+'.pdf', replace]))[0].id;
+/** Completes a checklist step the way staff do: a file on every open required document of the step. */
+const completeStep = async (sid, code) => {
+  const root = await byCode(sid, code);
+  const docs = root.is_folder ? (await db.query("select * from student_dms_items where parent_item_id=$1 and not is_archived and not is_optional and not is_folder and status not in ('completed','not_applicable') order by sort_order",[root.id])).rows : [root];
+  for (const it of docs) await register(sid, it, code.toLowerCase()+'-'+it.sort_order);
+};
+const payUsd = (sid, category, usd, ago='1 hour') => as('exec',
+  `select log_student_payment($1,$2,'wire_transfer',now()-interval '${ago}',$3,$4,null,'USD',null,null,'wsfx',null) id`,[sid,category,usd,usd*88]).then(r=>r[0].id);
+const fee = async (sid, category) => Number((await as('exec','select applicable_fee from v_student_fee_balances where student_id=$1 and fee_category=$2',[sid,category]))[0].applicable_fee);
+const tl = async sid => Object.fromEntries((await as('exec',`select rule_code, rule_kind, step_order, status, overdue_days, is_applicable, visa_processing_days, delay_days,
+  due_date_ist::text due, completed_date_ist::text done, trigger_date_ist::text trig, completed_at from v_student_timeline_steps where student_id=$1`,[sid])).map(r => [r.rule_code, r]));
+const events = async (sid, type=null, rule=null) => (await db.query(`select * from student_timeline_events where student_id=$1 and ($2::text is null or event_type=$2)
+  and ($3::text is null or rule_code=$3) order by id`,[sid,type,rule])).rows;
+const reminders = async (sid, type=null) => (await db.query('select * from student_timeline_reminders where student_id=$1 and ($2::text is null or reminder_type=$2) order by triggered_at, id',[sid,type])).rows;
+const counts = async sid => (await db.query(`select (select count(*) from student_timeline_steps where student_id=$1)::int s,
+  (select count(*) from student_timeline_reminders where student_id=$1)::int r, (select count(*) from student_timeline_events where student_id=$1)::int e`,[sid])).rows[0];
+const asSvc = async (sql, params=[]) => { await db.exec('reset role'); await db.query("select set_config('request.jwt.claim.sub','',false)"); await db.exec('set role service_role');
+  try { return (await db.query(sql, params)).rows; } finally { await db.exec('reset role'); } };
+const D = s => Date.UTC(+s.slice(0,4), +s.slice(5,7)-1, +s.slice(8,10));
+const diff = (a, b) => Math.round((D(a) - D(b)) / 86400000);
+const plus = (s, n) => new Date(D(s) + n*86400000).toISOString().slice(0,10);
+const istOf = async ts => (await db.query('select fn_ist_date($1::timestamptz)::text d',[ts])).rows[0].d;
+const paidDate = async (sid, category) => (await db.query(`select fn_ist_date(paid_at)::text d from payment_transactions where student_id=$1 and category=$2 and status='verified'
+  order by paid_at desc limit 1`,[sid,category])).rows[0].d;
+
+// ---- Before 048: real history the backfill must read (never invent).
+const bf = await enroll('Timeline Backfill 048');
+await activate(bf, '30 days');
+await completeStep(bf, 'APPLICATION_SUBMISSION');
+await completeStep(bf, 'MINISTRY_DECREE');                       // decree on file, bank statement missing → reminder
+const bf2 = await enroll('Timeline Backfill Bank 048');
+await activate(bf2, '30 days');
+await completeStep(bf2, 'MINISTRY_DECREE'); await completeStep(bf2, 'BANK_STATEMENT');   // nothing left to remind
+const ruPre = await enroll('Timeline Russia Pre 048', 'CSMU');
+await activate(ruPre, '10 days');
+const crmState = async () => JSON.stringify({
+  pays:(await db.query('select id,amount,status,paid_at,category from payment_transactions order by id')).rows,
+  fees:(await db.query('select id,amount,amount_paid,status from student_fees order by id')).rows,
+  items:(await db.query('select id,status,is_archived,updated_at from student_dms_items order by id')).rows,
+  files:(await db.query('select id,dms_item_id,is_current from student_dms_files order by id')).rows,
+  visas:(await db.query('select id,is_current from student_visa_records order by id')).rows });
+const crmBefore = await crmState();
+
+await db.exec(sql048);
+console.log('applied 048');
+const timelineState = async () => JSON.stringify({ steps:(await db.query('select * from student_timeline_steps order by id')).rows,
+  rem:(await db.query('select * from student_timeline_reminders order by id')).rows, ev:(await db.query('select * from student_timeline_events order by id')).rows });
+const firstRun = await timelineState();
+await db.exec(sql048);
+ok('048 is idempotent (a second run changes no rule, step, reminder or event)', firstRun === await timelineState());
+ok('048: zero CRM data touched (payments, fees, checklist items, files, visa records)', crmBefore === await crmState());
+
+// ---- Rules = configuration (only georgia_v2)
+const rules = (await as('exec','select layout, rule_code, rule_kind, step_order, step_code, anchor_rule_code, offset_days, offset_source from workflow_timeline_rules order by eval_order'));
+ok('048: georgia_v2 has exactly 15 numbered steps + the Stage 1 window; no other workflow has rules',
+  rules.every(r => r.layout==='georgia_v2') && rules.filter(r => r.rule_kind==='step').map(r => r.step_order).join()==='1,2,3,4,5,6,7,8,9,10,11,12,13,14,15'
+  && rules.filter(r => r.rule_kind==='stage_window').map(r => r.rule_code).join()==='STAGE_1_WINDOW');
+ok('048: the 15 steps track the real georgia_v2 step codes in order',
+  rules.filter(r => r.rule_kind==='step').map(r => r.step_code).join()===
+  'INITIAL_PAYMENT,DOCUMENT_COLLECTION,APPLICATION_SUBMISSION,TEST_SCHEDULE,DEMAND_NOTE,PAYMENT_PROCESSING,EQE_APPLICATION,APPLICATION_LETTER,EQE_DOCUMENT,MINISTRY_DECREE,RECTOR,INVITATION_LETTER,VISA_APPLICATION,VISA_RECEIVED,SECOND_INSTALMENT_TRC_DOCUMENTATION');
+ok('048: anchors and offsets as specified', rules.map(r => `${r.rule_code}<${r.anchor_rule_code ?? '-'}+${r.offset_source==='fixed' ? r.offset_days : 'visa'}`).join('|')===
+  'INITIAL_PAYMENT<-+0|DOCUMENT_COLLECTION<INITIAL_PAYMENT+0|APPLICATION_SUBMISSION<INITIAL_PAYMENT+0|TEST_SCHEDULE<INITIAL_PAYMENT+7|DEMAND_NOTE<INITIAL_PAYMENT+7'
+  +'|STAGE_1_WINDOW<INITIAL_PAYMENT+9|FIRST_INSTALMENT<STAGE_1_WINDOW+10|EQE_APPLICATION<FIRST_INSTALMENT+0|APPLICATION_LETTER<EQE_APPLICATION+7|EQE_DOCUMENT<APPLICATION_LETTER+7'
+  +'|MINISTRY_DECREE<EQE_DOCUMENT+7|RECTOR<MINISTRY_DECREE+7|INVITATION_LETTER<RECTOR+7|VISA_APPLICATION<INVITATION_LETTER+1|VISA_RECEIVED<VISA_APPLICATION+visa|SECOND_INSTALMENT<VISA_RECEIVED+10');
+ok('048: Hostel and Insurance are never timeline steps (nor Bank Statement)', !rules.some(r => ['HOSTEL','INSURANCE','BANK_STATEMENT'].includes(r.step_code)));
+
+// ---- Backfill
+const today = (await db.query('select fn_ist_today()::text t')).rows[0].t;
+{ const t = await tl(bf); const P = await paidDate(bf,'admission_fee');
+  ok('048 backfill: Initial Payment completes on the real payment date; Stage 1 deadlines from it', t.INITIAL_PAYMENT.done===P && t.INITIAL_PAYMENT.status==='completed_on_time'
+    && t.DOCUMENT_COLLECTION.due===P && t.TEST_SCHEDULE.due===plus(P,7) && t.STAGE_1_WINDOW.due===plus(P,9));
+  ok('048 backfill: an already-completed step keeps its real completion date and delay', t.APPLICATION_SUBMISSION.done===today
+    && t.APPLICATION_SUBMISSION.delay_days===diff(today,P) && t.APPLICATION_SUBMISSION.status==='completed_late');
+  ok('048 backfill: open steps are overdue from history, nothing is invented downstream', t.DOCUMENT_COLLECTION.status==='overdue'
+    && t.DOCUMENT_COLLECTION.overdue_days===diff(today,P) && t.FIRST_INSTALMENT.status==='not_started' && t.FIRST_INSTALMENT.due===null);
+  const ev = await events(bf);
+  ok('048 backfill: one timeline_backfilled event, no fabricated per-step history', ev.filter(e => e.event_type==='timeline_backfilled').length===1
+    && !ev.some(e => ['step_activated','deadline_calculated','step_completed','step_completed_late'].includes(e.event_type)));
+  ok('048 backfill: Ministry Decree already received + Bank Statement missing → one persistent reminder',
+    (await reminders(bf,'ministry_decree_bank_statement')).length===1 && (await reminders(bf,'ministry_decree_bank_statement'))[0].is_persistent_modal===true);
+  ok('048 backfill: Bank Statement already on file → no retro pop-up', (await reminders(bf2)).length===0);
+  const ru = await counts(ruPre);
+  ok('048 backfill: a Russia (russia_v1) student gets zero steps, reminders or events', ru.s===0 && ru.r===0 && ru.e===0); }
+
+// ---- Status maths (IST calendar days) — parity string pinned in tests/process-timeline.test.mjs
+const matrix = (await db.query(`select string_agg(fn_timeline_status(a,v,d::date,c::date,'2027-03-10'::date)||':'||fn_timeline_overdue_days(d::date,c::date,'2027-03-10'::date),',' order by n) s
+  from (values (1,false,true,'2027-03-10',null),(2,true,false,null,null),(3,true,true,null,null),(4,true,true,'2027-03-11',null),(5,true,true,'2027-03-10',null),
+    (6,true,true,'2027-03-09',null),(7,true,true,'2027-03-08',null),(8,true,true,'2027-03-10','2027-03-10'),(9,true,true,'2027-03-10','2027-03-12'),
+    (10,true,true,'2027-03-10','2027-03-01'),(11,true,true,null,'2027-03-05')) x(n,a,v,d,c)`)).rows[0].s;
+ok('048: fn_timeline_status / overdue_days matrix', matrix===
+  'not_applicable:0,not_started:0,awaiting_input:0,upcoming:0,due_today:0,overdue:1,overdue:2,completed_on_time:0,completed_late:0,completed_on_time:0,completed_on_time:0');
+ok('048: IST calendar boundary — 18:29:59 UTC is still the same IST day, 18:30 UTC is the next',
+  await istOf('2027-03-09T18:29:59Z')==='2027-03-09' && await istOf('2027-03-09T18:30:00Z')==='2027-03-10');
+
+// ---- Live end-to-end: all 15 Georgia steps
+const g = await enroll('Timeline Georgia 048');
+await activate(g, '20 days');
+const P = await paidDate(g,'admission_fee');
+let t = await tl(g);
+ok('048 step 1: the Initial Payment activates Stage 1 — Steps 2 & 3 due +0, Steps 4 & 5 due +7, Stage 1 window +9',
+  t.INITIAL_PAYMENT.done===P && t.INITIAL_PAYMENT.due===P && t.DOCUMENT_COLLECTION.due===P && t.APPLICATION_SUBMISSION.due===P
+  && t.TEST_SCHEDULE.due===plus(P,7) && t.DEMAND_NOTE.due===plus(P,7) && t.STAGE_1_WINDOW.due===plus(P,9));
+ok('048: overdue counts against today in IST', t.DOCUMENT_COLLECTION.status==='overdue' && t.DOCUMENT_COLLECTION.overdue_days===diff(today,P)
+  && t.TEST_SCHEDULE.overdue_days===diff(today,P)-7 && t.STAGE_1_WINDOW.overdue_days===diff(today,P)-9);
+ok('048: later steps are not started (no false deadlines)', ['FIRST_INSTALMENT','EQE_APPLICATION','VISA_RECEIVED','SECOND_INSTALMENT'].every(c => t[c].status==='not_started' && t[c].due===null));
+ok('048: activation is audited (step_activated + deadline_calculated per Stage 1 step; payment_logged + step_completed for Step 1)',
+  (await events(g,'step_activated')).length===6 && (await events(g,'deadline_calculated')).length===6
+  && (await events(g,'payment_logged','INITIAL_PAYMENT')).length===1 && (await events(g,'step_completed','INITIAL_PAYMENT')).length===1
+  && (await events(g,'deadline_calculated','TEST_SCHEDULE'))[0].metadata.due_date===plus(P,7));
+
+await completeStep(g, 'APPLICATION_SUBMISSION');
+t = await tl(g);
+ok('048 steps 2 & 3 independent: Application Submission completes late, Document Collection stays overdue',
+  t.APPLICATION_SUBMISSION.status==='completed_late' && t.APPLICATION_SUBMISSION.delay_days===diff(today,P) && t.DOCUMENT_COLLECTION.status==='overdue'
+  && (await events(g,'step_completed_late','APPLICATION_SUBMISSION'))[0].metadata.delay_days===diff(today,P)
+  && (await events(g,'document_received','APPLICATION_SUBMISSION')).length===1);
+await as('exec',"select set_test_schedule_status($1,'passed',now())",[g]);
+t = await tl(g);
+ok('048 steps 4 & 5 independent: Test Schedule completes (late by N−7), Demand Note does NOT', t.TEST_SCHEDULE.status==='completed_late'
+  && t.TEST_SCHEDULE.delay_days===diff(today,P)-7 && t.DEMAND_NOTE.status==='overdue' && t.DEMAND_NOTE.done===null && t.STAGE_1_WINDOW.done===null);
+await completeStep(g, 'DOCUMENT_COLLECTION');
+ok('048: Stage 1 stays open until every step is done', (await tl(g)).STAGE_1_WINDOW.done===null && (await tl(g)).FIRST_INSTALMENT.status==='not_started');
+await completeStep(g, 'DEMAND_NOTE');
+t = await tl(g);
+ok('048 Stage 1 window: completes with the last Stage 1 step and keeps its 9-day delay', t.STAGE_1_WINDOW.done===today && t.STAGE_1_WINDOW.delay_days===diff(today,P)-9
+  && t.STAGE_1_WINDOW.status==='completed_late');
+ok('048 step 6: Stage 1 completion activates First Instalment (+10 days)', t.FIRST_INSTALMENT.due===plus(today,10) && t.FIRST_INSTALMENT.status==='upcoming');
+
+// Hostel & Insurance never block or trigger anything.
+const evBefore = (await events(g)).length;
+await completeStep(g, 'HOSTEL'); await completeStep(g, 'INSURANCE');
+ok('048: uploading Hostel / Insurance creates no timeline step, deadline or event', (await events(g)).length===evBefore
+  && !Object.values(await tl(g)).some(r => ['HOSTEL','INSURANCE'].includes(r.rule_code)));
+
+const fiPay = await payUsd(g, 'first_instalment', await fee(g,'first_instalment'), '5 days');
+const FI = await paidDate(g,'first_instalment');
+t = await tl(g);
+ok('048 step 6: the First Instalment payment record completes Step 6 (on time) — no separate proof needed', t.FIRST_INSTALMENT.done===FI && t.FIRST_INSTALMENT.status==='completed_on_time'
+  && (await events(g,'payment_logged','FIRST_INSTALMENT'))[0].metadata.payment_id===fiPay);
+ok('048 step 7: EQE Application is due the same day as the First Instalment payment (+0)', t.EQE_APPLICATION.due===FI && t.EQE_APPLICATION.status==='overdue');
+await completeStep(g, 'EQE_APPLICATION');
+t = await tl(g);
+const eqeCompletedAt = t.EQE_APPLICATION.completed_at;
+ok('048 step 7 late + step 8 activated (+7 from EQE Application)', t.EQE_APPLICATION.delay_days===diff(today,FI) && t.APPLICATION_LETTER.due===plus(today,7));
+
+// Upstream correction: confirmed payments are frozen (014), so a First Instalment date moves when the fee is revised up
+// (balance reopens) and a later payment settles it again — Step 6's completion date changes and only its dependants follow.
+const appLetterDue = t.APPLICATION_LETTER.due;
+const stage1Rows = tl0 => JSON.stringify(['INITIAL_PAYMENT','DOCUMENT_COLLECTION','APPLICATION_SUBMISSION','TEST_SCHEDULE','DEMAND_NOTE','STAGE_1_WINDOW'].map(c => tl0[c]));
+const stage1Before = stage1Rows(t);
+await as('exec','select set_student_fee_amount($1,$2,$3,$4)',[g, 'first_instalment', (await fee(g,'first_instalment'))+50, 'Revised by the university']);
+t = await tl(g);
+ok('048: reopening the First Instalment balance reopens Step 6 (audited) while completed Step 7 keeps its deadline and delay',
+  t.FIRST_INSTALMENT.done===null && t.FIRST_INSTALMENT.status==='upcoming' && t.EQE_APPLICATION.due===FI && t.EQE_APPLICATION.delay_days===diff(today,FI)
+  && (await events(g,'step_reopened','FIRST_INSTALMENT')).length===1);
+await payUsd(g, 'first_instalment', 50, '10 minutes');
+const FI2 = await paidDate(g,'first_instalment');
+t = await tl(g);
+const recalc = (await events(g,'deadline_recalculated','EQE_APPLICATION')).at(-1);
+ok('048 recalculation: the new First Instalment date moves Step 7\'s deadline and re-evaluates its delay (previous + new due logged)',
+  FI2!==FI && t.FIRST_INSTALMENT.done===FI2 && t.EQE_APPLICATION.due===FI2 && t.EQE_APPLICATION.delay_days===diff(today,FI2)
+  && recalc.metadata.previous_due_date===FI && recalc.metadata.new_due_date===FI2 && recalc.metadata.new_delay_days===diff(today,FI2));
+ok('048 recalculation: actual completion timestamps are preserved and unrelated steps are never reset',
+  t.EQE_APPLICATION.completed_at.getTime()===eqeCompletedAt.getTime() && t.APPLICATION_LETTER.due===appLetterDue
+  && (await events(g,'deadline_recalculated','APPLICATION_LETTER')).length===0 && stage1Before===stage1Rows(t));
+
+await completeStep(g, 'APPLICATION_LETTER');
+ok('048 step 9: EQE Document due +7 after Application Letter', (await tl(g)).EQE_DOCUMENT.due===plus(today,7) && (await tl(g)).APPLICATION_LETTER.status==='completed_on_time');
+await completeStep(g, 'EQE_DOCUMENT');
+ok('048 step 10: Ministry Decree due +7 after EQE Document', (await tl(g)).MINISTRY_DECREE.due===plus(today,7));
+ok('048: no Bank Statement reminder before the Ministry Decree', (await reminders(g)).length===0);
+await completeStep(g, 'MINISTRY_DECREE');
+let md = await reminders(g,'ministry_decree_bank_statement');
+ok('048: receiving the Ministry Decree raises the persistent Bank Statement reminder in the same transaction', md.length===1 && md[0].is_persistent_modal
+  && md[0].acknowledged_at===null && (await events(g,'reminder_generated','MINISTRY_DECREE')).length===1);
+ok('048: the pop-up copy is exact', md[0].title==='Ministry Decree Received'
+  && md[0].message==="The Ministry Decree has been received successfully. Please collect the student's parents' Bank Statement and keep it ready for the next processing requirements.");
+ok('048 step 11: Rector Decree due +7 after Ministry Decree', (await tl(g)).RECTOR.due===plus(today,7));
+await completeStep(g, 'RECTOR');
+ok('048: the reminder survives other activity until it is acknowledged', (await reminders(g,'ministry_decree_bank_statement'))[0].acknowledged_at===null);
+ok('048 step 12: Invitation Letter due +7 after Rector Decree', (await tl(g)).INVITATION_LETTER.due===plus(today,7));
+await expectErr('048: acknowledging another student\'s reminder is refused','exec','select acknowledge_timeline_reminder($1,$2)',[bf, md[0].id],'NOT_FOUND');
+await expectErr('048: anon cannot acknowledge','anon','select acknowledge_timeline_reminder($1,$2)',[g, md[0].id],'permission denied');
+const ack = (await as('fin','select acknowledge_timeline_reminder($1,$2) r',[g, md[0].id]))[0].r;
+ok('048: Done stores acknowledged_at + acknowledged_by and logs reminder_acknowledged', ack.acknowledged_at && ack.acknowledged_by===U.fin
+  && (await events(g,'reminder_acknowledged')).length===1 && (await events(g,'reminder_acknowledged'))[0].actor_id===U.fin);
+await as('exec','select acknowledge_timeline_reminder($1,$2)',[g, md[0].id]);
+ok('048: Done twice is idempotent (no second audit line, first acknowledger kept)', (await events(g,'reminder_acknowledged')).length===1
+  && (await reminders(g,'ministry_decree_bank_statement'))[0].acknowledged_by===U.fin);
+const mdItem = await byCode(g,'MINISTRY_DECREE');
+const mdFile = (await db.query('select id from student_dms_files where dms_item_id=$1 and is_current',[mdItem.id])).rows[0].id;
+await register(g, mdItem, 'ministry-v2', mdFile);
+await db.query("select fn_sync_student_timeline($1)",[g]);
+ok('048: replacing the Ministry Decree / re-syncing never re-triggers the acknowledged reminder', (await reminders(g,'ministry_decree_bank_statement')).length===1
+  && (await db.query("select fn_timeline_reminder($1,'ministry_decree_bank_statement','MINISTRY_DECREE','MINISTRY_DECREE','x','y',true,'{}') r",[g])).rows[0].r===null);
+let immutable = false;
+try { await db.query('update student_timeline_reminders set acknowledged_at=null, acknowledged_by=null where id=$1',[md[0].id]); } catch (e) { immutable = e.hint==='IMMUTABLE'; }
+ok('048: an acknowledgement can never be cleared', immutable);
+
+await completeStep(g, 'INVITATION_LETTER');
+t = await tl(g);
+ok('048 step 13: Visa Application due +1 after Invitation Letter', t.VISA_APPLICATION.due===plus(today,1) && t.VISA_APPLICATION.status==='upcoming');
+await completeStep(g, 'VISA_APPLICATION');
+t = await tl(g);
+ok('048 step 14: Visa Received activates on Visa Application completion and waits for the Visa Duration', t.VISA_RECEIVED.status==='awaiting_input'
+  && t.VISA_RECEIVED.trig===today && t.VISA_RECEIVED.due===null);
+await expectErr('048: Visa Duration must be 10, 15 or 30','exec','select set_visa_processing_days($1,12)',[g],'INVALID_DURATION');
+await as('exec','select set_visa_processing_days($1,15)',[g]);
+t = await tl(g);
+ok('048: Visa Duration 15 → Visa Received due +15, stored on the Visa Application row', t.VISA_APPLICATION.visa_processing_days===15 && t.VISA_RECEIVED.due===plus(today,15)
+  && (await events(g,'visa_duration_selected')).at(-1).metadata.new_days===15 && (await events(g,'deadline_calculated','VISA_RECEIVED')).at(-1).metadata.due_date===plus(today,15));
+await as('mgr','select set_visa_processing_days($1,30)',[g]);
+const vr = (await events(g,'deadline_recalculated','VISA_RECEIVED')).at(-1);
+ok('048: updating the Visa Duration recalculates only Visa Received (previous + new due dates logged)', (await tl(g)).VISA_RECEIVED.due===plus(today,30)
+  && vr.metadata.previous_due_date===plus(today,15) && vr.metadata.new_due_date===plus(today,30) && vr.actor_id===U.mgr);
+const evCount = (await events(g)).length;
+await as('exec','select set_visa_processing_days($1,30)',[g]);
+ok('048: setting the same duration again is a no-op', (await events(g)).length===evCount);
+await as('exec','select set_visa_processing_days($1,10)',[g]);
+ok('048: Visa Duration 10 → +10', (await tl(g)).VISA_RECEIVED.due===plus(today,10));
+const visaPath = `ocr/${g}/visa/${crypto.randomUUID()}-v.pdf`;
+await as('exec',"insert into storage.objects(bucket_id,name) values('student-documents',$1)",[visaPath]);
+await as('exec',"select register_travel_document($1,'visa',$2,'v.pdf','application/pdf')",[g, visaPath]);
+t = await tl(g);
+ok('048 step 14: the existing visa record completes Visa Received automatically', t.VISA_RECEIVED.done===today && t.VISA_RECEIVED.status==='completed_on_time');
+ok('048 step 15: Visa Received activates Second Instalment (+10)', t.SECOND_INSTALMENT.due===plus(today,10) && t.SECOND_INSTALMENT.status==='upcoming');
+const siPay = await payUsd(g, 'second_instalment', await fee(g,'second_instalment'));
+t = await tl(g);
+ok('048 step 15: the Second Instalment payment record completes Step 15', t.SECOND_INSTALMENT.status==='completed_on_time'
+  && (await events(g,'payment_logged','SECOND_INSTALMENT'))[0].metadata.payment_id===siPay);
+const all = Object.values(t);
+ok('048: all 15 steps + the Stage 1 window are complete, with delays kept permanently', all.length===16 && all.every(r => r.done!==null)
+  && t.APPLICATION_SUBMISSION.delay_days===diff(today,P) && t.TEST_SCHEDULE.delay_days===diff(today,P)-7 && t.STAGE_1_WINDOW.delay_days===diff(today,P)-9);
+{ const types = new Set((await events(g)).map(e => e.event_type));
+  ok('048: the audit log holds every lifecycle event type, each with its actor', ['step_activated','deadline_calculated','deadline_recalculated','reminder_generated',
+    'reminder_acknowledged','document_received','payment_logged','visa_duration_selected','step_completed','step_completed_late','step_reopened']
+    .every(type => types.has(type)) && (await events(g,'document_received')).every(e => e.actor_id===U.exec)); }
+let histImmutable = false;
+try { await db.query("update student_timeline_events set metadata='{}' where student_id=$1",[g]); } catch (e) { histImmutable = e.hint==='IMMUTABLE'; }
+ok('048: timeline events are append-only', histImmutable);
+
+// ---- University exceptions (DTMU / TSMU / TMA): no EQE Application, no Second Instalment
+const ts = await enroll('Timeline TSMU 048', 'TSMU');
+await activate(ts, '4 days');
+for (const c of ['DOCUMENT_COLLECTION','APPLICATION_SUBMISSION','DEMAND_NOTE']) await completeStep(ts, c);
+await as('exec',"select set_test_schedule_status($1,'passed',now())",[ts]);
+await payUsd(ts, 'first_instalment', await fee(ts,'first_instalment'), '1 day');
+const tsFI = await paidDate(ts,'first_instalment');
+t = await tl(ts);
+ok('048 exceptions: EQE Application and Second Instalment are not applicable (no deadline, no reminder)', t.EQE_APPLICATION.status==='not_applicable'
+  && t.EQE_APPLICATION.due===null && t.SECOND_INSTALMENT.status==='not_applicable');
+ok('048 exceptions: Application Letter is anchored where EQE Application would have started (First Instalment + 7)', t.APPLICATION_LETTER.due===plus(tsFI,7));
+
+// ---- Russia (russia_v1): nothing at all
+const ru = await enroll('Timeline Russia 048', 'CSMU');
+await activate(ru, '15 days');
+await completeStep(ru, 'APPLICATION_SUBMISSION'); await completeStep(ru, 'INVITATION_LETTER');
+const ruc = await counts(ru);
+ok('048: a Russia student gets zero Georgia timeline steps, reminders or events', ruc.s===0 && ruc.r===0 && ruc.e===0
+  && (await as('exec','select get_student_timeline($1) r',[ru]))[0].r.configured===false);
+await expectErr('048: Visa Duration on a workflow without a timeline is refused','exec','select set_visa_processing_days($1,15)',[ru],'TIMELINE_NOT_CONFIGURED');
+
+// ---- Daily overdue sweep (no profile needs to be opened)
+const o = await enroll('Timeline Overdue 048');
+await activate(o, '3 days');
+const oP = await paidDate(o,'admission_fee');
+await expectErr('048: the sweep is not callable by signed-in users','exec','select fn_sync_overdue_timeline_events()',[],'permission denied');
+const sweep1 = (await asSvc('select fn_sync_overdue_timeline_events() r'))[0].r;
+const oMarks = async () => (await events(o,'task_marked_overdue')).map(e => e.rule_code+'@'+e.metadata.as_of).sort().join();
+ok('048 sweep: one task_marked_overdue per overdue step for today, plus an overdue reminder each', sweep1.today===today
+  && await oMarks()===['APPLICATION_SUBMISSION@'+today,'DOCUMENT_COLLECTION@'+today].sort().join()
+  && (await reminders(o,'step_overdue')).length===2 && (await reminders(o,'step_overdue')).every(r => r.metadata.overdue_days===diff(today,oP) && !r.is_persistent_modal));
+await asSvc('select fn_sync_overdue_timeline_events()');
+ok('048 sweep: running again the same day duplicates nothing', (await events(o,'task_marked_overdue')).length===2 && (await reminders(o)).length===2);
+await asSvc('select fn_sync_overdue_timeline_events($1::date)',[plus(today,1)]);
+ok('048 sweep: the next day adds one mark per step and updates (not duplicates) the reminder', (await events(o,'task_marked_overdue')).length===4
+  && (await reminders(o,'step_overdue')).length===2 && (await reminders(o,'step_overdue')).every(r => r.metadata.overdue_days===diff(today,oP)+1));
+await asSvc('select fn_sync_overdue_timeline_events($1::date)',[plus(oP,7)]);
+ok('048 sweep: steps due that day get a Due Today reminder', (await reminders(o,'step_due_today')).map(r => r.rule_code).sort().join()==='DEMAND_NOTE,TEST_SCHEDULE');
+await completeStep(o, 'APPLICATION_SUBMISSION');
+ok('048: completing a step resolves its overdue reminder', (await reminders(o,'step_overdue')).find(r => r.rule_code==='APPLICATION_SUBMISSION').resolved_at!==null
+  && (await reminders(o,'step_overdue')).find(r => r.rule_code==='DOCUMENT_COLLECTION').resolved_at===null);
+
+// ---- Read model, privileges, realtime, deletion
+const snapG = (await as('exec','select get_student_timeline($1) r',[g]))[0].r;
+ok('048: get_student_timeline returns stage-ordered steps, reminders and audit', snapG.configured && snapG.steps.length===16 && snapG.steps[0].rule_code==='INITIAL_PAYMENT'
+  && snapG.steps.at(-1).rule_code==='SECOND_INSTALMENT' && snapG.reminders.length===1 && snapG.events.length>20 && snapG.today===today);
+await expectErr('048: anon cannot read timeline steps','anon','select * from student_timeline_steps',[],'permission denied');
+await expectErr('048: anon cannot read the timeline','anon','select get_student_timeline($1)',[g],'permission denied');
+await expectErr('048: clients cannot write timeline steps','exec','update student_timeline_steps set due_date_ist=current_date where student_id=$1',[g],'permission denied');
+await expectErr('048: clients cannot insert reminders','exec',"insert into student_timeline_reminders(student_id,reminder_type,dedupe_key,title,message) values($1,'x','x','x','x')",[g],'permission denied');
+await expectErr('048: clients cannot write rules','exec','delete from workflow_timeline_rules',[],'permission denied');
+await expectErr('048: the sync is internal','exec','select fn_sync_student_timeline($1)',[g],'permission denied');
+ok('048: any signed-in user reads rules and the live view', (await as('fin','select count(*)::int n from workflow_timeline_rules'))[0].n===16
+  && (await as('fin','select count(*)::int n from v_student_timeline_steps where student_id=$1',[g]))[0].n===16);
+ok('048: Realtime publishes the three timeline tables', (await db.query("select count(*)::int n from pg_publication_tables where pubname='supabase_realtime' and tablename in ('student_timeline_steps','student_timeline_reminders','student_timeline_events')")).rows[0].n===3);
+for (const id of [bf, bf2, ruPre, g, ts, ru, o]) await as('exec','select delete_student_permanently($1)',[id]);
+ok('048: permanent deletion removes timeline steps, reminders and events (cascade)', (await db.query(`select
+  (select count(*) from student_timeline_steps where student_id=any($1)) + (select count(*) from student_timeline_reminders where student_id=any($1))
+  + (select count(*) from student_timeline_events where student_id=any($1)) n`,[[bf, bf2, ruPre, g, ts, ru, o]])).rows[0].n==0);
+}

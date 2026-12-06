@@ -14,6 +14,8 @@ import type {
 import { paymentPlan } from "@/lib/dms";
 import { dayKey } from "@/lib/utils";
 import { loadCourierTracking, type CourierTrackingData } from "@/lib/courier/loader";
+import { loadProcessTimeline } from "@/lib/process-timeline";
+import type { ProcessTimeline } from "@/lib/process-timeline-model";
 import {
   affidavitEndpoints, PERSON_DETAIL_KEYS, PERSON_ROLES, type AffidavitHistoryEntry, type PersonDetailKey, type PersonProfileEntry, type PersonRole,
 } from "@/lib/affidavits/registry";
@@ -113,6 +115,11 @@ export type CockpitData = {
   /** 043: saved Name Diversion Details (one entry per person that has a saved row). */
   /** 044: Saved Person Details (Settings → Affidavit Generator). */
   personDetails: { available: boolean; profiles: PersonProfileEntry[] };
+  /**
+   * 048: Process Timeline (deadlines, delays, reminders, audit history) from get_student_timeline. `configured` is false
+   * for a workflow without timeline rules (Russia, legacy) — no deadline, badge or reminder is shown then.
+   */
+  timeline: ProcessTimeline;
 };
 
 /** The raw OCR payload stays on the server. */
@@ -139,7 +146,7 @@ export async function loadCockpit(studentId: string): Promise<CockpitData | null
   ]);
   if (!student.data || !overview.data) return null;
 
-  const [{ data: workflow }, { data: uni }, { data: ticket }, { data: visa }, { data: neet }, { data: neetHistory }, { data: neetCredentials }, courier, affidavits, personDetails] = await Promise.all([
+  const [{ data: workflow }, { data: uni }, { data: ticket }, { data: visa }, { data: neet }, { data: neetHistory }, { data: neetCredentials }, courier, affidavits, personDetails, timeline] = await Promise.all([
     supabase.from("workflow_templates").select("name").eq("id", student.data.workflow_template_id).maybeSingle(),
     supabase.from("v_university_catalog").select("country_code").eq("id", student.data.university_id).maybeSingle(),
     supabase.from("student_flight_tickets").select("*").eq("student_id", studentId).eq("is_current", true).maybeSingle(),
@@ -155,6 +162,7 @@ export async function loadCockpit(studentId: string): Promise<CockpitData | null
       }),
     loadAffidavitHistory(supabase, studentId),
     loadPersonDetails(supabase, studentId),
+    loadProcessTimeline(studentId),
   ]);
   const now = new Date();
 
@@ -205,5 +213,6 @@ export async function loadCockpit(studentId: string): Promise<CockpitData | null
     courier: courier as CourierTrackingData & { available: boolean },
     affidavits,
     personDetails,
+    timeline,
   };
 }

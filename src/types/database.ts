@@ -628,6 +628,21 @@ export type Database = {
       // 046: versioned multi-leg flight itineraries (read-only for clients; written by the 046 functions only:
       // the 033/034 ticket OCR sync, save_flight_itinerary and update_flight_itinerary).
       student_flight_itineraries: Table<import("@/lib/departures-model").FlightItinerary, never, never>;
+      // 048: Process Timeline. Rules are workflow configuration (read-only); the runtime tables are written only by the
+      // 048 functions (fn_sync_student_timeline via triggers, set_visa_processing_days, acknowledge_timeline_reminder,
+      // fn_sync_overdue_timeline_events). Events are append-only.
+      workflow_timeline_rules: Table<{ layout: string; rule_code: string; rule_kind: import("@/lib/process-timeline-model").TimelineRuleKind;
+        stage_number: number; step_order: number | null; eval_order: number; title: string; step_code: string | null;
+        completion_source: import("@/lib/process-timeline-model").TimelineCompletionSource; payment_category: string | null;
+        payment_completion: "first_payment" | "settled" | null; anchor_rule_code: string | null; offset_days: number;
+        offset_source: "fixed" | "anchor_visa_processing_days"; captures_visa_duration: boolean; completion_reminder_type: string | null;
+        completion_reminder_title: string | null; completion_reminder_message: string | null; completion_reminder_unless_step: string | null;
+        is_active: boolean; created_at: string; updated_at: string }, never, never>;
+      student_timeline_steps: Table<Omit<import("@/lib/process-timeline-model").TimelineStepRow,
+        "eval_order" | "anchor_rule_code" | "offset_source" | "captures_visa_duration" | "completion_source" | "status" | "overdue_days" | "today_ist">
+        & { status_snapshot: import("@/lib/process-timeline-model").TimelineStatus; created_at: string }, never, never>;
+      student_timeline_reminders: Table<import("@/lib/process-timeline-model").TimelineReminder, never, never>;
+      student_timeline_events: Table<import("@/lib/process-timeline-model").TimelineEvent, never, never>;
       // 032: layout registry, per-layout stage lists and Payments-tab configuration (read-only for clients).
       dms_layouts: Table<{ code: import("@/lib/dms").DmsLayout; name: string; is_step_layout: boolean; created_at: string }, never, never>;
       dms_layout_stages: Table<{ layout: import("@/lib/dms").DmsLayout; stage_number: number; short_name: string; full_name: string; stage_kind: import("@/lib/dms").StageKind | null }, never, never>;
@@ -646,6 +661,8 @@ export type Database = {
       /** 047: visa-submission documents per student (template configuration minus university exceptions). */
       v_student_visa_requirements: { Row: import("@/lib/dms").VisaRequirement; Relationships: [] };
       v_student_fee_balances: { Row: import("@/lib/dms").FeeBalance; Relationships: [] };
+      /** 048: timeline rows with status / overdue_days against today in IST. */
+      v_student_timeline_steps: { Row: import("@/lib/process-timeline-model").TimelineStepRow; Relationships: [] };
       v_current_refunds: { Row: RefundRow; Relationships: [] };
       v_university_catalog: { Row: UniversityCatalogRow; Relationships: [] };
       v_student_overview: { Row: StudentOverviewRow; Relationships: [] };
@@ -686,6 +703,14 @@ export type Database = {
       update_travel_document: { Args: { p_doc_type:import("@/lib/travel-docs").TravelDocType; p_record:string; p_fields:Json }; Returns:Json };
       save_flight_itinerary: { Args: { p_student:string; p_legs:Json; p_source?:"manual"|"ocr_corrected"; p_document?:string|null }; Returns:Json };
       update_flight_itinerary: { Args: { p_itinerary:string; p_legs?:Json|null; p_verify?:boolean }; Returns:Json };
+      /** 048: the student's Process Timeline (steps with live IST status, reminders, audit history). */
+      get_student_timeline: { Args: { p_student:string }; Returns:Json };
+      /** 048: marks a reminder Done (idempotent); returns the reminder row. */
+      acknowledge_timeline_reminder: { Args: { p_student:string; p_reminder:string }; Returns:Json };
+      /** 048: Visa Duration 10 | 15 | 30 on the Visa Application row; returns get_student_timeline. */
+      set_visa_processing_days: { Args: { p_student:string; p_days:number }; Returns:Json };
+      /** 048: service_role only (cron). Idempotent per IST day. */
+      fn_sync_overdue_timeline_events: { Args: { p_today?:string|null }; Returns:Json };
       /** 035: soft-archives the current ticket / visa (is_current = false, file kept, activity logged). Idempotent. */
       archive_travel_document: { Args: { p_student_id:string; p_doc_type:import("@/lib/travel-docs").TravelDocType }; Returns:Json };
       /** 038: returns the saved NeetRecord as JSON. */

@@ -15,6 +15,8 @@ import {
 import { RefundBanner, RefundDrawer } from "./refund";
 import { StudentHeader } from "./hero";
 import { StagesTab } from "./tab-stages";
+import { TimelineTab } from "./tab-timeline";
+import { MinistryDecreeReminderModal } from "./ministry-decree-reminder-modal";
 import { UploadProvider } from "@/components/dms/upload-manager";
 import { DocumentRepository } from "@/components/dms/repository";
 import { ActivityTab, SettingsTab } from "./tab-misc";
@@ -33,8 +35,8 @@ import { groupOf, indexSteps, isStepLayout, nextStep, type PaymentCategoryKey, t
 
 export function StudentCockpit({ data, viewer, initialTab }: { data: CockpitData; viewer: { id: string; role: AppRole }; initialTab: CockpitTab }) {
   const [tab, setTab] = useState<CockpitTab>(initialTab);
-  // Real-time sync, scoped to this student: uploads, replacements, N/A toggles and payments made anywhere (this tab,
-  // another tab, another user) refresh every tab of this profile — Stages, Payments, Documents, Overview, Activity.
+  // Real-time sync, scoped to this student: uploads, replacements, N/A toggles, payments and timeline changes made anywhere
+  // (this tab, another tab, another user) refresh every tab of this profile — Stages, Timeline, Payments, Documents, Overview, Activity.
   useCrmRealtime({ studentId: data.student.id, tables: STUDENT_PROFILE_TABLES });
   const [stageSelection, setStageSelection] = useState<number | null>(null);
   const [openStepId, setOpenStepId] = useState<string | null>(null);
@@ -166,6 +168,7 @@ export function StudentCockpit({ data, viewer, initialTab }: { data: CockpitData
         <div role="tabpanel" aria-label={tab} className={cn("animate-fade-in", tab === "overview" && "shrink-0")} key={tab}>
           {tab === "overview" ? <OverviewTab /> : null}
           {tab === "stages" ? <StagesTab /> : null}
+          {tab === "timeline" ? <TimelineTab /> : null}
           {tab === "payments" ? <PaymentsTab /> : null}
           {tab === "documents" ? <DocumentRepository /> : null}
           {tab === "visa" ? <VisaTab /> : null}
@@ -189,6 +192,8 @@ export function StudentCockpit({ data, viewer, initialTab }: { data: CockpitData
       <PartnerModal open={dialog === "partner"} onClose={close} />
       <StatusModal open={dialog === "status"} onClose={close} />
       <DeleteStudentModal open={dialog === "delete"} onClose={close} />
+      {/* 048: persistent reminders (Ministry Decree → Bank Statement) on every tab until marked Done. */}
+      <MinistryDecreeReminderModal tab={tab} />
       </UploadProvider>
     </CockpitContext>
   );

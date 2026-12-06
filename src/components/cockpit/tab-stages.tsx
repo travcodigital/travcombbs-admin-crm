@@ -10,6 +10,8 @@ import { categoryLabel, isStepLayout, liveSteps, PAYMENT_CHANNELS, stageLabel, s
 import { cn, formatDateIN } from "@/lib/utils";
 import { formatCurrency } from "@/components/ui/currency-display";
 import { categoryStatus, summarizeCategory } from "./payment-model";
+import { TimelinePill, VisaDurationField } from "./timeline-ui";
+import { daysBetween, ddmmyyyy, isCompletedStatus, relativeDueLabel, type StageDeadlineBadge, type TimelineStepView } from "@/lib/process-timeline-model";
 
 /**
  * Stages tab. Georgia students (031 layout georgia_v2): six compact stage sections, each a grid of numbered step
@@ -45,11 +47,16 @@ function stageState(stage: AdmissionStage | undefined, steps: NumberedStep[], ac
   return ["amber", "Pending"];
 }
 
-function StepCard({ step, items, onOpen }: { step: NumberedStep; items: Item[]; onOpen: () => void }) {
+/** 048 deadline states worth a pill on a step card; Upcoming / Completed On Time keep the card's own status line. */
+const CARD_DEADLINE = new Set(["due_today", "overdue", "completed_late"]);
+
+function StepCard({ step, items, deadline, onOpen }: { step: NumberedStep; items: Item[]; deadline?: StageDeadlineBadge; onOpen: () => void }) {
   const tone = STEP_TONE[step.status];
+  const pill = deadline && CARD_DEADLINE.has(deadline.status) ? deadline : null;
   const pct = step.required_items ? Math.round(100 * step.completed_items / step.required_items) : 0;
   return <button type="button" onClick={onOpen} aria-haspopup="dialog"
-    aria-label={`Step ${stageLabel(step.number)} · ${step.title} · ${stepStatusLabel[step.status]} · ${countLabel(step, items)}`}
+    aria-label={`Step ${stageLabel(step.number)} · ${step.title} · ${stepStatusLabel[step.status]}${deadline ? ` · ${deadline.label}` : ""} · ${countLabel(step, items)}`}
+    title={deadline?.dueDate ? `Due ${ddmmyyyy(deadline.dueDate)} · ${deadline.label}` : undefined}
     className={cn("group flex h-full min-h-[104px] w-full flex-col justify-between gap-2.5 rounded-xl bg-white p-3.5 text-left ring-1 transition-[box-shadow,background-color] duration-150",
       "hover:shadow-[0_4px_16px_rgba(15,23,42,0.08)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500",
       step.status === "completed" ? "ring-emerald-200/70" : "ring-slate-900/[0.07] hover:ring-blue-200")}>
@@ -62,11 +69,11 @@ function StepCard({ step, items, onOpen }: { step: NumberedStep; items: Item[]; 
     </div>
     <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-2 text-[11.5px]">
-        <span className={cn("inline-flex items-center gap-1.5 font-medium", tone.text)}>
+        {pill ? <TimelinePill tone={pill.tone} label={pill.label} className="min-w-0" /> : <span className={cn("inline-flex items-center gap-1.5 font-medium", tone.text)}>
           {step.status === "completed" ? <CircleCheckBig className="size-3.5" /> : <span aria-hidden className={cn("size-1.5 rounded-full", tone.dot)} />}
           {stepStatusLabel[step.status]}
-        </span>
-        <span className="tabular text-ink-3">{countLabel(step, items)}</span>
+        </span>}
+        <span className="tabular shrink-0 text-ink-3">{countLabel(step, items)}</span>
       </div>
       <ProgressBar value={pct} label={`${step.title} progress`} tone={step.status === "completed" ? "emerald" : "accent"} />
     </div>
@@ -118,16 +125,27 @@ function StepLayoutStages() {
           <h3 id={`stage-${stage.stage_number}-title`} className="min-w-0 flex-1 truncate text-[14.5px] font-semibold text-ink">{stage.full_name}</h3>
           <span className="tabular text-[12px] text-ink-3"><span className="font-semibold text-ink">{done}/{mine.length}</span> steps</span>
           <ProgressBar value={mine.length ? 100 * done / mine.length : 0} label={`${stage.full_name} progress`} className="w-20" />
+          <StageWindowPill window={data.timeline.stages.find(g => g.stageNumber === stage.stage_number)?.window ?? null} today={data.timeline.today} />
           <StatusBadge size="xs" tone={tone} label={label} className="rounded-full border-0" />
         </header>
         <ol className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {mine.map(step => <li key={step.step_item_id} className="min-w-0"><StepCard step={step} items={data.dmsItems} onOpen={() => actions.openStep(step.step_item_id)} /></li>)}
+          {mine.map(step => <li key={step.step_item_id} className="min-w-0"><StepCard step={step} items={data.dmsItems}
+            deadline={step.step_code ? data.timeline.badges[step.step_code] : undefined} onOpen={() => actions.openStep(step.step_item_id)} /></li>)}
         </ol>
       </section>;
     })}
 
     <StepDrawer step={open} total={steps.length} onClose={actions.closeStep} />
   </div>;
+}
+
+/** 048: a stage's target window (Georgia Stage 1: 9 days from the Initial Payment) as one quiet pill, once it has started. */
+function StageWindowPill({ window: w, today }: { window: TimelineStepView | null; today: string }) {
+  if (!w || w.status === "not_started" || w.status === "not_applicable") return null;
+  const days = w.triggerDate && w.dueDate ? daysBetween(w.triggerDate, w.dueDate) : null;
+  const state = isCompletedStatus(w.status) || w.status === "overdue" || w.status === "due_today" ? w.label : relativeDueLabel(w.dueDate, today) ?? w.label;
+  return <span title={`Stage target ${ddmmyyyy(w.dueDate)}`}><TimelinePill tone={w.tone === "info" ? "neutral" : w.tone} dot={!isCompletedStatus(w.status)}
+    label={`${days ? `${days}-day target` : "Target"} · ${state}`} /></span>;
 }
 
 /** A step with at least this many document slots renders them as a two-column grid. */
@@ -153,6 +171,8 @@ function StepDrawer({ step, total, onClose }: { step: NumberedStep | null; total
     {step && root && <div className="space-y-3">
       {!data.admissionProgress.activated && <p className="rounded-xl bg-amber-50 px-3.5 py-2.5 text-[12.5px] text-amber-800 ring-1 ring-amber-200/70">Pending Activation: uploads open once the Admission Fee is verified.</p>}
       {paymentCategories.map(key => <StepPaymentSummary key={key} categoryKey={key} />)}
+      {/* 048: Visa Duration lives on the step whose timeline row captures it (Georgia: Visa Application). */}
+      <VisaDurationField stepItemId={step.step_item_id} />
       {/* 032: compact document slots so 6–8 documents fit without scrolling; progress / Retry stay inline. */}
       <ul className={grid ? SLOT_GRID : "space-y-1.5"}>
         {root.is_folder

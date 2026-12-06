@@ -7,6 +7,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { bento, ProgressBar } from "@/components/cockpit/primitives";
 import { useCockpit } from "@/components/cockpit/context";
+import { VisaDurationField } from "@/components/cockpit/timeline-ui";
 import { isPaymentDocument, stageLabel, taskOrder, visaStages, type AdmissionStage, type Item } from "@/lib/dms";
 import { cn } from "@/lib/utils";
 import { Checklist, MarksheetApostille, stageStatusLabel, stageTone } from "./workspace";
@@ -32,6 +33,9 @@ export function VisaStagePanel({ stage, eyebrow, emptyIcon }: { stage: Admission
   const marksheets = stage.stage_number === 4 ? data.visaApostilles : [];
   const items = visaItems(data.dmsItems, stage.stage_number, (i) => i.title === "Visa Doc" && marksheets.length > 0);
   const required = data.admissionStages.find((s) => s.status === "in_progress");
+  // 048: the Visa Duration selector sits with the step that captures it (matched by checklist item id, not by code).
+  const durationStep = data.timeline.visaDuration?.stepItemId;
+  const showDuration = stage.status !== "locked" && Boolean(durationStep && items.some((i) => i.id === durationStep));
   return (
     <section className={cn(bento, "overflow-hidden")}>
       <header className="px-5 pb-4 pt-5">
@@ -47,6 +51,7 @@ export function VisaStagePanel({ stage, eyebrow, emptyIcon }: { stage: Admission
           <ProgressBar value={stage.progress_pct} label={`${stage.full_name} progress`} className="h-1.5 flex-1" />
           <span className="tabular shrink-0 text-[12px] text-ink-3"><span className="font-semibold text-ink">{stage.completed_items}/{stage.applicable_items}</span> steps · {stage.progress_pct}%</span>
         </div>
+        {showDuration ? <VisaDurationField stepItemId={durationStep} className="mt-3.5" /> : null}
       </header>
       <div className="border-t border-slate-100">
         {stage.status === "locked" ? (

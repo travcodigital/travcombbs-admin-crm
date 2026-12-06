@@ -4,7 +4,8 @@ import type { Database } from "@/types/database";
 import { getSupabasePublicEnv, hasSupabaseEnv } from "@/lib/env";
 
 // /api/webhooks: provider push endpoints with no user session — each route verifies the provider's signature itself.
-const PUBLIC_PATHS = ["/login", "/api/webhooks"];
+// /api/cron: scheduled system jobs with no user session — each route checks `Authorization: Bearer <CRON_SECRET>` itself.
+const PUBLIC_PATHS = ["/login", "/api/webhooks", "/api/cron"];
 
 /**
  * Refreshes the Supabase session cookie on every request and enforces

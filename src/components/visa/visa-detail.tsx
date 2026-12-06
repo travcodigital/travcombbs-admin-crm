@@ -16,6 +16,8 @@ import { UploadProvider } from "@/components/dms/upload-manager";
 import { VisaProcessing } from "@/components/dms/visa-workspace";
 import { Avatar } from "@/components/ui/avatar";
 import { PHASE_STYLE, PhasePill, Ring, CountUp } from "./visa-ui";
+import { useCrmRealtime } from "@/hooks/use-crm-realtime";
+import { TIMELINE_TABLES } from "@/lib/realtime-sync";
 
 /**
  * Hosts the existing Student Profile visa components (document checklist, uploads, visa OCR record) on this page.
@@ -25,6 +27,9 @@ import { PHASE_STYLE, PhasePill, Ring, CountUp } from "./visa-ui";
  */
 function VisaCockpitHost({ data, viewer, children }: { data: CockpitData; viewer: { id: string; role: AppRole }; children: React.ReactNode }) {
   const router = useRouter();
+  // 048: the board listens to the workflow tables; the open student's Process Timeline (Visa Duration, deadlines) is
+  // scoped to that student only, so other students' timeline traffic never re-fetches Visa Management.
+  useCrmRealtime({ studentId: data.student.id, tables: TIMELINE_TABLES });
   const ctx = useMemo<CockpitCtx>(() => {
     const go = (tab: string) => router.push(`/students/${data.student.id}?tab=${tab}`);
     const actions: CockpitActions = {

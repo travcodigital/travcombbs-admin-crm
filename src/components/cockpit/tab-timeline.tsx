@@ -1,0 +1,242 @@
+"use client";
+
+import { useState } from "react";
+import { Check, CircleAlert, History, Info } from "lucide-react";
+import { useCockpit } from "./context";
+import { bento } from "./primitives";
+import { TimelinePill, istStamp } from "./timeline-ui";
+import { stageLabel } from "@/lib/dms";
+import {
+  daysBetween, ddmmyyyy, isCompletedStatus, relativeDueLabel, type TimelineStageGroup, type TimelineStepView,
+} from "@/lib/process-timeline-model";
+import { cn } from "@/lib/utils";
+
+/**
+ * 048 Process Timeline (Student Profile → Timeline). Everything comes from data.timeline (get_student_timeline): the
+ * database computes deadlines, completions and delays; this tab only lays them out. Workflows without timeline rules
+ * (Russia, legacy) get a quiet note — never a Georgia step list or a false deadline.
+ */
+export function TimelineTab() {
+  const { data } = useCockpit();
+  const timeline = data.timeline;
+  if (!timeline.configured) {
+    return (
+      <section className={cn(bento, "flex items-start gap-3 px-5 py-4")}>
+        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-slate-100 text-ink-3">{timeline.error ? <CircleAlert className="size-4" /> : <Info className="size-4" />}</span>
+        <div className="min-w-0">
+          <h2 className="text-[14px] font-semibold text-ink">{timeline.error ? "Timeline unavailable" : "Deadline tracking not configured"}</h2>
+          <p className="mt-0.5 text-[12.5px] text-ink-3" title={timeline.error ?? undefined}>
+            {timeline.error
+              ? "The process timeline could not be read right now. Refresh the page to retry."
+              : `Automated deadlines and reminders are not set up for the ${data.workflowName} workflow yet. Stages, documents and payments work as usual.`}
+          </p>
+        </div>
+      </section>
+    );
+  }
+  return (
+    <div className="space-y-3">
+      <OverviewStrip />
+      <StageTimeline />
+      <TimelineHistory />
+    </div>
+  );
+}
+
+const stageName = (stages: { stage_number: number; full_name: string }[], n: number) => stages.find((s) => s.stage_number === n)?.full_name ?? `Stage ${stageLabel(n)}`;
+
+/** Day count of a stage window ("9-day"), from its own trigger and due date — never hard-coded. */
+const windowLength = (w: TimelineStepView) => (w.triggerDate && w.dueDate ? daysBetween(w.triggerDate, w.dueDate) : null);
+
+function windowLabel(w: TimelineStepView, today: string) {
+  const len = windowLength(w);
+  const prefix = len ? `${len}-day target` : "Stage target";
+  if (isCompletedStatus(w.status) || w.status === "overdue" || w.status === "due_today") return `${prefix} · ${w.label}`;
+  return `${prefix} · ${relativeDueLabel(w.dueDate, today) ?? w.label}`;
+}
+const windowActive = (w: TimelineStepView | null): w is TimelineStepView => Boolean(w && w.status !== "not_started" && w.status !== "not_applicable");
+
+// ---------------------------------------------------------------- A. Overview strip
+
+function Cell({ label, children, sub }: { label: string; children: React.ReactNode; sub?: React.ReactNode }) {
+  return (
+    <div className="min-w-0 px-4 py-3 first:pl-5">
+      <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-4">{label}</p>
+      <div className="mt-1 truncate text-[13.5px] font-semibold text-ink">{children}</div>
+      {sub ? <div className="mt-0.5 truncate text-[12px] text-ink-3">{sub}</div> : null}
+    </div>
+  );
+}
+
+function OverviewStrip() {
+  const { data } = useCockpit();
+  const t = data.timeline;
+  const { current, summary, overall } = t;
+  const next = summary.next;
+  const relative = next ? relativeDueLabel(next.dueDate, t.today) : null;
+  const stageWindow = t.stage1?.view ?? null;
+  return (
+    <section aria-label="Timeline overview" className={cn(bento, "grid grid-cols-2 divide-slate-100 lg:grid-cols-4 lg:divide-x")}>
+      <Cell label="Current Stage" sub={current ? `Stage ${stageLabel(current.stageNumber)}` : undefined}>
+        {current ? stageName(data.admissionStages, current.stageNumber) : overall.key === "completed" ? "All stages complete" : "—"}
+      </Cell>
+      <Cell label="Current Step" sub={current ? current.label : undefined}>
+        {current ? <><span className="figure mr-1.5 text-ink-4">{stageLabel(current.stepOrder ?? 0)}</span>{current.title}</> : "—"}
+      </Cell>
+      <Cell label="Next Deadline" sub={next ? <span className={cn(next.status === "overdue" ? "font-medium text-rose-700" : next.status === "due_today" ? "font-medium text-amber-800" : "")}>{relative} · {next.title}</span>
+        : summary.awaitingInput ? "Awaiting Visa Duration" : undefined}>
+        {next ? <span className="figure">{ddmmyyyy(next.dueDate)}</span> : <span className="text-ink-3">No open deadline</span>}
+      </Cell>
+      <div className="min-w-0 px-4 py-3">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-4">Overall Status</p>
+        <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5">
+          <TimelinePill tone={overall.tone} label={overall.label} />
+          {windowActive(stageWindow) && !isCompletedStatus(stageWindow.status) ? <TimelinePill dot={false} tone={stageWindow.tone === "info" ? "neutral" : stageWindow.tone} label={windowLabel(stageWindow, t.today)} /> : null}
+        </div>
+        <p className="mt-1 truncate text-[12px] text-ink-3">
+          <span className="tabular">{summary.completed}/{summary.applicable}</span> steps done{summary.completedLate ? ` · ${summary.completedLate} late` : ""}
+        </p>
+      </div>
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------- B. Stage-based vertical timeline
+
+const NODE: Record<string, string> = {
+  completed_on_time: "bg-emerald-500 text-white ring-emerald-100",
+  completed_late: "bg-amber-500 text-white ring-amber-100",
+  overdue: "bg-white ring-rose-200 after:bg-rose-500",
+  due_today: "bg-white ring-amber-200 after:bg-amber-500",
+  upcoming: "bg-white ring-blue-200 after:bg-blue-500",
+  awaiting_input: "bg-white ring-blue-200 after:bg-blue-300",
+  not_started: "bg-white ring-slate-200 after:bg-slate-300",
+  not_applicable: "bg-white ring-slate-100 after:bg-slate-200",
+};
+
+function StepRow({ step, last }: { step: TimelineStepView; last: boolean }) {
+  const { actions } = useCockpit();
+  const done = isCompletedStatus(step.status);
+  const muted = step.status === "not_applicable";
+  const due = step.dueDate
+    ? <span className="figure text-ink-2">{ddmmyyyy(step.dueDate)}</span>
+    : <span className="text-ink-4">{step.status === "awaiting_input" ? "Needs Visa Duration" : "—"}</span>;
+  return (
+    <li className="relative grid grid-cols-[28px_minmax(0,1fr)] gap-x-2.5">
+      {!last ? <span aria-hidden className="absolute top-6 -bottom-2 left-[13px] w-px bg-slate-200" /> : null}
+      <span aria-hidden className={cn("relative z-[1] mt-2 grid size-[18px] place-items-center justify-self-center rounded-full ring-4",
+        "after:absolute after:size-2 after:rounded-full", done && "after:hidden", NODE[step.status])}>
+        {done ? <Check className="size-3" strokeWidth={3} /> : null}
+      </span>
+      <div className={cn("grid min-w-0 grid-cols-1 items-center gap-x-4 gap-y-0.5 rounded-lg px-2 py-1.5 md:grid-cols-[minmax(0,1fr)_104px_200px_172px]",
+        "hover:bg-slate-50/80", muted && "opacity-60")}>
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="figure w-5 shrink-0 text-[11.5px] text-ink-4">{stageLabel(step.stepOrder ?? 0)}</span>
+          {step.stepItemId ? (
+            <button type="button" onClick={() => actions.openStep(step.stepItemId!)} title={`Open ${step.title} in Stages`}
+              className="min-w-0 truncate text-left text-[13px] font-medium text-ink hover:text-blue-700">{step.title}</button>
+          ) : <span className="min-w-0 truncate text-[13px] font-medium text-ink">{step.title}</span>}
+          {step.capturesVisaDuration && step.visaProcessingDays ? (
+            <span className="figure shrink-0 rounded-full bg-violet-50 px-1.5 text-[11px] leading-5 font-semibold text-violet-700" title="Visa Duration">{step.visaProcessingDays} Days</span>
+          ) : null}
+        </div>
+        <p className="text-[12.5px]"><span className="mr-1 text-ink-4 md:hidden">Due</span>{due}</p>
+        <p className="text-[12.5px]">
+          <span className="mr-1 text-ink-4 md:hidden">Completed</span>
+          {step.completedAt ? <span className="figure text-ink-2">{istStamp(step.completedAt)}</span> : <span className="text-ink-4">—</span>}
+        </p>
+        <div className="flex md:justify-end">
+          <TimelinePill tone={step.tone} label={muted ? "Not Applicable" : step.label} dot={!done} />
+        </div>
+      </div>
+    </li>
+  );
+}
+
+function StageBlock({ group, today }: { group: TimelineStageGroup; today: string }) {
+  const { data } = useCockpit();
+  const done = group.steps.filter((s) => isCompletedStatus(s.status)).length;
+  const applicable = group.steps.filter((s) => s.status !== "not_applicable").length;
+  const w = group.window;
+  return (
+    <section aria-labelledby={`tl-stage-${group.stageNumber}`} className="px-4 py-3">
+      <header className="mb-1 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+        <h3 id={`tl-stage-${group.stageNumber}`} className="min-w-0 truncate text-[13.5px] font-semibold text-ink">
+          Stage {group.stageNumber} – {stageName(data.admissionStages, group.stageNumber)}
+        </h3>
+        <span className="tabular text-[12px] text-ink-3"><span className="font-semibold text-ink">{done}/{applicable}</span> done</span>
+        {windowActive(w) ? (
+          <span className="ml-auto flex items-center gap-2 text-[12px] text-ink-3">
+            <span className="hidden sm:inline">Target <span className="figure text-ink-2">{ddmmyyyy(w.dueDate)}</span>{w.completedAt ? <> · done <span className="figure text-ink-2">{ddmmyyyy(w.completedAt)}</span></> : null}</span>
+            <TimelinePill tone={w.tone} label={windowLabel(w, today)} dot={!isCompletedStatus(w.status)} />
+          </span>
+        ) : null}
+      </header>
+      <ol>
+        {group.steps.map((step, i) => <StepRow key={step.ruleCode} step={step} last={i === group.steps.length - 1} />)}
+      </ol>
+    </section>
+  );
+}
+
+function StageTimeline() {
+  const { data } = useCockpit();
+  const t = data.timeline;
+  return (
+    <section aria-label="Process timeline" className={cn(bento, "overflow-hidden")}>
+      <div aria-hidden className="hidden grid-cols-[28px_minmax(0,1fr)] gap-x-2.5 border-b border-slate-100 px-4 py-2 md:grid">
+        <span />
+        <div className="grid grid-cols-[minmax(0,1fr)_104px_200px_172px] gap-x-4 px-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-4">
+          <span>Step</span><span>Due</span><span>Completed</span><span className="text-right">Status</span>
+        </div>
+      </div>
+      <div className="divide-y divide-slate-100">
+        {t.stages.map((group) => <StageBlock key={group.stageNumber} group={group} today={t.today} />)}
+      </div>
+      <p className="border-t border-slate-100 px-5 py-2 text-[11.5px] text-ink-4">
+        Deadlines in IST calendar days · Hostel and Insurance are tracked in Stages without deadlines.
+      </p>
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------- C. Activity & deadline history
+
+const HISTORY_PAGE = 12;
+
+function TimelineHistory() {
+  const { data, staffName } = useCockpit();
+  const history = data.timeline.history;
+  const [all, setAll] = useState(false);
+  const shown = all ? history : history.slice(0, HISTORY_PAGE);
+  return (
+    <section aria-labelledby="tl-history" className={cn(bento, "overflow-hidden")}>
+      <header className="flex items-center gap-2 border-b border-slate-100 px-5 py-2.5">
+        <History className="size-4 text-ink-4" />
+        <h3 id="tl-history" className="min-w-0 flex-1 text-[13.5px] font-semibold text-ink">Activity &amp; Deadline History</h3>
+        <span className="tabular text-[12px] text-ink-3">{history.length} {history.length === 1 ? "event" : "events"} · newest first</span>
+      </header>
+      {history.length ? (
+        <ol className="divide-y divide-slate-100/80">
+          {shown.map((e) => (
+            <li key={e.id} className="grid grid-cols-1 gap-x-4 gap-y-0.5 px-5 py-2 text-[12.5px] md:grid-cols-[190px_minmax(0,1fr)_160px] md:items-center">
+              <span className="figure text-[12px] text-ink-3">{istStamp(e.created_at)}</span>
+              <p className="min-w-0 truncate">
+                <span className={cn("font-medium", e.event_type === "task_marked_overdue" || e.event_type === "step_completed_late" ? "text-rose-700"
+                  : e.event_type === "step_completed" ? "text-emerald-700" : "text-ink")}>{e.label}</span>
+                {e.stepTitle ? <span className="text-ink-2"> · {e.stepTitle}</span> : null}
+                {e.detail ? <span className="tabular text-ink-3"> · {e.detail}</span> : null}
+              </p>
+              <span className="truncate text-ink-3 md:text-right">{staffName(e.actor_id) ?? "System"}</span>
+            </li>
+          ))}
+        </ol>
+      ) : <p className="px-5 py-4 text-[12.5px] text-ink-3">No timeline activity yet. Events appear once the Initial Payment is verified.</p>}
+      {history.length > HISTORY_PAGE ? (
+        <button type="button" onClick={() => setAll((v) => !v)} className="w-full border-t border-slate-100 px-5 py-2 text-left text-[12.5px] font-medium text-blue-600 hover:bg-slate-50">
+          {all ? "Show fewer" : `Show all ${history.length} events`}
+        </button>
+      ) : null}
+    </section>
+  );
+}
