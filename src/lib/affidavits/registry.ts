@@ -5,10 +5,15 @@
  * scripts/tokenize-affidavit-templates.mjs — no template is cloned from another. Every entry maps that template's
  * `{placeholder}`s (every yellow fill-in of the original) to a review field.
  *
- * Pre-fill priority for every person-related value (044):
- *   1. the value saved in Saved Person Details (student_name_diversion_profiles, per student × student/mother/father)
- *   2. the student's CRM column (students.*) — see CRM_FALLBACK below
- *   3. nothing → manual entry in the review step.
+ * Pre-fill priority for every person-related value (044 + 049):
+ *   1. Mother / Father only (049): the parent's identity document read by OCR — admin-verified values first, then
+ *      unreviewed high-confidence values (src/lib/parent-ocr-model.ts `parentOcrValues`, passed in as `parentOcr`).
+ *      Aadhaar fills only the Aadhaar name / number, PAN only the PAN name / number, the parent's OWN passport only
+ *      their passport number / dates / authority / nationality (+ date of birth). "Name as per Student's Passport",
+ *      bank statement and marksheet names never come from OCR.
+ *   2. the value saved in Saved Person Details (student_name_diversion_profiles, per student × student/mother/father)
+ *   3. the student's CRM column (students.*) — see CRM_FALLBACK below
+ *   4. nothing → manual entry in the review step.
  * Legal values are never guessed. Suggestions are only pre-fills: every review field can be edited, the edited values
  * are stored only in that document's input_snapshot, and nothing is written back to `students` or the saved details.
  *
@@ -120,6 +125,8 @@ export type AffidavitStudentContext = {
   university: { name: string; short_name: string | null; city: string | null; country_code: string | null; country_name: string | null } | null;
   /** 044 saved details (absent = none saved). */
   profiles?: PersonProfiles;
+  /** 049: tier 1–2 values read from the parents' Aadhaar / PAN / own passport (absent = none). */
+  parentOcr?: ParentOcrContext;
   /** student_neet_records.category, used only when it is exactly one of the NEET categories below. */
   neetCategory?: string | null;
   /** ISO day for Major / Minor (Asia/Kolkata "today"); absent = unknown. */
@@ -128,7 +135,10 @@ export type AffidavitStudentContext = {
   selection?: string;
 };
 
-export type AffidavitSource = "saved" | "crm";
+/** 049: per parent, the Saved Person Details keys filled from a parent identity document. */
+export type ParentOcrContext = Partial<Record<"mother" | "father", Partial<Record<PersonDetailKey, { value: string; source: "ocr_verified" | "ocr_extracted" }>>>>;
+/** ocr_verified / ocr_extracted (049) → saved (044) → crm. */
+export type AffidavitSource = "ocr_verified" | "ocr_extracted" | "saved" | "crm";
 type Suggestion = { value: string; source: AffidavitSource } | null;
 type Resolver = (ctx: AffidavitStudentContext) => Suggestion;
 
@@ -144,7 +154,7 @@ export type AffidavitField = {
   options?: readonly string[];
   maxLength: number;
   help?: string;
-  /** Pre-fill (saved details → CRM); null = always manual. Never fabricates a value. */
+  /** Pre-fill (parent document OCR → saved details → CRM); null = always manual. Never fabricates a value. */
   resolve: Resolver | null;
   format: AffidavitFieldFormat;
   /** false = an input that is not printed itself (e.g. the person a document is for). */
@@ -195,14 +205,28 @@ function text(value: string | null | undefined): string | null {
 const crm = (value: string | null | undefined): Suggestion => { const v = text(value); return v ? { value: v, source: "crm" } : null; };
 const fixed = (value: string | null): Suggestion => (value ? { value, source: "crm" } : null);
 
-/** Saved value (1) → CRM column (2) → null (3). */
+/** 049: a parent's value read from their own identity document (verified first; never for the student). */
+function ocrValue(ctx: AffidavitStudentContext, role: PersonRole, key: PersonDetailKey): Suggestion {
+  if (role === "student") return null;
+  const hit = ctx.parentOcr?.[role]?.[key];
+  const value = text(hit?.value);
+  return value && hit ? { value, source: hit.source } : null;
+}
+/** Parent document OCR (1) → saved value (2) → CRM column (3) → null (4). */
 export function personValue(ctx: AffidavitStudentContext, role: PersonRole, key: PersonDetailKey): Suggestion {
+  const ocr = ocrValue(ctx, role, key);
+  if (ocr) return ocr;
   const saved = text(ctx.profiles?.[role]?.[key]);
   if (saved) return { value: saved, source: "saved" };
   return crm(CRM_FALLBACK[role][key]?.(ctx.student));
 }
-/** Saved value only (Name Divergence document names: a CRM name is never presented as a name "as per" a document). */
+/**
+ * Document-sourced values only (Name Divergence document names): the parent's document OCR, else the saved value. A CRM
+ * name is never presented as a name "as per" a document.
+ */
 function savedValue(ctx: AffidavitStudentContext, role: PersonRole, key: PersonDetailKey): Suggestion {
+  const ocr = ocrValue(ctx, role, key);
+  if (ocr) return ocr;
   const saved = text(ctx.profiles?.[role]?.[key]);
   return saved ? { value: saved, source: "saved" } : null;
 }
@@ -566,7 +590,7 @@ export function templateAppliesTo(template: AffidavitTemplate, countryCode: stri
 // ---------------------------------------------------------------------------------------------------------------
 export type ResolvedAffidavitField = Omit<AffidavitField, "resolve" | "roleLabels"> & {
   value: string;
-  /** Where the pre-fill came from: Saved Person Details, the CRM, or nothing (manual entry). */
+  /** Where the pre-fill came from: a parent document (049), Saved Person Details, the CRM, or nothing (manual entry). */
   source: AffidavitSource | "manual";
   /** false = not used for the current selector option (hidden, not required). */
   active: boolean;

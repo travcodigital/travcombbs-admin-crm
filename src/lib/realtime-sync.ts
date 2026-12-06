@@ -12,11 +12,16 @@ export const WORKFLOW_REALTIME_TABLES = [
 ] as const;
 /** Process Timeline tables in the publication (migration 048 §F): deadlines, reminders and the audit log. */
 export const TIMELINE_TABLES = ["student_timeline_steps", "student_timeline_reminders", "student_timeline_events"] as const;
-/** Every published table (047 + 048). Keep in step with those migrations (pinned by tests/realtime-sync.test.mjs). */
-export const CRM_REALTIME_TABLES = [...WORKFLOW_REALTIME_TABLES, ...TIMELINE_TABLES] as const;
+/**
+ * 049: parent identity OCR (Mother / Father × Aadhaar / PAN / Passport) — a read finishing after the upload (Next `after`)
+ * or a staff verification refreshes Student Profile (Document Collection + Settings → Affidavit Generator).
+ */
+export const PARENT_OCR_TABLES = ["student_parent_doc_extractions"] as const;
+/** Every published table (047 + 048 + 049). Keep in step with those migrations (pinned by tests/realtime-sync.test.mjs). */
+export const CRM_REALTIME_TABLES = [...WORKFLOW_REALTIME_TABLES, ...TIMELINE_TABLES, ...PARENT_OCR_TABLES] as const;
 export type CrmTable = (typeof CRM_REALTIME_TABLES)[number];
 
-/** Student Profile: every published table (documents, payments, fees, travel, timeline) — scoped to the one student. */
+/** Student Profile: every published table (documents, payments, fees, travel, timeline, parent OCR) — scoped to the one student. */
 export const STUDENT_PROFILE_TABLES: readonly CrmTable[] = CRM_REALTIME_TABLES;
 /** Visa Management: readiness + journey read items / files / visa records; payment-linked steps read payments + fees. */
 export const VISA_TABLES: readonly CrmTable[] = WORKFLOW_REALTIME_TABLES;

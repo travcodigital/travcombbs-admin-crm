@@ -28,14 +28,20 @@ export type ItemTemplate = ChecklistFields & { stage_template_id: string; parent
   /** 047: required before visa submission (Visa Management readiness), its order and short label. */
   required_for_visa_readiness: boolean; visa_readiness_order: number | null; visa_readiness_label: string | null;
   /** 047: document slot configuration (snapshotted onto student items). */
-  payment_category: PaymentCategoryKey | null; payment_file_role: PaymentFileRole | null; linked_travel_doc: LinkedTravelDoc | null };
+  payment_category: PaymentCategoryKey | null; payment_file_role: PaymentFileRole | null; linked_travel_doc: LinkedTravelDoc | null;
+  /** 049: the parent identity document this item holds (Mother / Father × Aadhaar / PAN / Passport); snapshotted onto items. */
+  parent_identity_role?: ParentIdentityRole | null; parent_identity_doc?: ParentIdentityDoc | null };
 export type Item = ChecklistFields & { payment_category: PaymentCategoryKey | null; special_kind: SpecialKind | null; person: Person | null; is_archived: boolean; apostille_status: "pending" | "apostille"; is_activation_payment: boolean; completed_before_exclusion: boolean; /** 031: stable step code on georgia_v2 root items. */ step_code: string | null; student_id: string; stage_number: number; stage_short_name: string; stage_full_name: string; parent_item_id: string | null; template_item_id: string | null; status: Status; assigned_to: string | null; remarks: string | null;
   /** 047: this item is the slot for that file role of its payment (null = the category's catch-all receipt slot). */
   payment_file_role: PaymentFileRole | null;
   /** 047: also satisfied by the student's current Travel record of this type. */
   linked_travel_doc: LinkedTravelDoc | null;
   /** 047: Not Applicable set by the document sync (TT Copy for Link Transfer only). */
-  payment_auto_na: boolean };
+  payment_auto_na: boolean;
+  /** 049: parent identity slot (uploads here are read by parent OCR for the Affidavit Generator). */
+  parent_identity_role?: ParentIdentityRole | null; parent_identity_doc?: ParentIdentityDoc | null };
+export type ParentIdentityRole = "mother" | "father";
+export type ParentIdentityDoc = "aadhaar" | "pan" | "passport";
 export type LinkedTravelDoc = "flight_ticket" | "visa";
 /**
  * 047: one row of v_student_document_links — a checklist item satisfied by a payment record (Payment Proof, TT Copy,

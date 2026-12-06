@@ -3,8 +3,8 @@ import "server-only";
 /**
  * Student Affidavit Generator (server-only).
  *
- *   prepareAffidavit  — the template's fields pre-filled (Saved Person Details → the student's CRM columns, read under
- *                       the user's RLS), the required fields still empty flagged for manual entry, and — for a
+ *   prepareAffidavit  — the template's fields pre-filled (049 parent document OCR — verified, then unreviewed
+ *                       high-confidence — → Saved Person Details → the student's CRM columns, read under the user's RLS), the required fields still empty flagged for manual entry, and — for a
  *                       template with a person selector — every option's pre-fills (`presets`).
  *   generateAffidavit — every submitted review value is used as sent (edits win; unsent keys fall back to the pre-fill of
  *                       the chosen person) → validate → fill the exact Word template (docxtemplater) → convert to
@@ -30,6 +30,7 @@ import {
   type AffidavitEndpoints, type AffidavitPresets, type AffidavitStudentContext, type AffidavitTemplate, type ResolvedAffidavitField,
 } from "@/lib/affidavits/registry";
 import { dayKey } from "@/lib/utils";
+import { parentOcrValues, type ParentDocExtraction } from "@/lib/parent-ocr-model";
 import { AffidavitRenderError, DOCX_MIME, renderAffidavitDocx } from "@/lib/affidavits/render";
 import { convertDocxToPdf } from "@/lib/affidavits/pdf";
 import { slugifySegment } from "@/lib/download-filename";
@@ -68,6 +69,18 @@ async function loadPersonProfiles(supabase: Supabase, studentId: string) {
   return personProfilesFrom(error ? [] : ((data ?? []) as unknown as { person_role: string }[]));
 }
 
+/**
+ * 049: tier 1–2 parent values from the parents' identity documents (latest + active verified extractions only). Read at
+ * prepare / generate time: a later upload or verification never changes an affidavit already generated (its values
+ * live in that version's input_snapshot and its stored files).
+ */
+async function loadParentOcr(supabase: Supabase, studentId: string) {
+  const { data, error } = await supabase.from("student_parent_doc_extractions").select("*").eq("student_id", studentId)
+    .or("is_latest.eq.true,is_active_verified.eq.true");
+  if (error) console.error("[affidavits] parent document details unavailable", error.code);
+  return parentOcrValues(error ? [] : ((data ?? []) as ParentDocExtraction[]), studentId);
+}
+
 /** The NEET category recorded on the NEET tab (only pre-fills the Undertaking when it is an exact category). */
 async function loadNeetCategory(supabase: Supabase, studentId: string): Promise<string | null> {
   const { data } = await supabase.from("student_neet_records").select("category").eq("student_id", studentId).maybeSingle();
@@ -83,9 +96,11 @@ async function loadStudentContext(supabase: Supabase, studentId: string): Promis
     .eq("id", row.university_id).maybeSingle();
   const { university_id: _u, ...studentFields } = row;
   void _u;
-  const [profiles, neetCategory] = await Promise.all([loadPersonProfiles(supabase, studentId), loadNeetCategory(supabase, studentId)]);
+  const [profiles, neetCategory, parentOcr] = await Promise.all([
+    loadPersonProfiles(supabase, studentId), loadNeetCategory(supabase, studentId), loadParentOcr(supabase, studentId),
+  ]);
   return {
-    ctx: { student: studentFields, university: uni ?? null, today: dayKey(new Date()), profiles, neetCategory },
+    ctx: { student: studentFields, university: uni ?? null, today: dayKey(new Date()), profiles, neetCategory, parentOcr },
     countryCode: uni?.country_code ?? null,
     studentName: row.full_name ?? "",
   };

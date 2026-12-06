@@ -210,8 +210,11 @@ export function ocrModel() {
   return process.env.GEMINI_OCR_MODEL || "gemini-2.5-flash";
 }
 
-/** Calls Gemini with the file inline and answers the parsed JSON; rejects with OcrError. */
-async function generateJson(bytes: ArrayBuffer, mimeType: string, prompt: string, schema: object) {
+/**
+ * Calls Gemini with the file inline and answers the parsed JSON; rejects with OcrError. 049: shared with the parent
+ * identity reader (src/lib/parent-ocr.ts). Logs only the provider's error text, never the document or its answer.
+ */
+export async function generateJson(bytes: ArrayBuffer, mimeType: string, prompt: string, schema: object) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new OcrError("Automatic reading is not configured (GEMINI_API_KEY is missing). Enter the details manually.", "unavailable");
   const model = ocrModel();

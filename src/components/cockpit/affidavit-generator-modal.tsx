@@ -279,13 +279,18 @@ function ReviewStep({ studentId, template, seed, onBack, backLabel, onCancel, on
   );
 }
 
+/** Where a pre-fill came from (049: parent documents read by OCR come first). */
+const AFFIDAVIT_SOURCE_LABEL = {
+  ocr_verified: "Verified document", ocr_extracted: "Read from document · unreviewed", saved: "Saved details", crm: "From profile",
+} as const;
+
 function AffidavitFieldInput({ field, value, error, onChange, onBlur }: {
   field: ResolvedAffidavitField; value: string; error?: string; onChange: (value: string) => void; onBlur: () => void;
 }) {
   const id = `aff-${field.key}`;
   const prefilled = field.source !== "manual";
   const aside = prefilled && value === field.value
-    ? <span className="text-[11px] font-medium text-emerald-700">{field.source === "saved" ? "Saved details" : "From profile"}</span>
+    ? <span className="text-[11px] font-medium text-emerald-700">{AFFIDAVIT_SOURCE_LABEL[field.source as Exclude<typeof field.source, "manual">] ?? "From profile"}</span>
     : prefilled ? <span className="text-[11px] font-medium text-amber-700">Edited</span> : null;
   let hint: ReactNode = field.help;
   if (field.format === "aadhaar") {

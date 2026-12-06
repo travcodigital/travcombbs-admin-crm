@@ -12,13 +12,17 @@ const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
 
 // ---------------------------------------------------------------- tables
-test("published tables match migrations 047 §E + 048 §F exactly", () => {
+test("published tables match migrations 047 §E + 048 §F + 049 §C exactly", () => {
   const published = ["047_workflow_sync_and_visa_config.sql", "048_process_timeline.sql"].flatMap((file) => {
     const sql = readFileSync(new URL(`../supabase/migrations/${file}`, import.meta.url), "utf8");
     const list = /foreach t in array array\[([^\]]+)\]/.exec(sql)?.[1];
     assert.ok(list, `publication list found in ${file}`);
     return list.split(",").map((s) => s.trim().replace(/'/g, ""));
   });
+  const sql049 = readFileSync(new URL("../supabase/migrations/049_parent_identity_ocr.sql", import.meta.url), "utf8");
+  const added049 = [...sql049.matchAll(/alter publication supabase_realtime add table public\.(\w+)/g)].map((m) => m[1]);
+  assert.deepEqual(added049, ["student_parent_doc_extractions"]);
+  published.push(...added049);
   assert.deepEqual([...CRM_REALTIME_TABLES].sort(), published.sort());
   for (const t of [...STUDENT_PROFILE_TABLES, ...VISA_TABLES, ...FINANCE_TABLES, ...DOCUMENT_TABLES, ...PAYMENT_TABLES]) assert.ok(CRM_REALTIME_TABLES.includes(t), t);
 });

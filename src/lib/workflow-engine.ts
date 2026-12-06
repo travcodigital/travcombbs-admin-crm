@@ -31,6 +31,7 @@ import {
   TIMELINE_EVENT_TYPES, TIMELINE_STATUSES, type TimelineReminder, type TimelineSnapshot, type TimelineStatus,
 } from "@/lib/process-timeline-model";
 import { NEET_FIELD_KEYS, NEET_FIELD_MAX, type NeetRecord } from "@/lib/neet";
+import { PARENT_DOC_TYPES, PARENT_ROLES, type ParentDocExtraction } from "@/lib/parent-ocr-model";
 import { NEET_CREDENTIAL_MAX, NEET_PASSWORD_MAX, type NeetCredentials } from "@/lib/neet-credentials-model";
 import { NeetCredentialsKeyError, assertNeetKey, decryptNeetPassword, encryptNeetPassword, type EncryptedSecret } from "@/lib/neet-credentials";
 import { onboardStudentInput, optional, updateStudentInput, type OnboardStudentInput, type UpdateStudentInput } from "@/lib/schemas/student";
@@ -249,11 +250,13 @@ function validationFailure(error: z.ZodError): EngineResult<never> {
   return fail("VALIDATION_FAILED", error.issues[0]?.message ?? "Invalid input.", fieldErrors);
 }
 
-function mapDbError(error: PostgrestError): EngineError {
+/** `redact`: log only the SQLSTATE (049: a constraint error's details can echo identity numbers from the failing row). */
+function mapDbError(error: PostgrestError, redact = false): EngineError {
   if (error.code === "P0001" && error.hint) return { code: error.hint, message: activationMessage(error.message) };
   if (error.code === "42501") return { code: "FORBIDDEN", message: "You are not allowed to perform this action." };
   if (error.code === "23505") return { code: "DUPLICATE", message: "A record with these details already exists." };
-  console.error("[workflow-engine] database error", error);
+  if (redact) console.error("[workflow-engine] database error", error.code);
+  else console.error("[workflow-engine] database error", error);
   return { code: "DB_ERROR", message: "Something went wrong while saving. Please retry." };
 }
 
@@ -303,6 +306,8 @@ async function run<TInput, TOut>(opts: {
   entity: (input: TInput) => { studentId?: string | null; entityId?: string | null };
   execute: (supabase: ServerClient, input: TInput) => PromiseLike<{ data: unknown; error: PostgrestError | null }>;
   parse: (data: unknown) => TOut;
+  /** Never log the raw database error (identity documents). */
+  redactDbErrors?: boolean;
 }): Promise<EngineResult<TOut>> {
   const parsed = opts.schema.safeParse(opts.input);
   if (!parsed.success) return validationFailure(parsed.error);
@@ -315,14 +320,14 @@ async function run<TInput, TOut>(opts: {
 
   const { data, error } = await opts.execute(supabase, parsed.data);
   if (error) {
-    const mapped = mapDbError(error);
+    const mapped = mapDbError(error, opts.redactDbErrors);
     await auditBlocked(actor, opts.operation, mapped, ctx);
     return { ok: false, error: mapped };
   }
   try {
     return ok(opts.parse(data));
   } catch (e) {
-    console.error(`[workflow-engine] ${opts.operation}: unexpected response shape`, e);
+    console.error(`[workflow-engine] ${opts.operation}: unexpected response shape`, opts.redactDbErrors ? (e instanceof Error ? e.name : "error") : e);
     return fail("CONTRACT_MISMATCH", "The server returned an unexpected response. Refresh and retry.");
   }
 }
@@ -1416,6 +1421,73 @@ export async function saveAffidavitPersonProfile(input: SaveAffidavitPersonProfi
       p_details: Object.fromEntries(PERSON_DETAIL_FIELDS.map((k) => [k, i.details[k] ?? null])) as Json,
     }),
     parse: (data) => personProfileRowSchema.parse(data) as unknown as StudentNameDiversionProfileRow,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 049: Parent identity OCR (Mother / Father × Aadhaar / PAN / Passport). The database cleans and validates every value,
+// decides the status (needs_review on any low / missing field or when verified values already exist) and logs field
+// NAMES only. Raw database errors are never logged for these calls (redactDbErrors).
+// ---------------------------------------------------------------------------
+const parentFieldValues = z.record(z.string().regex(/^[a-z_]{2,40}$/), z.string().max(400).nullable())
+  .refine((r) => Object.keys(r).length <= 12, "Too many details.");
+const parentExtractionSchema = z.looseObject({
+  id: z.uuid(), student_id: z.uuid(), person_role: z.enum(PARENT_ROLES), document_type: z.enum(PARENT_DOC_TYPES), dms_file_id: z.uuid(),
+  status: z.enum(["pending", "extracted", "needs_review", "verified", "failed"]),
+  extracted_fields: z.record(z.string(), z.string().nullable()), field_confidence: z.record(z.string(), z.enum(["high", "medium", "low", "missing"])),
+  low_confidence_fields: z.array(z.string()), missing_fields: z.array(z.string()),
+  verified_fields: z.record(z.string(), z.string().nullable()).nullable(),
+  is_latest: z.boolean(), is_active_verified: z.boolean(), verified_by: z.string().nullable(), verified_at: z.string().nullable(),
+  error_code: z.string().nullable(), extracted_at: z.string().nullable(), created_at: z.string(), updated_at: z.string(),
+});
+export const parseParentExtraction = (data: unknown) => parentExtractionSchema.parse(data) as unknown as ParentDocExtraction;
+
+export const beginParentDocExtractionInput = z.object({
+  studentId: z.uuid(), dmsFileId: z.uuid(), personRole: z.enum(PARENT_ROLES), documentType: z.enum(PARENT_DOC_TYPES),
+});
+export type BeginParentDocExtractionInput = z.input<typeof beginParentDocExtractionInput>;
+/** Starts (or restarts) reading one parent document file: returns its 'pending' extraction. A verified one is refused. */
+export async function beginParentDocExtraction(input: BeginParentDocExtractionInput) {
+  return run({
+    operation: "begin_parent_doc_extraction", schema: beginParentDocExtractionInput, input, entityType: "student_parent_doc_extraction",
+    entity: (i) => ({ studentId: i.studentId, entityId: i.dmsFileId }), redactDbErrors: true,
+    execute: (sb, i) => sb.rpc("begin_parent_doc_extraction", { p_student: i.studentId, p_file: i.dmsFileId, p_person_role: i.personRole, p_document_type: i.documentType }),
+    parse: parseParentExtraction,
+  });
+}
+
+export const recordParentDocExtractionInput = z.object({
+  extractionId: z.uuid(),
+  outcome: z.enum(["extracted", "failed"]),
+  fields: parentFieldValues.default({}),
+  confidence: z.record(z.string().regex(/^[a-z_]{2,40}$/), z.enum(["high", "medium", "low", "missing"])).default({}),
+  errorCode: z.string().regex(/^[A-Z][A-Z0-9_]{1,39}$/).nullable().default(null),
+});
+export type RecordParentDocExtractionInput = z.input<typeof recordParentDocExtractionInput>;
+/** Stores the OCR outcome of a pending extraction (values cleaned + status decided by the database). */
+export async function recordParentDocExtraction(input: RecordParentDocExtractionInput) {
+  return run({
+    operation: "record_parent_doc_extraction", schema: recordParentDocExtractionInput, input, entityType: "student_parent_doc_extraction",
+    entity: (i) => ({ entityId: i.extractionId }), redactDbErrors: true,
+    execute: (sb, i) => sb.rpc("record_parent_doc_extraction", {
+      p_extraction: i.extractionId, p_outcome: i.outcome, p_fields: i.fields as Json, p_confidence: i.confidence as Json, p_error_code: i.errorCode,
+    }),
+    parse: parseParentExtraction,
+  });
+}
+
+export const verifyParentDocExtractionInput = z.object({ studentId: z.uuid(), extractionId: z.uuid(), fields: parentFieldValues });
+export type VerifyParentDocExtractionInput = z.input<typeof verifyParentDocExtractionInput>;
+/**
+ * Staff review of the slot's latest extraction: saves the reviewed values, marks it verified + active and retires the
+ * previous verified row of that slot. Never writes `students`, Saved Person Details or generated affidavits.
+ */
+export async function verifyParentDocExtraction(input: VerifyParentDocExtractionInput) {
+  return run({
+    operation: "verify_parent_doc_extraction", schema: verifyParentDocExtractionInput, input, entityType: "student_parent_doc_extraction",
+    entity: (i) => ({ studentId: i.studentId, entityId: i.extractionId }), redactDbErrors: true,
+    execute: (sb, i) => sb.rpc("verify_parent_doc_extraction", { p_student: i.studentId, p_extraction: i.extractionId, p_fields: i.fields as Json }),
+    parse: parseParentExtraction,
   });
 }
 

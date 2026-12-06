@@ -17,8 +17,10 @@ import { loadCourierTracking, type CourierTrackingData } from "@/lib/courier/loa
 import { loadProcessTimeline } from "@/lib/process-timeline";
 import type { ProcessTimeline } from "@/lib/process-timeline-model";
 import {
-  affidavitEndpoints, PERSON_DETAIL_KEYS, PERSON_ROLES, type AffidavitHistoryEntry, type PersonDetailKey, type PersonProfileEntry, type PersonRole,
+  affidavitEndpoints, PERSON_DETAIL_KEYS, PERSON_ROLES, personProfilesFrom, type AffidavitHistoryEntry, type PersonDetailKey, type PersonProfileEntry,
+  type PersonRole,
 } from "@/lib/affidavits/registry";
+import { resolveParentDetails, type ParentDocExtraction, type ResolvedParentDetails } from "@/lib/parent-ocr-model";
 
 const AFFIDAVIT_COLUMNS = "id, student_id, template_slug, affidavit_name, version, pdf_status, pdf_error, docx_file_size, pdf_file_size, generated_by, created_at, input_snapshot";
 
@@ -53,6 +55,17 @@ async function loadPersonDetails(supabase: Awaited<ReturnType<typeof createClien
     person_role: r.person_role as PersonRole, updated_at: r.updated_at, updated_by: r.updated_by ?? null,
   }));
   return { available: true, profiles };
+}
+
+/**
+ * 049: the parents' identity document reads of ONE student (latest upload + verified record per person × document) and
+ * the resolved parent details with per-field provenance (verified OCR → OCR → saved → CRM → empty).
+ */
+async function loadParentExtractions(supabase: Awaited<ReturnType<typeof createClient>>, studentId: string) {
+  const { data, error } = await supabase.from("student_parent_doc_extractions").select("*").eq("student_id", studentId)
+    .or("is_latest.eq.true,is_active_verified.eq.true").order("created_at", { ascending: false });
+  if (error) console.error("[cockpit] parent document details unavailable", error.code);
+  return { available: !error, extractions: error ? [] : ((data ?? []) as ParentDocExtraction[]).filter((r) => r.student_id === studentId) };
 }
 
 export type CockpitStaff = { id: string; name: string; role: AppRole; isActive: boolean };
@@ -116,6 +129,11 @@ export type CockpitData = {
   /** 044: Saved Person Details (Settings → Affidavit Generator). */
   personDetails: { available: boolean; profiles: PersonProfileEntry[] };
   /**
+   * 049: parent identity OCR (Document Collection → Affidavit Generator): latest + verified extraction per Mother / Father
+   * × Aadhaar / PAN / Passport, and every parent detail resolved with its provenance. `available` false = table missing.
+   */
+  parentIdentity: { available: boolean; extractions: ParentDocExtraction[]; resolved: ResolvedParentDetails };
+  /**
    * 048: Process Timeline (deadlines, delays, reminders, audit history) from get_student_timeline. `configured` is false
    * for a workflow without timeline rules (Russia, legacy) — no deadline, badge or reminder is shown then.
    */
@@ -146,7 +164,7 @@ export async function loadCockpit(studentId: string): Promise<CockpitData | null
   ]);
   if (!student.data || !overview.data) return null;
 
-  const [{ data: workflow }, { data: uni }, { data: ticket }, { data: visa }, { data: neet }, { data: neetHistory }, { data: neetCredentials }, courier, affidavits, personDetails, timeline] = await Promise.all([
+  const [{ data: workflow }, { data: uni }, { data: ticket }, { data: visa }, { data: neet }, { data: neetHistory }, { data: neetCredentials }, courier, affidavits, personDetails, timeline, parentExtractions] = await Promise.all([
     supabase.from("workflow_templates").select("name").eq("id", student.data.workflow_template_id).maybeSingle(),
     supabase.from("v_university_catalog").select("country_code").eq("id", student.data.university_id).maybeSingle(),
     supabase.from("student_flight_tickets").select("*").eq("student_id", studentId).eq("is_current", true).maybeSingle(),
@@ -163,8 +181,11 @@ export async function loadCockpit(studentId: string): Promise<CockpitData | null
     loadAffidavitHistory(supabase, studentId),
     loadPersonDetails(supabase, studentId),
     loadProcessTimeline(studentId),
+    loadParentExtractions(supabase, studentId),
   ]);
   const now = new Date();
+  const parentIdentity = { ...parentExtractions, resolved: resolveParentDetails({ extractions: parentExtractions.extractions,
+    profiles: personProfilesFrom(personDetails.profiles), student: student.data as StudentRow, studentId, keys: PERSON_DETAIL_KEYS }) };
 
   return {
     generatedAt: now.toISOString(),
@@ -213,6 +234,7 @@ export async function loadCockpit(studentId: string): Promise<CockpitData | null
     courier: courier as CourierTrackingData & { available: boolean },
     affidavits,
     personDetails,
+    parentIdentity,
     timeline,
   };
 }

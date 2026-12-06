@@ -2,7 +2,9 @@
 // emitCrmChange(); listeners in this tab (useCrmRealtime) hear it at once through a window CustomEvent, and other tabs
 // of the same browser through a BroadcastChannel — both before the Supabase Realtime event comes back. Payloads carry
 // only a student id and table names, never document or payment content.
-import { CRM_SYNC_CHANNEL, CRM_SYNC_EVENT, CRM_SYNC_MESSAGE, TIMELINE_TABLES, type CrmChange, type CrmTable } from "@/lib/realtime-sync";
+import {
+  CRM_SYNC_CHANNEL, CRM_SYNC_EVENT, CRM_SYNC_MESSAGE, DOCUMENT_TABLES, PARENT_OCR_TABLES, TIMELINE_TABLES, type CrmChange, type CrmTable,
+} from "@/lib/realtime-sync";
 
 let channel: BroadcastChannel | null | undefined;
 let listeners = 0;
@@ -41,3 +43,11 @@ export function emitCrmChange(change: { studentId: string | null; tables: readon
  * transaction, and Student Profile subscribes to the timeline tables (STUDENT_PROFILE_TABLES).
  */
 export const emitTimelineChange = (studentId: string, refreshed = true) => emitCrmChange({ studentId, tables: TIMELINE_TABLES, refreshed });
+
+/**
+ * 049: announce a parent identity OCR mutation (Retry read via triggerParentDocOcr, staff verification via
+ * saveVerifiedParentOcr). `documents`: also refresh the checklist (a read started from an upload). Payloads carry only
+ * the student id and table names — never a document value.
+ */
+export const emitParentOcrChange = (studentId: string, opts: { refreshed?: boolean; documents?: boolean } = {}) =>
+  emitCrmChange({ studentId, tables: opts.documents ? [...PARENT_OCR_TABLES, ...DOCUMENT_TABLES] : PARENT_OCR_TABLES, refreshed: opts.refreshed ?? true });

@@ -625,6 +625,10 @@ export type Database = {
       student_generated_affidavits: Table<StudentGeneratedAffidavitRow, never, never>;
       // 043/044: Saved Person Details (read-only for clients; written by save_affidavit_person_profile only).
       student_name_diversion_profiles: Table<StudentNameDiversionProfileRow, never, never>;
+      // 049: parent identity OCR (Mother / Father × Aadhaar / PAN / Passport), one row per uploaded DMS file. Read-only for
+      // clients; written by the file insert trigger, begin_parent_doc_extraction, record_parent_doc_extraction and
+      // verify_parent_doc_extraction only.
+      student_parent_doc_extractions: Table<import("@/lib/parent-ocr-model").ParentDocExtraction, never, never>;
       // 046: versioned multi-leg flight itineraries (read-only for clients; written by the 046 functions only:
       // the 033/034 ticket OCR sync, save_flight_itinerary and update_flight_itinerary).
       student_flight_itineraries: Table<import("@/lib/departures-model").FlightItinerary, never, never>;
@@ -728,6 +732,10 @@ export type Database = {
       /** 043: upserts one person's Name Diversion Details (null / blank = not recorded); returns the row as JSON. */
       /** 044: full replace of one person's saved details; unknown keys refused. Returns the saved row. */
       save_affidavit_person_profile: { Args: { p_student:string; p_person_role:string; p_details:Json }; Returns:Json };
+      /** 049: each returns the extraction row (ParentDocExtraction) as JSON. */
+      begin_parent_doc_extraction: { Args: { p_student:string; p_file:string; p_person_role:string; p_document_type:string }; Returns:Json };
+      record_parent_doc_extraction: { Args: { p_extraction:string; p_outcome:"extracted"|"failed"; p_fields?:Json; p_confidence?:Json; p_error_code?:string|null }; Returns:Json };
+      verify_parent_doc_extraction: { Args: { p_student:string; p_extraction:string; p_fields:Json }; Returns:Json };
       /** 040: { proceed, reason, shipment }; raises COOLDOWN within 60 s of the last attempt. */
       begin_courier_refresh: { Args: { p_shipment:string }; Returns:Json };
       /** 040: { ok, inserted_events, shipment }. */

@@ -3895,3 +3895,215 @@ ok('048: permanent deletion removes timeline steps, reminders and events (cascad
   (select count(*) from student_timeline_steps where student_id=any($1)) + (select count(*) from student_timeline_reminders where student_id=any($1))
   + (select count(*) from student_timeline_events where student_id=any($1)) n`,[[bf, bf2, ruPre, g, ts, ru, o]])).rows[0].n==0);
 }
+
+// ---------------------------------------------------------------- 049 Parent identity OCR (Document Collection → Affidavit Generator)
+{
+const sql049 = readSql(laterMigrations.find(name => name.startsWith('049')));
+const uniId = async code => (await as('exec','select id from universities where code=$1',[code]))[0].id;
+const enroll = async (name, code='SEU') => (await as('exec',
+  "insert into students(first_name,university_id,date_of_birth,state) values($1,$2,(current_date - interval '20 years')::date,'Goa') returning id",[name,await uniId(code)]))[0].id;
+const activate = sid => as('exec',"select record_admission_payment($1,'full',0,(select amount from student_fees where student_id=$1 and code='ADMISSION_FEE' and retired_at is null),now()-interval '3 hours','upi')",[sid]);
+const byCode = async (sid, code) => (await db.query('select i.* from student_dms_items i join dms_item_templates t on t.id=i.template_item_id where i.student_id=$1 and t.code=$2 and not i.is_archived',[sid,code])).rows[0];
+const putFile = async (sid, item, name) => {
+  const path = `dms/${sid}/stage-${item.stage_number}/${item.tab_category}/${item.id}/${crypto.randomUUID()}-${name}.pdf`;
+  await as('exec',"insert into storage.objects(bucket_id,name) values('student-documents',$1)",[path]);
+  return path;
+};
+const register = async (sid, item, name, replace=null) =>
+  (await as('exec',"select register_dms_file($1,$2,$3,'application/pdf',321,$4) id",[item.id, await putFile(sid,item,name), name+'.pdf', replace]))[0].id;
+const completeStep = async (sid, code) => {
+  const root = await byCode(sid, code);
+  const docs = root.is_folder ? (await db.query("select * from student_dms_items where parent_item_id=$1 and not is_archived and not is_optional and not is_folder and status not in ('completed','not_applicable') order by sort_order",[root.id])).rows : [root];
+  for (const it of docs) await register(sid, it, code.toLowerCase()+'-'+it.sort_order);
+};
+const stepOf = async (sid, code) => (await as('exec','select * from student_dms_steps where student_id=$1 and step_code=$2',[sid,code]))[0];
+const ext = async fileId => (await db.query('select * from student_parent_doc_extractions where dms_file_id=$1',[fileId])).rows[0];
+const slotRows = async (sid, role, doc) => (await db.query('select * from student_parent_doc_extractions where student_id=$1 and person_role=$2 and document_type=$3 order by created_at, id',[sid,role,doc])).rows;
+const record = (id, outcome, fields={}, confidence={}, error=null) =>
+  as('exec','select record_parent_doc_extraction($1,$2,$3::jsonb,$4::jsonb,$5) r',[id,outcome,JSON.stringify(fields),JSON.stringify(confidence),error]).then(r => r[0].r);
+const verify = (sid, id, fields) => as('exec','select verify_parent_doc_extraction($1,$2,$3::jsonb) r',[sid,id,JSON.stringify(fields)]).then(r => r[0].r);
+const begin = (sid, file, role, doc) => as('exec','select begin_parent_doc_extraction($1,$2,$3,$4) r',[sid,file,role,doc]).then(r => r[0].r);
+const high = keys => Object.fromEntries(keys.map(k => [k,'high']));
+const PARENT_CODES = { MOTHER_AADHAAR_CARD:'mother/aadhaar', MOTHER_PAN_CARD:'mother/pan', MOTHER_PASSPORT:'mother/passport',
+  FATHER_AADHAAR_CARD:'father/aadhaar', FATHER_PAN_CARD:'father/pan', FATHER_PASSPORT:'father/passport' };
+
+// ---- Before 049: Georgia + Russia students whose Document Collection is already complete (no parent passports).
+const pre = await enroll('Parent OCR Pre 049');
+await activate(pre); await completeStep(pre, 'DOCUMENT_COLLECTION');
+const preRu = await enroll('Parent OCR Russia Pre 049', 'CSMU');
+await activate(preRu); await completeStep(preRu, 'DOCUMENT_COLLECTION');
+ok('049 fixture: Document Collection is complete before the migration', (await stepOf(pre,'DOCUMENT_COLLECTION')).status==='completed'
+  && (await stepOf(preRu,'DOCUMENT_COLLECTION')).status==='completed');
+const visaCount = async sid => (await as('exec','select count(*)::int n from v_student_visa_requirements where student_id=$1',[sid]))[0].n;
+const state049 = async () => JSON.stringify({
+  items:(await db.query('select id,status,is_optional,is_archived,updated_at,title,sort_order from student_dms_items order by id')).rows,
+  files:(await db.query('select id,dms_item_id,is_current,version_number from student_dms_files order by id')).rows,
+  steps:(await db.query('select * from student_dms_steps order by student_id, display_number')).rows,
+  timeline:(await db.query('select * from student_timeline_steps order by id')).rows,
+  tlEvents:(await db.query('select * from student_timeline_events order by id')).rows,
+  tlRem:(await db.query('select * from student_timeline_reminders order by id')).rows,
+  visa:(await db.query('select * from v_student_visa_requirements order by student_id, readiness_order')).rows,
+  students:(await db.query('select * from students order by id')).rows,
+  profiles:(await db.query('select * from student_name_diversion_profiles order by id')).rows,
+  affidavits:(await db.query('select * from student_generated_affidavits order by id')).rows });
+const before049 = await state049();
+const visaBefore = [await visaCount(pre), await visaCount(preRu)];
+
+await db.exec(sql049);
+console.log('applied 049');
+const tags049 = async () => JSON.stringify((await db.query('select id,parent_identity_role,parent_identity_doc from student_dms_items where parent_identity_role is not null order by id')).rows);
+const firstTags = await tags049();
+await db.exec(sql049);
+ok('049 is idempotent (second run changes no tag)', firstTags === await tags049());
+ok('049: zero existing CRM state touched — item statuses / updated_at, files, steps, 048 timeline, 047 visa readiness, students, saved details, affidavits',
+  before049 === await state049());
+ok('049: visa readiness counters unchanged (Georgia 9, Russia 3)', JSON.stringify(visaBefore)==='[9,3]' && (await visaCount(pre))===9 && (await visaCount(preRu))===3);
+ok('049: no parent document is a visa readiness document', (await db.query(`select count(*)::int n from dms_item_templates
+  where parent_identity_role is not null and required_for_visa_readiness`)).rows[0].n===0);
+ok('049: no extraction is invented for files uploaded before 049', (await db.query('select count(*)::int n from student_parent_doc_extractions')).rows[0].n===0);
+
+// ---- Slots: the six EXISTING Document Collection items, tagged (never duplicated) in every layout.
+const tpl = (await db.query(`select t.layout, t.code, t.title, t.is_optional, t.parent_identity_role||'/'||t.parent_identity_doc tag,
+  (select p.code from dms_item_templates p where p.id=t.parent_template_id) parent from dms_item_templates t where t.parent_identity_role is not null order by t.layout, t.sort_order`)).rows;
+for (const layout of ['georgia_v2','russia_v1']) {
+  const rows = tpl.filter(r => r.layout===layout);
+  ok(`049: ${layout} tags exactly the six parent documents under DOCUMENT_COLLECTION`, rows.length===6
+    && rows.every(r => PARENT_CODES[r.code]===r.tag && r.parent==='DOCUMENT_COLLECTION' && r.is_optional===(r.tag.endsWith('passport'))));
+}
+ok('049: legacy templates are tagged by their frozen titles', tpl.filter(r => r.layout==='legacy').length===6);
+for (const sid of [pre, preRu]) {
+  const tagged = (await db.query(`select t.code, i.parent_identity_role||'/'||i.parent_identity_doc tag, i.is_optional from student_dms_items i
+    join dms_item_templates t on t.id=i.template_item_id where i.student_id=$1 and i.parent_identity_role is not null`,[sid])).rows;
+  ok('049: existing student items tagged in place (6, one per person × document)', tagged.length===6 && tagged.every(r => PARENT_CODES[r.code]===r.tag)
+    && new Set(tagged.map(r => r.tag)).size===6);
+}
+await expectErr('049: a parent passport can never become required', 'exec',
+  "update student_dms_items set is_optional=false where student_id=$1 and parent_identity_doc='passport'",[pre],'permission denied');
+try { await db.query("update student_dms_items set is_optional=false where student_id=$1 and parent_identity_doc='passport'",[pre]); ok('049: passport optional constraint', false); }
+catch (e) { ok('049: passport optional constraint (even for the owner)', /parent_passport_optional/.test(e.message)); }
+
+// ---- New students: provisioning snapshots the tags; passports never block Document Collection / 048.
+const g = await enroll('Parent OCR 049');
+await activate(g);
+ok('049: a new student gets the six tagged items from provisioning', (await db.query('select count(*)::int n from student_dms_items where student_id=$1 and parent_identity_role is not null',[g])).rows[0].n===6);
+await completeStep(g, 'DOCUMENT_COLLECTION');
+const docStep = await stepOf(g, 'DOCUMENT_COLLECTION');
+ok('049: Document Collection completes without either parent passport', docStep.status==='completed'
+  && (await byCode(g,'MOTHER_PASSPORT')).status==='pending' && (await byCode(g,'FATHER_PASSPORT')).status==='pending');
+ok('049: the 048 Document Collection deadline completes without the passports',
+  (await as('exec',"select status from v_student_timeline_steps where student_id=$1 and rule_code='DOCUMENT_COLLECTION'",[g]))[0].status.startsWith('completed'));
+
+// ---- Upload stages a pending extraction in the same transaction (Aadhaar + PAN of both parents).
+const fileOf = async (sid, code) => (await db.query('select id from student_dms_files where dms_item_id=$1 and is_current',[(await byCode(sid,code)).id])).rows[0].id;
+const fAad = await fileOf(g,'FATHER_AADHAAR_CARD'), mAad = await fileOf(g,'MOTHER_AADHAAR_CARD');
+const fPan = await fileOf(g,'FATHER_PAN_CARD'), mPan = await fileOf(g,'MOTHER_PAN_CARD');
+const staged = (await db.query('select person_role||"/"||document_type k, status, is_latest from student_parent_doc_extractions where student_id=$1 order by 1'.replaceAll('"',"'"),[g])).rows;
+ok('049: each parent upload stages one pending, latest extraction (4: Aadhaar + PAN × Mother / Father)', staged.map(r => r.k).join()==='father/aadhaar,father/pan,mother/aadhaar,mother/pan'
+  && staged.every(r => r.status==='pending' && r.is_latest));
+ok('049: non-parent uploads (Student Passport, marksheets) stage nothing', (await db.query(`select count(*)::int n from student_parent_doc_extractions e
+  join student_dms_files f on f.id=e.dms_file_id join student_dms_items i on i.id=f.dms_item_id where e.student_id=$1 and i.parent_identity_role is null`,[g])).rows[0].n===0);
+
+// ---- Extraction results: strict per-document keys, mother / father isolation, confidence rules.
+const FA = { aadhaar_name:'Ramesh Krishna Naik', aadhaar_number:'2345 6789 0123', dob:'1975-06-15', address:'H No 12, Margao, Goa' };
+const fa = await record((await ext(fAad)).id, 'extracted', FA, high(Object.keys(FA)));
+ok('049: a clean high-confidence Aadhaar read → extracted, digits normalised', fa.status==='extracted' && fa.extracted_fields.aadhaar_number==='234567890123'
+  && fa.low_confidence_fields.length===0 && fa.missing_fields.length===0 && fa.person_role==='father');
+const MA = { aadhaar_name:'Sunita Ramesh Naik', aadhaar_number:'345678901234' };
+const ma = await record((await ext(mAad)).id, 'extracted', MA, high(Object.keys(MA)));
+ok('049: optional Aadhaar fields absent (address / dob) are not flagged', ma.status==='extracted' && ma.field_confidence.dob==='missing' && ma.missing_fields.length===0);
+ok('049: mother and father rows never share values', fa.extracted_fields.aadhaar_name!==ma.extracted_fields.aadhaar_name
+  && (await db.query("select count(*)::int n from student_parent_doc_extractions where student_id=$1 and person_role='mother' and extracted_fields::text like '%Ramesh Krishna%'",[g])).rows[0].n===0);
+await expectErr('049: a PAN field is refused on an Aadhaar extraction', 'exec', 'select record_parent_doc_extraction($1,$2,$3::jsonb,$4::jsonb,null)',
+  [(await ext(fPan)).id,'extracted',JSON.stringify({ aadhaar_name:'X' }),'{}'], 'VALIDATION_FAILED');
+await expectErr('049: a malformed PAN is refused, never stored', 'exec', 'select record_parent_doc_extraction($1,$2,$3::jsonb,$4::jsonb,null)',
+  [(await ext(fPan)).id,'extracted',JSON.stringify({ pan_number:'ABCDE12345' }),'{}'], 'VALIDATION_FAILED');
+const fp = await record((await ext(fPan)).id, 'extracted', { pan_name:'RAMESH K NAIK', pan_number:'abcpn1234k' }, { pan_name:'medium', pan_number:'high' });
+ok('049: medium confidence keeps the value but flags it → needs_review', fp.status==='needs_review' && fp.extracted_fields.pan_name==='RAMESH K NAIK'
+  && fp.extracted_fields.pan_number==='ABCPN1234K' && JSON.stringify(fp.low_confidence_fields)==='["pan_name"]');
+const mp = await record((await ext(mPan)).id, 'extracted', { pan_name:'SUNITA NAIK', pan_number:'BCDPN2345L' }, { pan_name:'low', pan_number:'high' });
+ok('049: low confidence drops the value (never passed through) and flags it', mp.status==='needs_review' && mp.extracted_fields.pan_name===null
+  && mp.field_confidence.pan_name==='low' && JSON.stringify(mp.low_confidence_fields)==='["pan_name"]');
+await expectErr('049: a stored result cannot be overwritten', 'exec', "select record_parent_doc_extraction($1,'failed','{}'::jsonb,'{}'::jsonb,null)",[fa.id], 'INVALID_STATE');
+
+// Passport (optional item) — the parent's OWN passport, all three document types independent.
+const fPassItem = await byCode(g,'FATHER_PASSPORT');
+const fPass = await register(g, fPassItem, 'father-passport');
+const FP = { passport_holder_name:'RAMESH KRISHNA NAIK', passport_number:'n 1234567', nationality:'Indian', dob:'1975-06-15',
+  passport_issue_date:'2018-04-02', passport_expiry_date:'2028-04-01' };
+const fpp = await record((await ext(fPass)).id, 'extracted', FP, high(Object.keys(FP)));
+ok('049: passport missing an expected field (authority) → needs_review, listed as missing', fpp.status==='needs_review'
+  && JSON.stringify(fpp.missing_fields)==='["passport_authority"]' && fpp.extracted_fields.passport_number==='N1234567' && fpp.extracted_fields.passport_address===null);
+await expectErr('049: passport expiry must follow issue', 'exec', 'select verify_parent_doc_extraction($1,$2,$3::jsonb)',
+  [g, fpp.id, JSON.stringify({ ...FP, passport_issue_date:'2028-04-02', passport_expiry_date:'2018-04-01' })], 'VALIDATION_FAILED');
+ok('049: all three father documents are stored independently', (await db.query("select count(distinct document_type)::int n from student_parent_doc_extractions where student_id=$1 and person_role='father'",[g])).rows[0].n===3);
+
+// Failed scan → nothing kept; re-scan resets to pending.
+const mPass = await register(g, await byCode(g,'MOTHER_PASSPORT'), 'mother-passport');
+const mpf = await record((await ext(mPass)).id, 'failed', {}, {}, 'OCR_UNAVAILABLE');
+ok('049: a failed scan keeps no values and a generic error code', mpf.status==='failed' && mpf.error_code==='OCR_UNAVAILABLE'
+  && Object.values(mpf.extracted_fields).every(v => v===null) && mpf.missing_fields.length===7);
+const rescan = await begin(g, mPass, 'mother', 'passport');
+ok('049: re-scan resets a failed extraction to pending', rescan.status==='pending' && rescan.id===mpf.id && rescan.error_code===null);
+const bogus = await record(rescan.id, 'failed', {}, {}, 'not a code; 123456789012');
+ok('049: a non-code error string is never stored', bogus.error_code==='OCR_FAILED');
+await expectErr('049: begin refuses the wrong person / document for a file', 'exec', 'select begin_parent_doc_extraction($1,$2,$3,$4)',[g,mPass,'father','passport'], 'PARENT_DOC_MISMATCH');
+await expectErr('049: begin refuses a non-parent file', 'exec', 'select begin_parent_doc_extraction($1,$2,$3,$4)',[g,await fileOf(g,'STUDENT_PASSPORT'),'father','passport'], 'NOT_FOUND');
+await expectErr('049: begin refuses another student\'s file', 'exec', 'select begin_parent_doc_extraction($1,$2,$3,$4)',[pre,fAad,'father','aadhaar'], 'NOT_FOUND');
+
+// ---- Staff verification: corrections, field-name-only audit, nothing else written.
+const crmBefore = JSON.stringify({ s:(await db.query('select * from students where id=$1',[g])).rows, p:(await db.query('select * from student_name_diversion_profiles where student_id=$1',[g])).rows,
+  a:(await db.query('select * from student_generated_affidavits where student_id=$1',[g])).rows });
+const v1 = await verify(g, fa.id, { ...FA, aadhaar_name:'Ramesh K Naik' });
+ok('049: verify → verified + active, reviewed values stored', v1.status==='verified' && v1.is_active_verified && v1.verified_fields.aadhaar_name==='Ramesh K Naik'
+  && v1.verified_by===U.exec && v1.verified_at!==null && v1.extracted_fields.aadhaar_name==='Ramesh Krishna Naik');
+const audit = async (action, id) => (await db.query('select * from activity_logs where action=$1 and entity_id=$2 order by created_at, id',[action,id])).rows;
+ok('049: parent_ocr.corrected names only the corrected fields', JSON.stringify((await audit('parent_ocr.corrected', fa.id)).map(a => a.details.fields))==='[["aadhaar_name"]]'
+  && (await audit('parent_ocr.verified', fa.id))[0].actor_id===U.exec);
+const again = await verify(g, fa.id, { ...FA, aadhaar_name:'Ramesh K Naik' });
+ok('049: re-verifying unchanged values writes nothing', again.updated_at===v1.updated_at && (await audit('parent_ocr.verified', fa.id)).length===1);
+await expectErr('049: verify needs at least one value', 'exec', 'select verify_parent_doc_extraction($1,$2,$3::jsonb)',[g, fp.id, '{}'], 'VALIDATION_FAILED');
+await expectErr('049: verify checks the student', 'exec', 'select verify_parent_doc_extraction($1,$2,$3::jsonb)',[pre, fp.id, JSON.stringify({ pan_name:'X' })], 'NOT_FOUND');
+await verify(g, fp.id, { pan_name:'RAMESH K NAIK', pan_number:'ABCPN1234K' });
+await verify(g, fpp.id, { ...FP, passport_authority:'Regional Passport Office, Panaji' });
+ok('049: verification never writes students, Saved Person Details or generated affidavits', crmBefore === JSON.stringify({ s:(await db.query('select * from students where id=$1',[g])).rows,
+  p:(await db.query('select * from student_name_diversion_profiles where student_id=$1',[g])).rows, a:(await db.query('select * from student_generated_affidavits where student_id=$1',[g])).rows }));
+await expectErr('049: a verified extraction is never reset by a re-scan', 'exec', 'select begin_parent_doc_extraction($1,$2,$3,$4)',[g,fAad,'father','aadhaar'], 'ALREADY_VERIFIED');
+
+// ---- Replacement: a new upload stages needs_review; the verified record stays in force until the new one is verified.
+const fAad2 = await register(g, await byCode(g,'FATHER_AADHAAR_CARD'), 'father-aadhaar-v2', fAad);
+const pend2 = await ext(fAad2);
+const oldRow = await ext(fAad);
+ok('049: replacement → new pending latest; the verified row is still active and unchanged', pend2.status==='pending' && pend2.is_latest && !oldRow.is_latest
+  && oldRow.is_active_verified && oldRow.verified_fields.aadhaar_name==='Ramesh K Naik' && oldRow.status==='verified');
+const r2 = await record(pend2.id, 'extracted', { aadhaar_name:'RAMESH KRISHNA NAIK', aadhaar_number:'234567890123' }, high(['aadhaar_name','aadhaar_number']));
+ok('049: a clean read of a replacement still needs review (verified values exist)', r2.status==='needs_review' && r2.low_confidence_fields.length===0);
+await expectErr('049: the superseded extraction cannot be verified again', 'exec', 'select verify_parent_doc_extraction($1,$2,$3::jsonb)',[g, fa.id, JSON.stringify(FA)], 'STALE_VERSION');
+await expectErr('049: begin refuses a replaced (non-current) file', 'exec', 'select begin_parent_doc_extraction($1,$2,$3,$4)',[g,fAad,'father','aadhaar'], 'STALE_VERSION');
+const v2 = await verify(g, r2.id, { aadhaar_name:'RAMESH KRISHNA NAIK', aadhaar_number:'234567890123', dob:null, address:null });
+const slot = await slotRows(g,'father','aadhaar');
+ok('049: approving the new version switches is_active_verified cleanly (one active, one latest)', v2.is_active_verified
+  && slot.filter(r => r.is_active_verified).map(r => r.id).join()===v2.id && slot.filter(r => r.is_latest).map(r => r.id).join()===v2.id
+  && slot.find(r => r.id===fa.id).verified_fields.aadhaar_name==='Ramesh K Naik' && slot.find(r => r.id===fa.id).status==='verified');
+ok('049: the switch is audited (replaced_verified)', (await audit('parent_ocr.verified', v2.id))[0].details.replaced_verified===true);
+
+// ---- Audit hygiene: no Aadhaar / PAN / passport number or name ever reaches the activity log.
+const logs = (await db.query("select action, details::text d from activity_logs where action like 'parent_ocr.%' or (action='guardrail.blocked' and details::text ilike '%parent%')")).rows;
+const SECRETS = ['234567890123','2345 6789 0123','345678901234','ABCPN1234K','abcpn1234k','BCDPN2345L','N1234567','n 1234567','Ramesh','RAMESH','SUNITA','Sunita','Margao','Panaji'];
+ok('049: activity holds field names only — zero raw IDs, names or addresses', logs.length>=10 && logs.every(l => SECRETS.every(s => !l.d.includes(s)))
+  && logs.every(l => !/\d{8,}/.test(l.d)));
+ok('049: audit lines carry person + document type', logs.filter(l => l.action!=='guardrail.blocked').every(l => /"person_role": "(mother|father)"/.test(l.d) && /"document_type": "(aadhaar|pan|passport)"/.test(l.d)));
+
+// ---- RLS, privileges, realtime, cascade.
+await expectErr('049: anon cannot read extractions','anon','select * from student_parent_doc_extractions',[],'permission denied');
+await expectErr('049: clients cannot insert extractions','exec',"insert into student_parent_doc_extractions(student_id,person_role,document_type,dms_file_id) values($1,'father','pan',$2)",[g,fPan],'permission denied');
+await expectErr('049: clients cannot update extractions','exec',"update student_parent_doc_extractions set verified_fields='{}' where student_id=$1",[g],'permission denied');
+await expectErr('049: clients cannot delete extractions','exec','delete from student_parent_doc_extractions where student_id=$1',[g],'permission denied');
+await expectErr('049: staging is internal','exec',"select fn_stage_parent_doc_extraction($1,$2,'father','pan')",[g,fPan],'permission denied');
+await expectErr('049: anon cannot verify','anon','select verify_parent_doc_extraction($1,$2,$3::jsonb)',[g,v2.id,'{}'],'permission denied');
+ok('049: any signed-in user reads extractions (026: no RBAC)', (await as('fin','select count(*)::int n from student_parent_doc_extractions where student_id=$1',[g]))[0].n===7);
+ok('049: Realtime publishes student_parent_doc_extractions', (await db.query("select count(*)::int n from pg_publication_tables where pubname='supabase_realtime' and tablename='student_parent_doc_extractions'")).rows[0].n===1);
+try { await db.query('update student_parent_doc_extractions set person_role=$2 where id=$1',[v2.id,'mother']); ok('049: identity guard', false); }
+catch (e) { ok('049: an extraction can never move to another person / file', e.hint==='INVALID_STATE'); }
+for (const id of [pre, preRu, g]) await as('exec','select delete_student_permanently($1)',[id]);
+ok('049: permanent deletion cascades the extractions', (await db.query('select count(*)::int n from student_parent_doc_extractions where student_id=any($1)',[[pre, preRu, g]])).rows[0].n===0);
+}
