@@ -6,6 +6,7 @@ import { loadOnboardingOptions } from "@/lib/students";
 import type { AdmissionStage, DmsStep, Item } from "@/lib/dms";
 import type { VisaRecord } from "@/lib/travel-docs";
 import { deriveVisa, summarizeVisaRecord, type VisaStudent } from "@/lib/visa-model";
+import { resolveVisaReadiness, VISA_READINESS_CODES, type ReadinessFile, type ReadinessItem } from "@/lib/visa-readiness";
 
 export type VisaBoard = {
   error: string | null;
@@ -58,13 +59,41 @@ export async function loadVisaBoard(): Promise<VisaBoard> {
   for (const s of stages) if (s.stage_kind === "visa" || s.stage_kind === "departure") wanted.set(s.student_id, (wanted.get(s.student_id) ?? new Set()).add(s.stage_number));
   const stageNumbers = [...new Set([...wanted.values()].flatMap((set) => [...set]))];
   const items: Item[] = [];
+  const pageSize = 1000;
   for (const part of chunks(ids, CHUNK)) {
-    const pageSize = 1000;
     for (let from = 0; ; from += pageSize) {
       const { data, error } = await supabase.from("student_dms_items").select("*").in("student_id", part).in("stage_number", stageNumbers)
         .eq("is_archived", false).order("id").range(from, from + pageSize - 1);
       if (error) return empty(error.message);
       items.push(...(data ?? []));
+      if ((data?.length ?? 0) < pageSize) break;
+    }
+  }
+
+  // Visa readiness (9 documents): the items carrying those template codes in ANY stage (incl. archived, so an excluded
+  // document reads as "not in this workflow"), and their current files. Matched by code, never by id or title.
+  const templatesRes = await supabase.from("dms_item_templates").select("id, code").in("code", VISA_READINESS_CODES);
+  if (templatesRes.error) return empty(templatesRes.error.message);
+  const templateCodes = Object.fromEntries((templatesRes.data ?? []).map((t) => [t.id, t.code]));
+  const templateIds = Object.keys(templateCodes);
+  const codeFilter = [templateIds.length ? `template_item_id.in.(${templateIds.join(",")})` : null, `step_code.in.(${VISA_READINESS_CODES.join(",")})`].filter(Boolean).join(",");
+  const readinessItems: ReadinessItem[] = [];
+  for (const part of chunks(ids, CHUNK)) {
+    for (let from = 0; ; from += pageSize) {
+      const { data, error } = await supabase.from("student_dms_items").select("id, student_id, template_item_id, step_code, is_archived, is_folder, status")
+        .in("student_id", part).or(codeFilter).order("id").range(from, from + pageSize - 1);
+      if (error) return empty(error.message);
+      readinessItems.push(...((data ?? []) as ReadinessItem[]));
+      if ((data?.length ?? 0) < pageSize) break;
+    }
+  }
+  const readinessFiles: ReadinessFile[] = [];
+  for (const part of chunks(readinessItems.map((i) => i.id), 150)) {
+    for (let from = 0; ; from += pageSize) {
+      const { data, error } = await supabase.from("student_dms_files").select("id, dms_item_id, is_current, file_size, payment_id")
+        .in("dms_item_id", part).eq("is_current", true).order("id").range(from, from + pageSize - 1);
+      if (error) return empty(error.message);
+      readinessFiles.push(...((data ?? []) as ReadinessFile[]));
       if ((data?.length ?? 0) < pageSize) break;
     }
   }
@@ -75,6 +104,9 @@ export async function loadVisaBoard(): Promise<VisaBoard> {
     return map;
   };
   const stagesBy = group(stages), stepsBy = group(steps), itemsBy = group(items);
+  const readinessItemsBy = group(readinessItems);
+  const filesByItem = new Map<string, ReadinessFile[]>();
+  for (const f of readinessFiles) filesByItem.set(f.dms_item_id, [...(filesByItem.get(f.dms_item_id) ?? []), f]);
   const recordBy = new Map(visaRecords.map((r) => [r.student_id, r]));
   const uniById = new Map(options.data.universities.map((u) => [u.id, u]));
 
@@ -91,6 +123,10 @@ export async function loadVisaBoard(): Promise<VisaBoard> {
       course: r.course, intake: r.intake,
       derived: deriveVisa({ activated: myStages.some((s) => s.activated), stages: myStages, steps: stepsBy.get(r.id) ?? [], items: itemsBy.get(r.id) ?? [], visaRecord: record }),
       visa: summarizeVisaRecord(record, today),
+      readiness: (() => {
+        const mine = readinessItemsBy.get(r.id) ?? [];
+        return resolveVisaReadiness({ items: mine, files: mine.flatMap((i) => filesByItem.get(i.id) ?? []), templateCodes });
+      })(),
     });
   }
 

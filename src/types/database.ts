@@ -625,6 +625,9 @@ export type Database = {
       student_generated_affidavits: Table<StudentGeneratedAffidavitRow, never, never>;
       // 043/044: Saved Person Details (read-only for clients; written by save_affidavit_person_profile only).
       student_name_diversion_profiles: Table<StudentNameDiversionProfileRow, never, never>;
+      // 046: versioned multi-leg flight itineraries (read-only for clients; written by the 046 functions only:
+      // the 033/034 ticket OCR sync, save_flight_itinerary and update_flight_itinerary).
+      student_flight_itineraries: Table<import("@/lib/departures-model").FlightItinerary, never, never>;
       // 032: layout registry, per-layout stage lists and Payments-tab configuration (read-only for clients).
       dms_layouts: Table<{ code: import("@/lib/dms").DmsLayout; name: string; is_step_layout: boolean; created_at: string }, never, never>;
       dms_layout_stages: Table<{ layout: import("@/lib/dms").DmsLayout; stage_number: number; short_name: string; full_name: string; stage_kind: import("@/lib/dms").StageKind | null }, never, never>;
@@ -676,6 +679,8 @@ export type Database = {
       register_travel_document: { Args: { p_student:string; p_doc_type:import("@/lib/travel-docs").TravelDocType; p_path:string; p_name:string; p_mime:string }; Returns:Json };
       save_travel_document_ocr: { Args: { p_doc_type:import("@/lib/travel-docs").TravelDocType; p_record:string; p_status:"extracted"|"failed"|"manual"; p_fields:Json; p_raw?:Json|null; p_error?:string|null }; Returns:Json };
       update_travel_document: { Args: { p_doc_type:import("@/lib/travel-docs").TravelDocType; p_record:string; p_fields:Json }; Returns:Json };
+      save_flight_itinerary: { Args: { p_student:string; p_legs:Json; p_source?:"manual"|"ocr_corrected"; p_document?:string|null }; Returns:Json };
+      update_flight_itinerary: { Args: { p_itinerary:string; p_legs?:Json|null; p_verify?:boolean }; Returns:Json };
       /** 035: soft-archives the current ticket / visa (is_current = false, file kept, activity logged). Idempotent. */
       archive_travel_document: { Args: { p_student_id:string; p_doc_type:import("@/lib/travel-docs").TravelDocType }; Returns:Json };
       /** 038: returns the saved NeetRecord as JSON. */

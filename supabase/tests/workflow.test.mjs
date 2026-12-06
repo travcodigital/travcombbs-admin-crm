@@ -3232,3 +3232,145 @@ await admit(part, 'upfront', 5000);
 ok('045: a part-payment leaves dues uncleared', (await snap(part)).admission.dues_cleared_at === null);
 for (const id of [pre, partial, part]) await as('exec','select delete_student_permanently($1)',[id]);
 }
+
+// ---------------------------------------------------------------- 046 Departure itineraries (versioned, multi-leg, OCR hook)
+{
+const sql046 = readSql(laterMigrations.find(name => name.startsWith('046')));
+const ticketPath = s => `ocr/${s}/flight_ticket/${crypto.randomUUID()}-ticket.pdf`;
+const uploadTicket = async (s, user='exec') => {
+  const p = ticketPath(s);
+  await as(user,"insert into storage.objects(bucket_id,name) values('student-documents',$1)",[p]);
+  return (await as(user,'select register_travel_document($1,$2,$3,$4,$5) r',[s,'flight_ticket',p,'ticket.pdf','application/pdf']))[0].r;
+};
+const scan = (id, fields, status='extracted') => as('exec',"select save_travel_document_ocr('flight_ticket',$1,$2,$3::jsonb) r",[id,status,JSON.stringify(fields)]).then(r=>r[0].r);
+const seg = (flight, from, to, dep, arr=null, terminal=null) => ({ flight_number: flight, departure_airport_code: from, arrival_airport_code: to,
+  departure_datetime: dep, arrival_datetime: arr, departure_terminal: terminal });
+const itins = async s => (await db.query('select * from student_flight_itineraries where student_id=$1 order by version',[s])).rows;
+const current = async s => (await db.query('select * from student_flight_itineraries where student_id=$1 and is_current',[s])).rows[0] ?? null;
+const newStudent = async name => (await as('exec',"insert into students(first_name,university_id,state) values($1,$2,'Goa') returning id",[name,uni]))[0].id;
+
+// Tickets that exist BEFORE 046: a replaced one + a current direct one (summary only, no legs), and an archived one.
+const pre = await newStudent('Itinerary Pre 046');
+const old1 = await uploadTicket(pre);
+await scan(old1.id, { flight_number:'AI 101', departure_airport_code:'BOM', arrival_airport_code:'DEL', departure_datetime:'2027-02-01T09:00:00' });
+const cur1 = await uploadTicket(pre);
+await scan(cur1.id, { flight_number:'ai-0123', departure_airport_code:'del', arrival_airport_code:'tbs', departure_datetime:'2027-02-10T04:15:00', terminal:'T3' });
+const archived = await newStudent('Itinerary Archived 046');
+const arc = await uploadTicket(archived);
+await scan(arc.id, { flight_number:'G9 463', departure_airport_code:'GOI', arrival_airport_code:'SHJ', departure_datetime:'2027-02-10T01:00:00' });
+await as('exec',"select archive_travel_document($1,'flight_ticket')",[archived]);
+const snap046 = async () => JSON.stringify((await db.query(`select (select count(*)::int from activity_logs) logs,
+  (select jsonb_agg(to_jsonb(t) order by t.id) from student_flight_tickets t) tickets,
+  (select jsonb_agg(to_jsonb(s) order by s.id) from students s) students`)).rows[0]);
+const before046 = await snap046();
+await db.exec(sql046);
+console.log('applied 046');
+ok('046: tickets, students and activity are unchanged by the migration', before046 === await snap046());
+const back = await itins(pre);
+ok('046: backfill keeps every existing ticket as a version, in upload order', back.length===2 && back[0].document_id===old1.id && back[1].document_id===cur1.id
+  && back.map(r=>r.version).join()==='1,2');
+ok('046: backfill marks only the current ticket\'s version current', !back[0].is_current && back[1].is_current);
+ok('046: backfill normalises a summary-only ticket into one complete leg', back[1].itinerary_signature==='AI123/DEL-TBS/2027-02-10/04:15'
+  && back[1].ocr_status==='complete' && back[1].primary_flight_number==='AI123' && back[1].terminal==='T3' && back[1].departure_time==='04:15'
+  && back[1].legs[0].carrier_code==='AI' && back[1].final_destination_airport==='TBS');
+ok('046: an archived ticket leaves no current itinerary', (await itins(archived)).length===1 && (await current(archived))===null);
+const rows046 = JSON.stringify((await db.query('select * from student_flight_itineraries order by id')).rows);
+await db.exec(sql046);
+ok('046 is idempotent (second run changes nothing)', rows046 === JSON.stringify((await db.query('select * from student_flight_itineraries order by id')).rows));
+
+// Normalisation parity with src/lib/departures-model.ts (same inputs, same strings as tests/visa-departures.test.mjs).
+const build = async (legs, strict=false) => (await db.query('select public.fn_flight_itinerary_build($1::jsonb,$2) r',[JSON.stringify(legs),strict])).rows[0].r;
+const b1 = await build([{ flight_number:'ai 0123', origin_airport:' del ', destination_airport:'dxb', departure_date:'10/02/2027', departure_time:'10:30 AM' },
+  { flight_number:'FZ-721', origin_airport:'DXB', destination_airport:'TBS', departure_date:'2027-02-10', departure_time:'2:05 pm' }]);
+ok('046: signature joins every leg in order (FLIGHT/ORIG-DEST/DATE/TIME)', b1.signature==='AI123/DEL-DXB/2027-02-10/10:30|FZ721/DXB-TBS/2027-02-10/14:05');
+ok('046: 12 AM / 12 PM / HHMM normalise without any zone shift', (await db.query(
+  "select public.fn_flight_time_norm('12:05 AM') a, public.fn_flight_time_norm('12:05 pm') b, public.fn_flight_time_norm('0415') c, public.fn_flight_time_norm('10:30') d, public.fn_flight_time_norm('25:00') e")).rows
+  .every(r => r.a==='00:05' && r.b==='12:05' && r.c==='04:15' && r.d==='10:30' && r.e===null));
+const b2 = await build([{ flight_number:'AI123', origin_airport:'DEL', destination_airport:'DXB', departure_date:'2027-02-10' }]);
+ok('046: a missing departure time leaves no signature and names the field', b2.signature===null && JSON.stringify(b2.missing)==='["leg1.departure_time"]');
+ok('046: no legs → missing "legs"', JSON.stringify((await build([])).missing)==='["legs"]');
+await expectErr('046: strict input refuses an unreadable airport','exec',"select save_flight_itinerary($1,$2::jsonb)",[pre, JSON.stringify([{ flight_number:'AI1', origin_airport:'Delhi' }])],'INVALID_FIELD');
+await expectErr('046: strict input refuses an impossible date','exec',"select save_flight_itinerary($1,$2::jsonb)",[pre, JSON.stringify([{ flight_number:'AI1', departure_date:'2027-02-31' }])],'INVALID_FIELD');
+
+// OCR hook: a new upload → placeholder needs_review version; the scan fills it (one version per upload).
+const s = await newStudent('Itinerary OCR 046');
+const t1 = await uploadTicket(s);
+let c = await current(s);
+ok('046: a new ticket upload makes a needs_review placeholder linked to the ticket', c.document_id===t1.id && c.ocr_status==='needs_review'
+  && c.itinerary_signature===null && c.missing_fields.length===1 && c.missing_fields[0]==='legs');
+await scan(t1.id, { flight_number:'FZ 446 / FZ 721', segments:[seg('FZ 446','DEL','DXB','2027-02-10T04:15:00','2027-02-10T06:30:00','T3'), seg('FZ721','DXB','TBS','2027-02-10T09:00:00','2027-02-10T12:40:00')] });
+let all = await itins(s);
+c = await current(s);
+ok('046: the scan replaces the placeholder (still one version for one upload)', all.length===1 && c.version===1 && c.extraction_source==='ocr');
+ok('046: the scan stores every leg in order with the summary of leg 1', c.legs.length===2 && c.legs[1].leg_index===2 && c.origin_airport==='DEL'
+  && c.destination_airport==='DXB' && c.final_destination_airport==='TBS' && c.departure_date && c.terminal==='T3'
+  && c.itinerary_signature==='FZ446/DEL-DXB/2027-02-10/04:15|FZ721/DXB-TBS/2027-02-10/09:00');
+await scan(t1.id, { flight_number:'FZ 446 / FZ 721', segments:[seg('FZ 446','DEL','DXB','2027-02-10T04:15:00','2027-02-10T06:30:00','T3'), seg('FZ721','DXB','TBS','2027-02-10T09:00:00','2027-02-10T12:40:00')] });
+ok('046: re-scanning the same legs adds no version', (await itins(s)).length===1);
+await as('exec',"select update_travel_document('flight_ticket',$1,$2::jsonb)",[t1.id, JSON.stringify({ pnr:'PNR046', baggage_allowance:'30 kg' })]);
+ok('046: editing PNR / baggage on the ticket adds no version', (await itins(s)).length===1);
+await as('exec',"select update_travel_document('flight_ticket',$1,$2::jsonb)",[t1.id, JSON.stringify({ segments:[seg('FZ 446','DEL','DXB','2027-02-10T05:15:00'), seg('FZ721','DXB','TBS','2027-02-10T09:00:00')] })]);
+all = await itins(s);
+c = await current(s);
+ok('046: a staff edit of the ticket legs is a new ocr_corrected version; v1 is kept unchanged', all.length===2 && c.version===2 && c.extraction_source==='ocr_corrected'
+  && all[0].itinerary_signature==='FZ446/DEL-DXB/2027-02-10/04:15|FZ721/DXB-TBS/2027-02-10/09:00' && !all[0].is_current
+  && c.itinerary_signature.startsWith('FZ446/DEL-DXB/2027-02-10/05:15'));
+
+// A replacement upload whose OCR misses a time → new version in review; the old versions stay as history.
+const t2 = await uploadTicket(s);
+await scan(t2.id, { flight_number:'FZ446', departure_airport_code:'DEL', arrival_airport_code:'TBS', layover_summary:'1 stop · DXB' });
+c = await current(s);
+all = await itins(s);
+ok('046: a connecting ticket without legs is ambiguous → needs_review, never grouped', c.document_id===t2.id && c.ocr_status==='needs_review' && c.itinerary_signature===null);
+ok('046: replacing the ticket never overwrites earlier versions', all.length===3 && all.filter(r=>r.is_current).length===1 && all[0].document_id===t1.id && all[1].document_id===t1.id);
+const failed = await uploadTicket(s);
+await scan(failed.id, {}, 'failed');
+c = await current(s);
+ok('046: a failed scan keeps the new ticket in review', c.document_id===failed.id && c.ocr_status==='needs_review' && c.missing_fields.includes('legs'));
+
+// Staff correction / verification via update_flight_itinerary.
+const legsOk = [{ flight_number:'FZ 446', origin_airport:'DEL', destination_airport:'DXB', departure_date:'2027-02-10', departure_time:'04:15 AM', terminal:'T3' },
+  { flight_number:'FZ721', origin_airport:'DXB', destination_airport:'TBS', departure_date:'2027-02-10', departure_time:'09:00' }];
+await expectErr('046: verifying an incomplete itinerary is refused','exec','select update_flight_itinerary($1,null,true)',[c.id],'ITINERARY_INCOMPLETE');
+const fixed = (await as('fin','select update_flight_itinerary($1,$2::jsonb,true) r',[c.id, JSON.stringify(legsOk)]))[0].r;
+ok('046: a correction is a new verified ocr_corrected version with the signature recomputed', fixed.extraction_source==='ocr_corrected' && fixed.verified_by===U.fin
+  && fixed.verified_at && fixed.itinerary_signature==='FZ446/DEL-DXB/2027-02-10/04:15|FZ721/DXB-TBS/2027-02-10/09:00' && fixed.ocr_status==='complete'
+  && fixed.document_id===failed.id && fixed.is_current);
+await expectErr('046: correcting a version that is no longer current is refused','exec','select update_flight_itinerary($1,$2::jsonb,false)',[c.id, JSON.stringify(legsOk)],'INVALID_STATE');
+ok('046: the correction is logged without flight values', (await db.query("select details from activity_logs where student_id=$1 and action='departure.itinerary_corrected'",[s])).rows
+  .every(r => !JSON.stringify(r.details).includes('FZ')));
+
+// Manual save on a student with no ticket.
+const m = await newStudent('Itinerary Manual 046');
+const saved = (await as('exec','select save_flight_itinerary($1,$2::jsonb) r',[m, JSON.stringify(legsOk)]))[0].r;
+ok('046: manual save → version 1, manual, complete, no ticket', saved.version===1 && saved.extraction_source==='manual' && saved.document_id===null && saved.ocr_status==='complete');
+const saved2 = (await as('exec','select save_flight_itinerary($1,$2::jsonb) r',[m, JSON.stringify([legsOk[0]])]))[0].r;
+ok('046: saving again replaces as version 2 and keeps version 1', saved2.version===2 && (await itins(m)).length===2 && (await itins(m)).filter(r=>r.is_current).length===1);
+const corrected = (await as('exec','select update_flight_itinerary($1,null,true) r',[saved2.id]))[0].r;
+ok('046: verifying a manual itinerary keeps it manual', corrected.extraction_source==='manual' && corrected.verified_by===U.exec && corrected.version===3);
+await expectErr('046: a ticket of another student is refused','exec','select save_flight_itinerary($1,$2::jsonb,$3,$4)',[m, JSON.stringify(legsOk),'manual',failed.id],'VALIDATION_FAILED');
+await expectErr('046: anon cannot save','anon','select save_flight_itinerary($1,$2::jsonb)',[m, JSON.stringify(legsOk)],'permission denied');
+await expectErr('046: unknown source refused','exec','select save_flight_itinerary($1,$2::jsonb,$3)',[m, JSON.stringify(legsOk),'ocr'],'VALIDATION_FAILED');
+
+// Single current version + immutability + RLS.
+let dup = false;
+try { await db.query('update student_flight_itineraries set is_current=true where student_id=$1',[m]); } catch { dup = true; }
+ok('046: at most one current itinerary per student (unique index)', dup);
+let immut = false;
+try { await db.query("update student_flight_itineraries set legs='[]'::jsonb where id=$1",[saved.id]); } catch (e) { immut = e.hint === 'IMMUTABLE'; }
+ok('046: a stored version is immutable', immut);
+await expectErr('046: clients cannot write itineraries','exec',"update student_flight_itineraries set is_current=false where student_id=$1",[m],'permission denied');
+await expectErr('046: clients cannot insert itineraries','exec',"insert into student_flight_itineraries(student_id,version,extraction_source,ocr_status) values($1,9,'manual','needs_review')",[m],'permission denied');
+await expectErr('046: anon cannot read itineraries','anon','select * from student_flight_itineraries',[],'permission denied');
+ok('046: any signed-in user can read itineraries', (await as('fin','select id from student_flight_itineraries where student_id=$1',[m])).length===3);
+await expectErr('046: internal builders are not callable','exec',"select fn_flight_itinerary_build('[]'::jsonb,true)",[],'permission denied');
+
+// Archive → no current itinerary; cascade on permanent deletion.
+await as('exec',"select archive_travel_document($1,'flight_ticket')",[s]);
+ok('046: archiving the ticket leaves no current itinerary (history kept)', (await current(s))===null && (await itins(s)).length===5);
+const paths = (await as('exec','select delete_student_permanently($1) p',[s]))[0].p;
+ok('046: permanent deletion still returns the ticket files', paths.filter(p => p.includes('/flight_ticket/')).length===3);
+ok('046: permanent deletion removes the student\'s itineraries (cascade)', (await db.query('select count(*)::int n from student_flight_itineraries where student_id=$1',[s])).rows[0].n===0);
+ok('046: other students keep theirs', (await itins(m)).length===3);
+for (const id of [pre, archived, m]) await as('exec','select delete_student_permanently($1)',[id]);
+}

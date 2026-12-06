@@ -15,10 +15,11 @@ import { SlideOverDrawer } from "@/components/ui/slide-over-drawer";
 import { FilterPill, type FilterOption } from "@/components/students/filter-pill";
 import { MiniTrack, PHASE_STYLE, PhasePill } from "./visa-ui";
 import { VisaDetail, VisaDetailSkeleton } from "./visa-detail";
+import { VisaDocsCell } from "./visa-docs-cell";
 
 const PAGE = 60;
 const PRIORITY: Record<VisaPhase, number> = { awaiting: 0, preparing: 1, not_started: 2, pending_activation: 3, approved: 4 };
-const ROW_GRID = "grid-cols-1 gap-y-1.5 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1.35fr)_9rem] md:gap-x-5";
+const ROW_GRID = "grid-cols-1 gap-y-1.5 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1.35fr)_5rem_8.5rem] md:gap-x-4";
 
 const stageKey = (s: VisaStudent) => s.derived.currentStage?.shortName ?? (s.derived.approved ? "Visa complete" : "Not started");
 const pendingDocs = (s: VisaStudent) => s.derived.pending.filter((p) => !p.payment);
@@ -88,6 +89,11 @@ function Row({ s, index, active, onOpen }: { s: VisaStudent; index: number; acti
             {locked ? "Awaiting activation" : d.currentStage ? <><span className="font-medium text-ink-2">{d.currentStage.shortName}</span>{d.currentStep ? <> · Step <span className="tabular">{d.currentStep.number}/{d.currentStep.of}</span> {d.currentStep.title}</> : null}</>
               : d.approved ? "Visa journey complete" : "—"}
           </span>
+        </span>
+
+        <span className="flex items-center gap-1.5 md:block">
+          <span className="text-[11.5px] text-ink-3 md:hidden">Visa docs</span>
+          <VisaDocsCell readiness={s.readiness} />
         </span>
 
         <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(); }} aria-label={`Open visa file for ${s.name}`}
@@ -162,29 +168,26 @@ export function VisaCommandCenter({ students, countries, universities, today, se
   const current = openId ? students.find((s) => s.id === openId) : null;
 
   return (
-    <div className="space-y-2.5">
-      <header className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h1 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">Visa Management</h1>
-        <p className="text-[12.5px] text-ink-3" aria-live="polite">
-          <span className="tabular font-semibold text-ink">{rows.length}</span> of <span className="tabular">{students.length}</span> students
-        </p>
-      </header>
-
-      <div className="flex flex-wrap items-center gap-2">
+    // The page title lives in the shell's command bar (crumbsFor('/visa')); the page itself opens on its toolbar.
+    <div className="space-y-2">
+      <div role="toolbar" aria-label="Search and filter visa students" className="flex flex-wrap items-center gap-2">
         <SearchInput value={q} onChange={(v) => { setQ(v); setLimit(PAGE); }} placeholder="Search name, TRV ID, university…" className="w-full sm:w-64" />
         <FilterPill label="Country" options={options.country} selected={country} onChange={(next) => { setCountry(next); setUni(new Set()); setLimit(PAGE); }} />
         <FilterPill label="University" options={options.uni} selected={uni} onChange={(n) => { setUni(n); setLimit(PAGE); }} />
         <FilterPill label="Visa stage" options={options.stage} selected={stage} onChange={(n) => { setStage(n); setLimit(PAGE); }} />
         <FilterPill label="Pending docs" options={options.docs} selected={docs} onChange={(n) => { setDocs(n); setLimit(PAGE); }} />
         {filtered ? <button type="button" onClick={reset} className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[12.5px] font-medium text-blue-600 hover:bg-blue-50"><X className="size-3.5" /> Reset</button> : null}
+        <p className="ml-auto whitespace-nowrap text-[12.5px] text-ink-3" aria-live="polite">
+          <span className="tabular font-semibold text-ink">{rows.length}</span> of <span className="tabular">{students.length}</span> students
+        </p>
       </div>
 
-      <section className="overflow-hidden rounded-xl bg-white shadow-card ring-1 ring-slate-900/[0.04]">
-        <div className="border-b border-slate-100 px-3 py-2">
+      <section aria-label="Visa Management" className="overflow-hidden rounded-xl bg-white shadow-card ring-1 ring-slate-900/[0.04]">
+        <div className="border-b border-slate-100 px-3 py-1.5">
           <PhaseChips scope={scope} phases={phase} onPhase={(p) => { setPhase((prev) => toggleSet(prev, p)); setLimit(PAGE); }} />
         </div>
         <div className={cn("hidden border-b border-slate-100 bg-slate-50/70 px-4 py-1.5 text-[10.5px] font-semibold uppercase tracking-[0.07em] text-ink-4 md:grid", ROW_GRID)}>
-          <span>Student</span><span>University · Course</span><span>Journey · Current step</span><span className="text-right">Status</span>
+          <span>Student</span><span>University · Course</span><span>Journey · Current step</span><span title="Visa documents uploaded (of 9)">Visa docs</span><span className="text-right">Status</span>
         </div>
         {shown.length ? (
           <ul className="divide-y divide-slate-100">

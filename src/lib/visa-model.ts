@@ -2,6 +2,7 @@
 // uses (student_stage_progress, student_dms_steps, student_dms_items, student_visa_records). No state is stored here.
 import { isCountedStep, isPaymentDocument, stepItems, type AdmissionStage, type DmsStep, type Item } from "@/lib/dms";
 import { visaValidity, type VisaRecord } from "@/lib/travel-docs";
+import type { VisaReadiness } from "@/lib/visa-readiness";
 
 export type VisaPhase = "pending_activation" | "not_started" | "preparing" | "awaiting" | "approved";
 
@@ -151,6 +152,8 @@ export type VisaStudent = {
   intake: string | null;
   derived: VisaDerived;
   visa: { number: string | null; type: string | null; expiry: string | null; validity: { tone: "emerald" | "amber" | "rose" | "blue"; label: string } | null } | null;
+  /** 9-document visa readiness from the student's real DMS records (visa-readiness.ts). */
+  readiness: VisaReadiness;
 };
 
 export function summarizeVisaRecord(record: VisaRecord | null, today: string): VisaStudent["visa"] {

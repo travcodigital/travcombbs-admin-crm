@@ -26,6 +26,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import type { AppRole, Database, Json, StudentGeneratedAffidavitRow, StudentNameDiversionProfileRow } from "@/types/database";
 import { PAYMENT_CATEGORY_KEYS, PAYMENT_GROUP_KEYS } from "@/lib/dms";
 import { MAX_SEGMENTS, VISA_ENTRIES, type TravelDocRecord, type TravelDocType } from "@/lib/travel-docs";
+import { MAX_LEGS, type FlightItinerary } from "@/lib/departures-model";
 import { NEET_FIELD_KEYS, NEET_FIELD_MAX, type NeetRecord } from "@/lib/neet";
 import { NEET_CREDENTIAL_MAX, NEET_PASSWORD_MAX, type NeetCredentials } from "@/lib/neet-credentials-model";
 import { NeetCredentialsKeyError, assertNeetKey, decryptNeetPassword, encryptNeetPassword, type EncryptedSecret } from "@/lib/neet-credentials";
@@ -1412,5 +1413,50 @@ export async function saveAffidavitPersonProfile(input: SaveAffidavitPersonProfi
       p_details: Object.fromEntries(PERSON_DETAIL_FIELDS.map((k) => [k, i.details[k] ?? null])) as Json,
     }),
     parse: (data) => personProfileRowSchema.parse(data) as unknown as StudentNameDiversionProfileRow,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 046: Departure flight itineraries (versioned; normalised + signed by the database)
+// ---------------------------------------------------------------------------
+const legText = z.union([z.string().trim().max(64), z.number()]).nullable().optional();
+const itineraryLegInput = z.object({
+  flight_number: legText, carrier_code: legText, origin_airport: legText, destination_airport: legText,
+  departure_date: legText, departure_time: legText, departure_tz: legText, arrival_date: legText, arrival_time: legText, terminal: legText,
+}).strip();
+const itineraryLegsInput = z.array(itineraryLegInput).min(1, "Add at least one flight leg.").max(MAX_LEGS, `An itinerary can have at most ${MAX_LEGS} flight legs.`);
+const itineraryRowSchema = z.looseObject({
+  id: z.uuid(), student_id: z.uuid(), version: z.number().int().positive(), is_current: z.boolean(), legs: z.array(z.looseObject({})),
+  extraction_source: z.enum(["ocr", "manual", "ocr_corrected"]), ocr_status: z.enum(["complete", "needs_review"]),
+});
+const parseItinerary = (data: unknown) => itineraryRowSchema.parse(data) as unknown as FlightItinerary;
+
+const saveItineraryInput = z.object({
+  studentId: z.uuid(), legs: itineraryLegsInput,
+  source: z.enum(["manual", "ocr_corrected"]).default("manual"), documentId: z.uuid().nullable().optional(),
+});
+export type SaveFlightItineraryInput = z.input<typeof saveItineraryInput>;
+/** Saves / replaces a student's itinerary as a new current version (earlier versions are kept). */
+export async function saveFlightItinerary(input: SaveFlightItineraryInput) {
+  return run({
+    operation: "save_flight_itinerary", schema: saveItineraryInput, input, entityType: "student_flight_itinerary",
+    entity: (i) => ({ studentId: i.studentId }),
+    execute: (sb, i) => sb.rpc("save_flight_itinerary", { p_student: i.studentId, p_legs: i.legs as Json, p_source: i.source, p_document: i.documentId ?? null }),
+    parse: parseItinerary,
+  });
+}
+
+const updateItineraryInput = z.object({ itineraryId: z.uuid(), legs: itineraryLegsInput.nullable().optional(), verify: z.boolean().default(true) });
+export type UpdateFlightItineraryInput = z.input<typeof updateItineraryInput>;
+/**
+ * Staff correction / verification of the CURRENT itinerary → new version ('ocr_corrected'; manual stays manual) with
+ * verified_by / verified_at and the signature recomputed. `legs` omitted = verify as is.
+ */
+export async function updateFlightItinerary(input: UpdateFlightItineraryInput) {
+  return run({
+    operation: "update_flight_itinerary", schema: updateItineraryInput, input, entityType: "student_flight_itinerary",
+    entity: (i) => ({ entityId: i.itineraryId }),
+    execute: (sb, i) => sb.rpc("update_flight_itinerary", { p_itinerary: i.itineraryId, p_legs: (i.legs ?? null) as Json | null, p_verify: i.verify }),
+    parse: parseItinerary,
   });
 }
