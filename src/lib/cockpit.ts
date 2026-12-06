@@ -66,6 +66,8 @@ export type CockpitData = {
   visaApostilles: import("./dms").VisaApostille[];
   dmsItems: import("./dms").Item[];
   dmsFiles: import("./dms").DmsFile[];
+  /** 047: checklist items satisfied by a payment or Travel record, with their DB-derived state (v_student_document_links). */
+  documentLinks: import("./dms").DocumentLink[];
   /** 031/032: numbered steps (student_dms_steps) of a step layout (Georgia, Russia); empty for legacy layouts. */
   dmsSteps: import("./dms").DmsStep[];
   dmsLayout: import("./dms").DmsLayout;
@@ -164,6 +166,7 @@ export async function loadCockpit(studentId: string): Promise<CockpitData | null
     visaApostilles: dms.data.apostilles,
     dmsItems: dms.data.items,
     dmsFiles: dms.data.files,
+    documentLinks: (dms.data.document_links ?? []).map((l) => ({ ...l, fee_remaining: l.fee_remaining === null ? null : Number(l.fee_remaining) })),
     dmsSteps: dms.data.steps ?? [],
     dmsLayout: dms.data.layout ?? "legacy",
     requiresEqe: dms.data.requires_eqe ?? true,

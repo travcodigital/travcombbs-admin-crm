@@ -3,6 +3,8 @@
 import { createClient } from "@/lib/supabase/client";
 import type { DmsFile, FileKind, Item, PaymentFileRole } from "@/lib/dms";
 import { safeFileName, validateFile } from "@/lib/uploads";
+import { emitCrmChange } from "@/lib/crm-sync-bus";
+import { DOCUMENT_TABLES, PAYMENT_TABLES } from "@/lib/realtime-sync";
 
 /**
  * DMS document upload, in two cancellable steps:
@@ -120,6 +122,9 @@ export async function registerObject(input: RegisterInput, signal?: AbortSignal)
     const body = await response.json().catch(() => null) as { ok: true; data: { id: string; file: DmsFile | null } } | { ok: false; error: { code: string; message: string } } | null;
     if (!body) throw new UploadError(`Saving the file record failed (${response.status}). Retry.`, "registering");
     if (!body.ok) throw new UploadError(body.error.message, "registering", !["STAGE_LOCKED", "FORBIDDEN", "NOT_FOUND", "VALIDATION_FAILED", "FILE_REQUIRED", "NOT_APPLICABLE"].includes(body.error.code));
+    // Real-time sync: every section of this student (and Visa / Finance for payment files) refreshes, in this tab
+    // through the local bus and in other tabs through BroadcastChannel, ahead of the Supabase Realtime event.
+    emitCrmChange({ studentId: body.data.file?.student_id ?? null, tables: body.data.file?.payment_id ? PAYMENT_TABLES : DOCUMENT_TABLES });
     return body.data;
   } catch (cause) {
     if (cause instanceof UploadError) throw cause;

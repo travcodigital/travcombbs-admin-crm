@@ -30,6 +30,8 @@ import { FormCard, LocationFields, MinorBadge, NeetToggle, ParentContactFields }
 import { PAYMENT_METHODS, useCockpit } from "./context";
 import { ForexCalcButton } from "@/components/forex/in-place-forex-modal";
 import { MoneyInput } from "./payment-fields";
+import { emitCrmChange } from "@/lib/crm-sync-bus";
+import { PAYMENT_TABLES } from "@/lib/realtime-sync";
 
 const Spinner = () => <LoaderCircle className="animate-spin" />;
 
@@ -409,6 +411,7 @@ export function PaymentEntryDrawer({ fee, open, today, pendingSum, onClose, pick
         setStage("Logging payment…");
         const res = await logPaymentAction({ studentFeeId: fee.id, amount: value, paymentMethod: method, paidOn, receiptPath: path, referenceNumber: reference || null, notes: notes || null });
         if (!res.ok) return setError(res.error.message);
+        emitCrmChange({ studentId: fee.student_id, tables: PAYMENT_TABLES, refreshed: true });
         toast.success("Payment logged", { description: `${formatCurrency(value, fee.currency)} · ${fee.name} · awaiting verification` });
         setReference("");
         setNotes("");

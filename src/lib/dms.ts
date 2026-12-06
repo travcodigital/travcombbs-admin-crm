@@ -24,8 +24,35 @@ export const departureStage = <T extends Pick<AdmissionStage, "stage_kind" | "st
 export const stageLabel = (number: number) => String(number).padStart(2, "0");
 export type StageTemplate = Stage & Timed & { code: string; sort_order: number; is_active: boolean };
 type ChecklistFields = Timed & { tab_category: Category; title: string; is_folder: boolean; is_optional: boolean; requires_upload: boolean; condition_rule: Condition; sort_order: number };
-export type ItemTemplate = ChecklistFields & { stage_template_id: string; parent_template_id: string | null; is_active: boolean; special_kind: SpecialKind | null; /** 025: stable code for per-university exclusions (e.g. EQE_APPLICATION). */ code: string | null; /** 031: template set (georgia_v2 = 6 stages / 22 steps). */ layout: DmsLayout };
-export type Item = ChecklistFields & { payment_category: PaymentCategoryKey | null; special_kind: SpecialKind | null; person: Person | null; is_archived: boolean; apostille_status: "pending" | "apostille"; is_activation_payment: boolean; completed_before_exclusion: boolean; /** 031: stable step code on georgia_v2 root items. */ step_code: string | null; student_id: string; stage_number: number; stage_short_name: string; stage_full_name: string; parent_item_id: string | null; template_item_id: string | null; status: Status; assigned_to: string | null; remarks: string | null };
+export type ItemTemplate = ChecklistFields & { stage_template_id: string; parent_template_id: string | null; is_active: boolean; special_kind: SpecialKind | null; /** 025: stable code for per-university exclusions (e.g. EQE_APPLICATION). */ code: string | null; /** 031: template set (georgia_v2 = 6 stages / 22 steps). */ layout: DmsLayout;
+  /** 047: required before visa submission (Visa Management readiness), its order and short label. */
+  required_for_visa_readiness: boolean; visa_readiness_order: number | null; visa_readiness_label: string | null;
+  /** 047: document slot configuration (snapshotted onto student items). */
+  payment_category: PaymentCategoryKey | null; payment_file_role: PaymentFileRole | null; linked_travel_doc: LinkedTravelDoc | null };
+export type Item = ChecklistFields & { payment_category: PaymentCategoryKey | null; special_kind: SpecialKind | null; person: Person | null; is_archived: boolean; apostille_status: "pending" | "apostille"; is_activation_payment: boolean; completed_before_exclusion: boolean; /** 031: stable step code on georgia_v2 root items. */ step_code: string | null; student_id: string; stage_number: number; stage_short_name: string; stage_full_name: string; parent_item_id: string | null; template_item_id: string | null; status: Status; assigned_to: string | null; remarks: string | null;
+  /** 047: this item is the slot for that file role of its payment (null = the category's catch-all receipt slot). */
+  payment_file_role: PaymentFileRole | null;
+  /** 047: also satisfied by the student's current Travel record of this type. */
+  linked_travel_doc: LinkedTravelDoc | null;
+  /** 047: Not Applicable set by the document sync (TT Copy for Link Transfer only). */
+  payment_auto_na: boolean };
+export type LinkedTravelDoc = "flight_ticket" | "visa";
+/**
+ * 047: one row of v_student_document_links — a checklist item satisfied by a payment record (Payment Proof, TT Copy,
+ * receipt) or a Travel record (flight ticket, visa), with the state derived in Postgres from the real payments, fee
+ * balance and current files. Stages, Payments and Documents read this; never recompute it client-side.
+ */
+export type DocumentLinkState = "uploaded" | "missing" | "awaiting_payment" | "balance_due" | "not_required";
+export type DocumentLink = {
+  student_id: string; item_id: string; parent_item_id: string | null; stage_number: number; title: string;
+  link_source: "payment" | "travel"; payment_category: PaymentCategoryKey | null; payment_file_role: PaymentFileRole | null;
+  linked_travel_doc: LinkedTravelDoc | null; payments: number; wsfx_payments: number; link_payments: number;
+  fee_currency: "INR" | "USD" | null; fee_remaining: number | null; fee_settled: boolean;
+  /** Canonical student_dms_files ids satisfying the slot (may live on the payment, not on this item). */
+  file_ids: string[]; travel_record_id: string | null; state: DocumentLinkState;
+};
+/** 047: one row of v_student_visa_requirements (layout configuration minus the student's university exceptions). */
+export type VisaRequirement = { student_id: string; layout: DmsLayout; template_item_id: string; code: string | null; label: string; readiness_order: number };
 /**
  * 031/032: checklist layout (public.dms_layouts). Every non-legacy layout is a step layout: numbered steps, each
  * holding one or more documents, no stage locks after Enrollment Activation. georgia_v2 = 6 stages / 21–22 steps,
@@ -183,6 +210,20 @@ export type PaymentInvoice = {
   payment_category: PaymentCategoryKey; payment_type: "full" | "upfront"; original_fee_inr: number; discount_inr: number;
   amount_received_inr: number; remaining_balance_inr: number; notice_text: string; created_at: string; created_by: string | null;
 };
+/** 047: the category's receipt slot (explicit `receipt` role, or the catch-all item of layouts without role slots). */
+export const paymentReceiptItem = (items: readonly Item[], category: PaymentCategoryKey | null | undefined): Item | null =>
+  category ? items.find((i) => i.payment_category === category && !i.is_archived && !i.is_folder && (i.payment_file_role ?? "receipt") === "receipt") ?? null : null;
+/**
+ * 047: where a payment file of this role is stored — its own slot when the layout has one (Georgia Stage 02 Payment
+ * Proof / TT Copy), else the receipt slot. register_dms_file refuses any other item (PAYMENT_FILE_SLOT).
+ */
+export const paymentFileItem = (items: readonly Item[], category: PaymentCategoryKey | null | undefined, role: PaymentFileRole): Item | null =>
+  (category ? items.find((i) => i.payment_category === category && !i.is_archived && !i.is_folder && i.payment_file_role === role) : null)
+    ?? paymentReceiptItem(items, category);
+export const DOCUMENT_LINK_LABELS: Record<DocumentLinkState, string> = {
+  uploaded: "Uploaded", missing: "Missing", awaiting_payment: "Log payment first", balance_due: "Balance due", not_required: "Not required",
+};
+
 /** Payments a receipt can be attached to (logged or confirmed, newest first). */
 export const receiptEligible = (payments: PaymentRecord[], category: PaymentCategoryKey) =>
   payments.filter(payment => payment.category === category && payment.status !== "rejected");

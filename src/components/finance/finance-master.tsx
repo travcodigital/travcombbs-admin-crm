@@ -24,6 +24,8 @@ import {
   type MasterTransaction, type TxnStatus,
 } from "@/lib/finance-master-model";
 import { cn, formatDateIN, formatDateTimeIN, includesQuery } from "@/lib/utils";
+import { useCrmRealtime } from "@/hooks/use-crm-realtime";
+import { FINANCE_TABLES } from "@/lib/realtime-sync";
 
 // Finance (/finance) has two halves. Rows are ordered by student registration, oldest first (created_at ASC).
 // The toolbar is just the two sheet tabs, one Filter popover and Export; no status counters and no on-screen totals row
@@ -219,6 +221,8 @@ function BlockCells({ s, cats, view, onOpen, chips = false, withUsd = true }: {
 type HistoryState = { studentId: string; categories: MasterCategory[]; title: string; open: boolean };
 
 export function FinanceMaster({ data }: { data: FinanceMasterData }) {
+  // Real-time: a payment logged / edited / verified / rejected / deleted anywhere re-reads the sheets (filters stay).
+  useCrmRealtime({ tables: FINANCE_TABLES });
   const [sheet, setSheet] = useState<Sheet>("s1");
   const [sub, setSub] = useState<SubView>("consolidated");
   const [filters, setFilters] = useState<Record<Scope, Filters>>({ s1: EMPTY, s2c: EMPTY, s2s: EMPTY });

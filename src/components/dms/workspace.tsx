@@ -18,13 +18,15 @@ import { StatusBadge, type BadgeTone } from "@/components/ui/status-badge";
 import { bento, ProgressBar } from "@/components/cockpit/primitives";
 import { Modal } from "@/components/ui/modal";
 import { useCockpit } from "@/components/cockpit/context";
-import { CATEGORY_ORDER, conditions, isPaymentDocument, people, progress, stageLabel, statuses, taskOrder, type AdmissionStage, type Category, type DmsFile, type FileKind, type Item, type PaymentFileRole, type Person, type Status, type VisaApostille } from "@/lib/dms";
+import { CATEGORY_ORDER, conditions, DOCUMENT_LINK_LABELS, isPaymentDocument, PAYMENT_FILE_ROLES, people, progress, stageLabel, statuses, taskOrder, type AdmissionStage, type Category, type DmsFile, type DocumentLink, type FileKind, type Item, type PaymentFileRole, type PaymentRecord, type Person, type Status, type VisaApostille } from "@/lib/dms";
 import { ACCEPT_ATTR, formatBytes, validateFile } from "@/lib/uploads";
 import { documentFile, dmsPath, prepareFile, putObject, registerObject, UploadError } from "@/lib/dms-upload";
 import { mergeFiles, UploadQueue, useUploads } from "./upload-manager";
 import { cn, formatDateTime, formatShortDateTime } from "@/lib/utils";
 import { DROP_ACTIVE, useFileDrop, type FileDropHandlers } from "@/components/ui/use-file-drop";
 import { dmsFileDownloadName } from "@/lib/dms-download-name";
+import { emitCrmChange, hasCrmListener } from "@/lib/crm-sync-bus";
+import { DOCUMENT_TABLES } from "@/lib/realtime-sync";
 
 // ---------------------------------------------------------------- shared look (matches Overview)
 const softBtn = "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full bg-slate-50 px-3 text-[12.5px] font-medium text-ink-2 ring-1 ring-slate-900/[0.05] transition-colors duration-150 hover:bg-slate-100 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:size-3.5";
@@ -193,7 +195,10 @@ function TestScheduleEditor({ item, view }: { item: Item; view: ViewOpts }) {
       const at = draftLocal ? `${draftLocal}:00+05:30` : null;
       const result = await setTestSchedule({ studentId: s.id, status, at });
       if (!result.ok) toast.error(result.error.message);
-      else toast.success(`Test Schedule: ${TEST_SCHEDULE[status].label}${at ? ` · ${formatShortDateTime(at)}` : ""}`, { description: "Student Details updated · logged to Activity" });
+      else {
+        emitCrmChange({ studentId: s.id, tables: DOCUMENT_TABLES, refreshed: true });
+        toast.success(`Test Schedule: ${TEST_SCHEDULE[status].label}${at ? ` · ${formatShortDateTime(at)}` : ""}`, { description: "Student Details updated · logged to Activity" });
+      }
     });
   };
 
@@ -224,20 +229,79 @@ function TestScheduleEditor({ item, view }: { item: Item; view: ViewOpts }) {
   </Row>;
 }
 
-// ---------------------------------------------------------------- payment-synced rows (read-only; managed in Payments)
+// ---------------------------------------------------------------- payment-synced rows (state from Payments; files shared)
+const ROLE_FILE_ID: Record<PaymentFileRole, keyof PaymentRecord> = {
+  receipt: "receipt_file_id", swift_receipt: "swift_receipt_file_id", payment_proof: "payment_proof_file_id", tt_copy: "tt_copy_file_id",
+};
+
+/**
+ * 047: the canonical file(s) behind a payment document slot (Payment Proof, TT Copy, receipt), wherever they were
+ * uploaded — Payments, this step, or Documents: ONE student_dms_files row linked to the payment, listed here with
+ * preview / download / replace (a new version; history stays in Documents). When it is genuinely missing, one
+ * upload attaches it to the payment it belongs to (never a second copy on another item).
+ */
+function PaymentSlotFiles({ item, link }: { item: Item; link: DocumentLink | null }) {
+  const { data } = useCockpit();
+  const { recent, replaced } = useUploads();
+  const [busy, setBusy] = useState(false);
+  const role: PaymentFileRole = item.payment_file_role ?? "receipt";
+  const label = PAYMENT_FILE_ROLES[role];
+  const ids = new Set(link?.file_ids ?? []);
+  const files = mergeFiles(data.dmsFiles, recent, replaced)
+    .filter(file => file.is_current && file.file_kind === "original" && file.payment_id && (ids.has(file.id) || file.dms_item_id === item.id));
+  const payments = data.payments.filter(payment => payment.category === item.payment_category && payment.status !== "rejected");
+  // The newest payment still without this file is where a missing one belongs (register_dms_file re-checks it).
+  const target = [...payments].sort((a, b) => (b.paid_at ?? b.paid_on).localeCompare(a.paid_at ?? a.paid_on))
+    .find(payment => !payment[ROLE_FILE_ID[role]] && !files.some(file => file.payment_id === payment.id && (file.payment_file_role ?? "receipt") === role)) ?? null;
+  const notRequired = link?.state === "not_required";
+  const needsUpload = !notRequired && Boolean(target) && (link ? link.state === "missing" : files.length === 0);
+
+  async function send(next: File, previous: DmsFile | null) {
+    if (busy) return;
+    const owner = previous ? data.dmsItems.find(candidate => candidate.id === previous.dms_item_id) ?? item : item;
+    setBusy(true);
+    // registerObject announces the change: Stages, Payments, Documents, Finance and Visa refresh (debounced).
+    await sendFile(owner, next, "original", previous?.id ?? null, previous?.payment_id ?? target?.id ?? null, previous?.payment_file_role ?? role).finally(() => setBusy(false));
+  }
+
+  // Nothing logged yet: the slot's pill reads "Log payment first" and the step's payment card holds the one action.
+  if (!files.length && !needsUpload) return null;
+  return <div className="space-y-1.5 px-4 pb-3 pl-[60px]">
+    {files.map(file => <FileChip key={file.id} file={file} replace={busy ? undefined : next => void send(next, file)} />)}
+    {needsUpload && target && <label className={cn("flex cursor-pointer items-center gap-2 rounded-xl border border-dashed border-amber-300 bg-amber-50/50 px-3 py-2 text-[12px] font-medium text-amber-800 transition-colors duration-150 hover:border-blue-400 hover:bg-blue-50/40 hover:text-blue-700 focus-within:ring-2 focus-within:ring-blue-500/30", busy && "pointer-events-none opacity-60")}>
+      <Upload size={14} className="shrink-0" />
+      <span className="min-w-0 flex-1">{busy ? `Uploading ${label}…` : <>{label} pending · upload once for <span className="figure">{target.payment_ref}</span></>}</span>
+      <input aria-label={`Upload ${label} for ${target.payment_ref}`} className="sr-only" type="file" accept={ACCEPT_ATTR} disabled={busy}
+        onChange={event => { const next = event.target.files?.[0]; if (next) void send(next, null); event.target.value = ""; }} />
+    </label>}
+  </div>;
+}
+
 function PaymentTaskRow({ item, view }: { item: Item; view: ViewOpts }) {
   const { data, actions } = useCockpit();
   const category = item.is_activation_payment ? data.paymentCategories.find(c => c.key === "admission_fee") : data.paymentCategories.find(c => c.key === item.payment_category);
   const summary = category ? summarizeCategory(data, category) : null;
-  const receipt = item.payment_category ? data.dmsFiles.some(f => f.dms_item_id === item.id && f.is_current && f.payment_id) : null;
+  // 047: the slot's state comes from v_student_document_links (the canonical file may live on the payment record).
+  const link = data.documentLinks.find(l => l.item_id === item.id) ?? null;
+  const receipt = item.payment_category ? (link ? link.file_ids.length > 0 : data.dmsFiles.some(f => f.dms_item_id === item.id && f.is_current && f.payment_id)) : null;
   const paid = item.is_activation_payment ? Boolean(data.student.gate0_cleared_at) && (summary?.remaining ?? 0) <= 0 : Boolean(summary && summary.remaining <= 0 && summary.confirmed > 0);
   const partial = !paid && (item.is_activation_payment ? Boolean(data.student.gate0_cleared_at) || (summary?.confirmed ?? 0) > 0 : (summary?.confirmed ?? 0) > 0);
-  const [tone, label]: [BadgeTone, string] = paid ? ["emerald", "Paid"] : partial ? ["amber", "Partial"] : ["slate", "Pending"];
-  return <Row icon={paid ? <CircleCheckBig /> : <Wallet />} tone={paid ? "emerald" : "blue"} title={item.title}
+  const docSlot = Boolean(link && item.payment_file_role && item.payment_file_role !== "receipt");
+  const roleLabel = PAYMENT_FILE_ROLES[item.payment_file_role ?? "receipt"];
+  const [tone, label]: [BadgeTone, string] = docSlot && link
+    ? [link.state === "uploaded" ? "emerald" : link.state === "not_required" ? "slate" : link.state === "missing" ? "amber" : "slate",
+      link.state === "missing" ? `${roleLabel} pending` : DOCUMENT_LINK_LABELS[link.state]]
+    : link?.state === "balance_due" && link.fee_remaining !== null && link.fee_currency
+      ? ["amber", `${formatCurrency(link.fee_remaining, link.fee_currency)} due`]
+      : paid ? ["emerald", "Paid"] : partial ? ["amber", "Partial"] : ["slate", "Pending"];
+  const done = docSlot ? link?.state === "uploaded" : paid;
+  return <Row icon={done ? <CircleCheckBig /> : <Wallet />} tone={done ? "emerald" : "blue"} title={item.title}
     meta={<>{tagFor(item, view)}<span>Synced from Payments</span>
       {item.is_activation_payment && <>{dot}<span>{data.student.gate0_cleared_at ? "Enrollment activated" : "Activates Stage 01"}</span></>}
-      {receipt !== null && <>{dot}<span>{receipt ? "Documents attached" : "No documents yet"}</span></>}
-      {item.is_optional && <>{dot}<span>Optional</span></>}</>}>
+      {receipt !== null && !docSlot && <>{dot}<span>{receipt ? "Documents attached" : "No documents yet"}</span></>}
+      {docSlot && link?.state === "not_required" && <>{dot}<span>Link Transfer only</span></>}
+      {item.is_optional && <>{dot}<span>Optional</span></>}</>}
+    details={item.payment_category && !item.is_activation_payment ? <PaymentSlotFiles item={item} link={link} /> : undefined}>
     <Pill tone={tone} label={label} />
     <button type="button" onClick={() => actions.showPayments(category?.fee_code)} className={linkBtn}>Open Payments <ArrowRight /></button>
   </Row>;
@@ -282,11 +346,14 @@ export function OperationalRow({ item, view, onRemove }: { item: Item; view: Vie
   const canUpload = !readOnly && !manual && item.status !== "not_applicable";
   const passportToggle = item.special_kind === "student_passport" && canUpload && !count && item.status !== "completed";
   const [tone, label, iconTone] = itemState(item.status);
+  // 047: Flight Ticket / Visa Received are also satisfied by the current Travel record (one canonical document).
+  const travelLinked = Boolean(item.linked_travel_doc && data.documentLinks.some(l => l.item_id === item.id && l.travel_record_id));
 
   function save(changes: Parameters<typeof editChecklist>[0]["changes"]) {
     start(async () => {
       const result = await editChecklist({ id: item.id, student: item.student_id, changes });
       if (!result.ok) toast.error(result.error.message);
+      else emitCrmChange({ studentId: item.student_id, tables: DOCUMENT_TABLES, refreshed: true });
     });
   }
   function setManualStatus(next: Status) {
@@ -314,7 +381,7 @@ export function OperationalRow({ item, view, onRemove }: { item: Item; view: Vie
     meta={<>
       {tagFor(item, view)}
       {paymentDoc && <Tag className="bg-emerald-50 text-emerald-700">Payment doc</Tag>}
-      {manual ? <span>Task</span> : <span>{count ? `${count} ${count === 1 ? "file" : "files"}` : "No files yet"}</span>}
+      {manual ? <span>Task</span> : <span>{count ? `${count} ${count === 1 ? "file" : "files"}` : travelLinked ? "On file in Travel" : "No files yet"}</span>}
       {item.is_optional && !item.person && <>{dot}<span>Optional</span></>}
       {item.condition_rule !== "none" && <>{dot}<span>{conditions[item.condition_rule]}</span></>}
       {readOnly && <>{dot}<span>Read-only</span></>}
@@ -363,6 +430,7 @@ export function NameDiversion({ item, rows, view }: { item: Item; rows: Item[]; 
     start(async () => {
       const result = await setNameDiversionPerson({ p_student: item.student_id, p_parent: item.id, p_person: person, p_selected: selected });
       if (!result.ok) toast.error(result.error.message);
+      else emitCrmChange({ studentId: item.student_id, tables: DOCUMENT_TABLES, refreshed: true });
     });
   }
   return <Row icon={<Users />} tone={iconTone} title={item.title}
@@ -408,7 +476,8 @@ export function MarksheetApostille({ slot }: { slot: VisaApostille }) {
     const failure = await sendFile(item, next, "apostille", previous).finally(() => setBusy(false));
     if (failure) { setError(failure); return; }
     setOpen(false); setFile(null); setError(""); setExpanded(true);
-    router.refresh();
+    // registerObject announced the file on the sync bus; refresh directly only when no sync listener is mounted.
+    if (!hasCrmListener()) router.refresh();
   }
   const close = useCallback(() => {
     if (busy) return;

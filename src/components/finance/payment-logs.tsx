@@ -21,6 +21,8 @@ import {
   logComponentsLabel, logFilterOptions, type LogFilters, type PaymentLog, type RawLogRecord,
 } from "@/lib/payment-logs-model";
 import { cn, formatDateIN, formatDateTimeIN } from "@/lib/utils";
+import { useCrmRealtime } from "@/hooks/use-crm-realtime";
+import { FINANCE_TABLES } from "@/lib/realtime-sync";
 import { FilterField, FilterPopover, FilterSearch, FilterSelect } from "./filter-popover";
 
 // Payment Logs (/finance/logs): every actual logged transaction, newest first — one row per transaction (combined
@@ -43,6 +45,8 @@ function Dash() {
 }
 
 export function PaymentLogs({ data }: { data: PaymentLogsData }) {
+  // Real-time: new / edited / verified / deleted transactions appear without a reload (filters and page stay).
+  useCrmRealtime({ tables: FINANCE_TABLES });
   const logs = useMemo(() => buildPaymentLogs(data.records, data.students, data.staff, modeOf), [data]);
   const [f, setF] = useState<LogFilters>(EMPTY_LOG_FILTERS);
   const [page, setPage] = useState(1);

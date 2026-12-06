@@ -1,0 +1,36 @@
+// Browser-only local event bus for CRM real-time sync (no-op on the server). A mutation made in this tab calls
+// emitCrmChange(); listeners in this tab (useCrmRealtime) hear it at once through a window CustomEvent, and other tabs
+// of the same browser through a BroadcastChannel — both before the Supabase Realtime event comes back. Payloads carry
+// only a student id and table names, never document or payment content.
+import { CRM_SYNC_CHANNEL, CRM_SYNC_EVENT, CRM_SYNC_MESSAGE, type CrmChange, type CrmTable } from "@/lib/realtime-sync";
+
+let channel: BroadcastChannel | null | undefined;
+let listeners = 0;
+
+/** Shared per-tab BroadcastChannel (null where unsupported). */
+export function crmPeerChannel(): BroadcastChannel | null {
+  if (typeof window === "undefined") return null;
+  if (channel === undefined) channel = typeof BroadcastChannel === "function" ? new BroadcastChannel(CRM_SYNC_CHANNEL) : null;
+  return channel;
+}
+
+/** useCrmRealtime registers itself so uploaders know whether someone will refresh the page for them. */
+export function registerCrmListener(): () => void {
+  listeners += 1;
+  return () => { listeners = Math.max(0, listeners - 1); };
+}
+export const hasCrmListener = () => listeners > 0;
+
+/**
+ * Announce a mutation. `refreshed`: this tab's route was already revalidated by the Server Action that made it, so
+ * only other tabs refresh. Returns true when a listener in this tab will handle the refresh.
+ */
+export function emitCrmChange(change: { studentId: string | null; tables: readonly CrmTable[]; refreshed?: boolean }): boolean {
+  if (typeof window === "undefined" || !change.tables.length) return false;
+  const local: CrmChange = { studentId: change.studentId, tables: [...change.tables], origin: "local", refreshed: change.refreshed };
+  window.dispatchEvent(new CustomEvent<CrmChange>(CRM_SYNC_EVENT, { detail: local }));
+  try {
+    crmPeerChannel()?.postMessage({ type: CRM_SYNC_MESSAGE, studentId: change.studentId, tables: [...change.tables] });
+  } catch { /* closed channel: Realtime still delivers */ }
+  return hasCrmListener();
+}

@@ -1,7 +1,7 @@
 // Pure helpers for the Payments tab, Log Payment panel and receipt gating (server + client safe).
 import type { CurrencyCode, StudentFeeRow } from "@/types/database";
 import type { CockpitData } from "@/lib/cockpit";
-import type { FeeBalance, PaymentCategory, PaymentCategoryKey, PaymentRecord } from "@/lib/dms";
+import { paymentReceiptItem, type FeeBalance, type PaymentCategory, type PaymentCategoryKey, type PaymentRecord } from "@/lib/dms";
 
 const cents = (n: number) => Math.round(n * 100);
 
@@ -52,7 +52,7 @@ export function summarizeCategory(data: CockpitData, category: PaymentCategory):
   const settled = fee?.status === "paid" || fee?.status === "waived";
   const remaining = settled ? 0 : Math.max(0, cents(expected) - cents(confirmed)) / 100;
   const loggable = settled ? 0 : Math.max(0, cents(expected) - cents(confirmed) - cents(logged)) / 100;
-  const receiptItem = data.dmsItems.find((i) => i.payment_category === category.key && !i.is_archived && !i.is_folder) ?? null;
+  const receiptItem = paymentReceiptItem(data.dmsItems, category.key);
   return {
     category, fee, currency, expected, confirmed, optional, unset,
     defaultAmount: balance?.default_amount ?? expected, isRevised: balance?.is_revised ?? false, hasOverride: Boolean(balance?.revised_at), balance, logged, remaining, loggable, records,

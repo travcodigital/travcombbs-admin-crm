@@ -4,6 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import { DOCUMENT_LINK_LABELS, paymentFileItem, paymentReceiptItem } from "../src/lib/dms.ts";
 import {
   ALL_MASTER_CATEGORIES, COURSE_CATEGORIES, SHEET1_CATEGORIES, SHEET2_CATEGORIES,
   allSeparateTransactions, blockView, buildMasterStudents, categoryTotals, consolidatedRow, consolidatedView, isSeparatePayer,
@@ -306,4 +307,41 @@ test("a missing or malformed key fails cleanly — never a plaintext fallback", 
   }
   const e = encryptNeetPassword("pw", sid, env);
   assert.throws(() => decryptNeetPassword(e, sid, {}), NeetCredentialsKeyError);
+});
+
+// ---------------------------------------------------------------- 047 canonical payment documents (slot routing)
+
+const slotItem = (id, category, role, extra = {}) => ({ id, payment_category: category, payment_file_role: role, is_archived: false, is_folder: false, ...extra });
+// Georgia Stage 02 First Instalment: a receipt slot + dedicated Payment Proof / TT Copy slots (047 template config).
+const georgiaFI = [
+  slotItem("fi-folder", null, null, { is_folder: true }),
+  slotItem("fi-receipt", "first_instalment", "receipt"),
+  slotItem("fi-proof", "first_instalment", "payment_proof"),
+  slotItem("fi-tt", "first_instalment", "tt_copy"),
+  slotItem("hostel-receipt", "hostel_fee", null),
+];
+
+test("047: a Payment Proof / TT Copy logged in Payments is stored on its Stage 02 slot (one canonical record)", () => {
+  assert.equal(paymentFileItem(georgiaFI, "first_instalment", "payment_proof").id, "fi-proof");
+  assert.equal(paymentFileItem(georgiaFI, "first_instalment", "tt_copy").id, "fi-tt");
+  assert.equal(paymentFileItem(georgiaFI, "first_instalment", "receipt").id, "fi-receipt");
+  assert.equal(paymentReceiptItem(georgiaFI, "first_instalment").id, "fi-receipt");
+});
+
+test("047: layouts without role slots keep the single receipt item (Russia, Georgia Stage 06, legacy)", () => {
+  assert.equal(paymentFileItem(georgiaFI, "hostel_fee", "payment_proof").id, "hostel-receipt");
+  const russia = [slotItem("ru-fi-receipt", "first_instalment", null)];
+  for (const role of ["payment_proof", "tt_copy", "receipt", "swift_receipt"]) assert.equal(paymentFileItem(russia, "first_instalment", role).id, "ru-fi-receipt");
+  assert.equal(paymentFileItem(russia, "trc_fee", "receipt"), null);
+});
+
+test("047: archived slots and folders are never upload targets", () => {
+  const items = [slotItem("old-proof", "first_instalment", "payment_proof", { is_archived: true }), slotItem("fi-receipt", "first_instalment", "receipt")];
+  assert.equal(paymentFileItem(items, "first_instalment", "payment_proof").id, "fi-receipt");
+  assert.equal(paymentReceiptItem([slotItem("f", "first_instalment", null, { is_folder: true })], "first_instalment"), null);
+});
+
+test("047: every derived slot state has a UI label (never a re-upload prompt for an uploaded proof)", () => {
+  assert.deepEqual(Object.keys(DOCUMENT_LINK_LABELS).sort(), ["awaiting_payment", "balance_due", "missing", "not_required", "uploaded"]);
+  assert.equal(DOCUMENT_LINK_LABELS.uploaded, "Uploaded");
 });

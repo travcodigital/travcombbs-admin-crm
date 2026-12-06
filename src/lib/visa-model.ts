@@ -152,7 +152,7 @@ export type VisaStudent = {
   intake: string | null;
   derived: VisaDerived;
   visa: { number: string | null; type: string | null; expiry: string | null; validity: { tone: "emerald" | "amber" | "rose" | "blue"; label: string } | null } | null;
-  /** 9-document visa readiness from the student's real DMS records (visa-readiness.ts). */
+  /** 047: visa-submission readiness (X/N from the student's workflow template) from their real DMS records (visa-readiness.ts). */
   readiness: VisaReadiness;
 };
 

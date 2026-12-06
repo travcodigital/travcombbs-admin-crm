@@ -1,102 +1,176 @@
-// Node unit checks (no DB) for Visa Management's 9-document readiness counter and the 046 Departure engine:
+// Node unit checks (no DB) for Visa Management's configuration-driven readiness counter (047: Georgia 9 · Russia 3) and the 046 Departure engine:
 // normalisation + itinerary signature (parity with fn_flight_itinerary_build, see supabase/tests 046), grouping into
 // Departure 1…n / ungrouped / needsReview, and the per-departure coordinator .xlsx.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import ExcelJS from "exceljs";
-import { resolveVisaReadiness, VISA_READINESS_DOCS, VISA_READINESS_CODES } from "../src/lib/visa-readiness.ts";
+import { pendingVisaDocs, resolveVisaReadiness, visaDocsDisplay } from "../src/lib/visa-readiness.ts";
 import {
   buildItinerary, carrierOf, groupDepartures, itinerarySignature, missingFieldLabel, normalizeAirport, normalizeDate, normalizeFlightNumber, normalizeTime,
 } from "../src/lib/departures-model.ts";
 import { buildDepartureXlsx, departureExportFileName, DEPARTURE_EXPORT_COLUMNS } from "../src/lib/departures-export.ts";
 
-// ---------------------------------------------------------------- Visa readiness
-const GEORGIA_CODES = ["STUDENT_PASSPORT", "CLASS_12_LEAVING_CERTIFICATE", "EQE_DOCUMENT", "MINISTRY_DECREE", "RECTOR", "INVITATION_LETTER", "INSURANCE", "HOSTEL", "BANK_STATEMENT"];
-const RUSSIA_CODES = ["STUDENT_PASSPORT", "CLASS_12_LEAVING_CERTIFICATE", "INVITATION_LETTER"];
+// ---------------------------------------------------------------- Visa readiness (047: requirements from the template)
+// The requirement rows mirror v_student_visa_requirements for each layout (seeded by migration 047).
+const GEORGIA = [["STUDENT_PASSPORT", "Student Passport"], ["CLASS_12_LEAVING_CERTIFICATE", "12th Leaving Certificate"], ["EQE_DOCUMENT", "EQE"],
+  ["MINISTRY_DECREE", "Ministry Decree"], ["RECTOR", "Rector Decree"], ["INVITATION_LETTER", "Invitation Letter"], ["INSURANCE", "Insurance"],
+  ["HOSTEL", "Hostel"], ["BANK_STATEMENT", "Bank Statement"]];
+const RUSSIA = [["ADMISSION_LETTER", "Admission Letter"], ["INVITATION_LETTER", "Invitation Letter"], ["HIV_TEST", "HIV Report"]];
+const reqs = (list) => list.map(([code, label], i) => ({ code, label, readiness_order: i + 1 }));
+const GEORGIA_REQS = reqs(GEORGIA), RUSSIA_REQS = reqs(RUSSIA);
+const GEORGIAN_ONLY = ["EQE", "Ministry Decree", "Rector Decree", "Insurance", "Hostel", "Bank Statement"];
 // Template ids per layout (codes resolved through dms_item_templates, as in the loader).
 const templateCodes = Object.fromEntries([
-  ...GEORGIA_CODES.map((c) => [`tpl-ge-${c}`, c]),
-  ...RUSSIA_CODES.map((c) => [`tpl-ru-${c}`, c]),
-  ["tpl-ge-EQE_APPLICATION", "EQE_APPLICATION"], ["tpl-ge-TT_COPY_BANK_STATEMENT", "TT_COPY_BANK_STATEMENT"], ["tpl-ru-HOSTEL_RECEIPT", "HOSTEL_RECEIPT"],
+  ...GEORGIA.map(([c]) => [`tpl-ge-${c}`, c]),
+  ...[...RUSSIA, ["STUDENT_PASSPORT"], ["CLASS_12_LEAVING_CERTIFICATE"], ["HOSTEL_RECEIPT"]].map(([c]) => [`tpl-ru-${c}`, c]),
+  ["tpl-ge-EQE_APPLICATION", "EQE_APPLICATION"], ["tpl-ge-TT_COPY_BANK_STATEMENT", "TT_COPY_BANK_STATEMENT"],
 ]);
 const item = (code, layout = "ge", extra = {}) => ({
   id: `item-${layout}-${code}${extra.suffix ?? ""}`, student_id: "s1", template_item_id: `tpl-${layout}-${code}`, step_code: null,
   is_archived: false, is_folder: false, status: "pending", ...extra,
 });
 const file = (itemId, extra = {}) => ({ dms_item_id: itemId, is_current: true, file_size: 2048, payment_id: null, ...extra });
-const georgiaItems = () => GEORGIA_CODES.map((c) => item(c));
+const georgiaItems = () => GEORGIA.map(([c]) => item(c));
+const russiaItems = () => [...RUSSIA.map(([c]) => item(c, "ru")), item("STUDENT_PASSPORT", "ru"), item("HOSTEL_RECEIPT", "ru")];
 
-test("readiness: the nine documents map to the real georgia_v2 / russia_v1 template codes", () => {
-  assert.deepEqual(VISA_READINESS_DOCS.map((d) => d.label), ["Student Passport", "12th Leaving Certificate", "EQE", "Ministry Decree", "Rector Decree",
-    "Invitation Letter", "Insurance", "Hostel", "Bank Statement"]);
-  assert.deepEqual(VISA_READINESS_CODES, GEORGIA_CODES);
+test("readiness: the module holds no document list (requirements come from the template)", async () => {
+  const mod = await import("../src/lib/visa-readiness.ts");
+  assert.equal(mod.VISA_READINESS_DOCS, undefined);
+  assert.equal(mod.VISA_READINESS_CODES, undefined);
 });
 
-test("readiness: counts each valid current upload, 0/9 → 9/9, ready only at 9/9", () => {
+test("readiness: Georgia counts 0/9 → 9/9 and is ready only at 9/9", () => {
   const items = georgiaItems();
-  const none = resolveVisaReadiness({ items, files: [], templateCodes });
-  assert.equal(none.count, 0); assert.equal(none.total, 9); assert.equal(none.ready, false); assert.equal(none.workflowConfigWarning, null);
-  const four = resolveVisaReadiness({ items, files: items.slice(0, 4).map((i) => file(i.id)), templateCodes });
-  assert.equal(four.count, 4);
-  assert.deepEqual(four.docs.filter((d) => d.state === "missing").map((d) => d.label), ["Rector Decree", "Invitation Letter", "Insurance", "Hostel", "Bank Statement"]);
-  const all = resolveVisaReadiness({ items, files: items.map((i) => file(i.id)), templateCodes });
-  assert.equal(all.count, 9); assert.equal(all.ready, true);
+  for (let n = 0; n <= 9; n++) {
+    const r = resolveVisaReadiness({ requirements: GEORGIA_REQS, items, files: items.slice(0, n).map((i) => file(i.id)), templateCodes });
+    assert.equal(r.requiredCount, 9); assert.equal(r.uploadedCount, n); assert.equal(r.isReady, n === 9); assert.equal(r.workflowConfigWarning, null);
+    assert.equal(r.uploadedDocs.length + r.missingDocs.length, 9);
+  }
+  const four = resolveVisaReadiness({ requirements: GEORGIA_REQS, items, files: items.slice(0, 4).map((i) => file(i.id)), templateCodes });
+  assert.deepEqual(four.missingDocs, ["Rector Decree", "Invitation Letter", "Insurance", "Hostel", "Bank Statement"]);
+  assert.deepEqual(four.docs.map((d) => d.label), GEORGIA.map(([, l]) => l));
+});
+
+test("readiness: Russia counts 0/3 → 3/3 with zero Georgian documents or warnings", () => {
+  const items = russiaItems();
+  const docs = items.filter((i) => RUSSIA.some(([c]) => i.template_item_id === `tpl-ru-${c}`));
+  for (let n = 0; n <= 3; n++) {
+    // Passport / Hostel Receipt uploads are not Russia visa requirements and never count.
+    const r = resolveVisaReadiness({ requirements: RUSSIA_REQS, items, templateCodes,
+      files: [...docs.slice(0, n).map((i) => file(i.id)), file("item-ru-STUDENT_PASSPORT"), file("item-ru-HOSTEL_RECEIPT")] });
+    assert.equal(r.requiredCount, 3); assert.equal(r.uploadedCount, n); assert.equal(r.isReady, n === 3);
+    assert.equal(r.workflowConfigWarning, null);
+    assert.ok([...r.docs.map((d) => d.label), ...r.missingDocs].every((l) => !GEORGIAN_ONLY.includes(l)));
+  }
+  assert.deepEqual(resolveVisaReadiness({ requirements: RUSSIA_REQS, items, files: [], templateCodes }).missingDocs, ["Admission Letter", "Invitation Letter", "HIV Report"]);
 });
 
 test("readiness: replaced / multiple versions never double-count", () => {
   const items = georgiaItems();
   const passport = items[0].id;
   const files = [file(passport, { is_current: false }), file(passport), file(passport, { file_kind: "apostille" }), file(passport)];
-  const r = resolveVisaReadiness({ items, files, templateCodes });
-  assert.equal(r.count, 1);
-  // Two live items for the same code (e.g. a re-provisioned checklist) still count once.
-  const dup = resolveVisaReadiness({ items: [...items, item("STUDENT_PASSPORT", "ge", { suffix: "-2" })], files: [file(passport), file(`${passport}-2`)], templateCodes });
-  assert.equal(dup.count, 1);
+  assert.equal(resolveVisaReadiness({ requirements: GEORGIA_REQS, items, files, templateCodes }).uploadedCount, 1);
+  // Two live items for the same code (e.g. a re-provisioned checklist) and a duplicated requirement still count once.
+  const dup = resolveVisaReadiness({ requirements: [...GEORGIA_REQS, GEORGIA_REQS[0]], items: [...items, item("STUDENT_PASSPORT", "ge", { suffix: "-2" })],
+    files: [file(passport), file(`${passport}-2`)], templateCodes });
+  assert.equal(dup.uploadedCount, 1); assert.equal(dup.requiredCount, 9);
 });
 
-test("readiness: ignores missing, replaced-only, empty, payment, archived, N/A and unrelated uploads", () => {
+test("readiness: ignores missing, replaced-only, empty, apostille-only, payment, archived, N/A and unrelated uploads", () => {
   const items = [...georgiaItems(), item("EQE_APPLICATION"), item("TT_COPY_BANK_STATEMENT")];
-  const r = resolveVisaReadiness({ items, templateCodes, files: [
+  const r = resolveVisaReadiness({ requirements: GEORGIA_REQS, items, templateCodes, files: [
     file("item-ge-STUDENT_PASSPORT", { is_current: false }),        // only a replaced version
     file("item-ge-CLASS_12_LEAVING_CERTIFICATE", { file_size: 0 }), // empty / failed upload
+    file("item-ge-INSURANCE", { file_kind: "apostille" }),          // an apostille is not the document
     file("item-ge-BANK_STATEMENT", { payment_id: "pay-1" }),        // a payment receipt, not the document
     file("item-ge-EQE_APPLICATION"),                                // EQE Application ≠ EQE Document
     file("item-ge-TT_COPY_BANK_STATEMENT"),                         // TT copy ≠ Bank Statement
     file("item-unknown"),                                           // unrelated upload
   ] });
-  assert.equal(r.count, 0);
+  assert.equal(r.uploadedCount, 0);
   assert.ok(r.docs.every((d) => d.state === "missing"));
 });
 
-test("readiness: a document absent / N/A / archived in the student's workflow is never counted and raises the config warning", () => {
-  // Russia: only 3 of the 9 exist in russia_v1. Hostel Receipt (a payment receipt) is NOT the Hostel document.
-  const ru = ["STUDENT_PASSPORT", "CLASS_12_LEAVING_CERTIFICATE", "INVITATION_LETTER", "HOSTEL_RECEIPT"].map((c) => item(c, "ru"));
-  const r = resolveVisaReadiness({ items: ru, files: ru.map((i) => file(i.id)), templateCodes });
-  assert.equal(r.count, 3);
-  assert.equal(r.ready, false);
-  assert.deepEqual(r.workflowConfigWarning?.missing, ["EQE", "Ministry Decree", "Rector Decree", "Insurance", "Hostel", "Bank Statement"]);
-  assert.equal(r.docs.find((d) => d.key === "hostel").state, "not_configured");
+test("readiness: a required document absent / N/A / archived in the workflow is never counted and raises the config warning", () => {
+  // Russia checklist missing its HIV Test item: 2/3 at best, flagged, never ready.
+  const ru = russiaItems().filter((i) => i.template_item_id !== "tpl-ru-HIV_TEST");
+  const r = resolveVisaReadiness({ requirements: RUSSIA_REQS, items: ru, files: ru.map((i) => file(i.id)), templateCodes });
+  assert.equal(r.uploadedCount, 2); assert.equal(r.isReady, false);
+  assert.deepEqual(r.workflowConfigWarning, { missing: ["HIV Report"], noRequirements: false });
 
-  // Georgia with EQE archived (excluded) and Insurance marked Not Applicable, both holding files: never counted.
+  // Georgia with EQE archived and Insurance Not Applicable, both holding files: never counted.
   const ge = georgiaItems().map((i) => i.template_item_id === "tpl-ge-EQE_DOCUMENT" ? { ...i, is_archived: true }
     : i.template_item_id === "tpl-ge-INSURANCE" ? { ...i, status: "not_applicable" } : i);
-  const g = resolveVisaReadiness({ items: ge, files: ge.map((i) => file(i.id)), templateCodes });
-  assert.equal(g.count, 7);
-  assert.equal(g.ready, false);
+  const g = resolveVisaReadiness({ requirements: GEORGIA_REQS, items: ge, files: ge.map((i) => file(i.id)), templateCodes });
+  assert.equal(g.uploadedCount, 7); assert.equal(g.isReady, false);
   assert.deepEqual(g.workflowConfigWarning?.missing, ["EQE", "Insurance"]);
 
-  // Legacy checklist (no codes at all): 0/9 with all nine flagged, never a fake 9/9.
-  const legacy = resolveVisaReadiness({ items: [{ ...item("X"), template_item_id: null }], files: [file("item-ge-X")], templateCodes });
-  assert.equal(legacy.count, 0);
-  assert.equal(legacy.workflowConfigWarning?.missing.length, 9);
+  // A layout with no configured requirement (legacy checklist): 0/0, never a fake "ready".
+  const legacy = resolveVisaReadiness({ requirements: [], items: [{ ...item("X"), template_item_id: null }], files: [file("item-ge-X")], templateCodes });
+  assert.equal(legacy.requiredCount, 0); assert.equal(legacy.isReady, false);
+  assert.deepEqual(legacy.workflowConfigWarning, { missing: [], noRequirements: true });
 });
 
 test("readiness: step_code is honoured when the template id is unknown", () => {
-  const r = resolveVisaReadiness({ items: [{ ...item("RECTOR"), template_item_id: null, step_code: "RECTOR" }], files: [file("item-ge-RECTOR")], templateCodes: {} });
-  assert.equal(r.docs.find((d) => d.key === "rector_decree").state, "uploaded");
+  const r = resolveVisaReadiness({ requirements: GEORGIA_REQS, items: [{ ...item("RECTOR"), template_item_id: null, step_code: "RECTOR" }], files: [file("item-ge-RECTOR")], templateCodes: {} });
+  assert.equal(r.docs.find((d) => d.key === "RECTOR").state, "uploaded");
 });
 
 // ---------------------------------------------------------------- Normalisation (parity with SQL)
+// ---------------------------------------------------------------- X/N display (Visa Management cell, tooltip, side panel)
+test("display: Georgia renders 0/9 … 9/9 with the Ready badge only at 9/9", () => {
+  const items = georgiaItems();
+  for (let n = 0; n <= 9; n++) {
+    const v = visaDocsDisplay(resolveVisaReadiness({ requirements: GEORGIA_REQS, items, files: items.slice(0, n).map((i) => file(i.id)), templateCodes }));
+    assert.equal(v.counter, `${n}/9`);
+    assert.equal(v.showReadyBadge, n === 9);
+    assert.equal(v.tone, n === 9 ? "ready" : n === 0 ? "empty" : "partial");
+    assert.equal(v.checklist.length, 9);
+    assert.equal(v.warning, null);
+    assert.match(v.ariaLabel, new RegExp(`^${n} of 9 visa documents uploaded`));
+  }
+});
+
+test("display: Russia renders 0/3 … 3/3 and its tooltip lists only Admission Letter, Invitation Letter, HIV Report", () => {
+  const items = russiaItems();
+  const docs = items.filter((i) => RUSSIA.some(([c]) => i.template_item_id === `tpl-ru-${c}`));
+  for (let n = 0; n <= 3; n++) {
+    const r = resolveVisaReadiness({ requirements: RUSSIA_REQS, items, files: docs.slice(0, n).map((i) => file(i.id)), templateCodes });
+    const v = visaDocsDisplay(r);
+    assert.equal(v.counter, `${n}/3`);
+    assert.equal(v.showReadyBadge, n === 3);
+    assert.deepEqual(v.checklist.map((d) => d.label), ["Admission Letter", "Invitation Letter", "HIV Report"]);
+    assert.equal(v.warning, null, "no Georgian-document warning for a Russian student");
+    for (const g of GEORGIAN_ONLY) assert.ok(!pendingVisaDocs(r).includes(g), `Russia never pends ${g}`);
+    assert.equal(pendingVisaDocs(r).length, 3 - n, "pending-docs filter = the same checklist");
+  }
+});
+
+test("display: any future layout renders its own N; no requirements reads 0/0, never Ready", () => {
+  const reqs5 = reqs([["A", "Doc A"], ["B", "Doc B"], ["C", "Doc C"], ["D", "Doc D"], ["E", "Doc E"]]);
+  const codes = Object.fromEntries(["A", "B", "C", "D", "E"].map((c) => [`tpl-x-${c}`, c]));
+  const items = ["A", "B", "C", "D", "E"].map((c) => item(c, "x"));
+  const v = visaDocsDisplay(resolveVisaReadiness({ requirements: reqs5, items, files: items.slice(0, 2).map((i) => file(i.id)), templateCodes: codes }));
+  assert.equal(v.counter, "2/5");
+  assert.equal(v.tone, "partial");
+  const none = visaDocsDisplay(resolveVisaReadiness({ requirements: [], items: [], files: [], templateCodes: {} }));
+  assert.equal(none.counter, "0/0");
+  assert.equal(none.showReadyBadge, false);
+  assert.match(none.warning, /No visa documents are configured/);
+  assert.equal(none.ariaLabel, "No visa documents configured for this workflow");
+});
+
+test("display: a requirement missing from the workflow is flagged in the tooltip, never counted", () => {
+  const ru = russiaItems().filter((i) => i.template_item_id !== "tpl-ru-HIV_TEST");
+  const r = resolveVisaReadiness({ requirements: RUSSIA_REQS, items: ru, files: ru.map((i) => file(i.id)), templateCodes });
+  const v = visaDocsDisplay(r);
+  assert.equal(v.counter, "2/3");
+  assert.equal(v.showReadyBadge, false);
+  assert.deepEqual(v.checklist.map((d) => d.stateLabel), ["uploaded", "uploaded", "not in this workflow"]);
+  assert.match(v.warning, /HIV Report/);
+  assert.deepEqual(pendingVisaDocs(r), ["HIV Report"]);
+});
+
 test("normalise: flight numbers, airports, dates and times", () => {
   for (const v of ["ai 123", "AI-123", "AI0123", " ai 0123 "]) assert.equal(normalizeFlightNumber(v), "AI123");
   assert.equal(normalizeFlightNumber("6E 0201"), "6E201");

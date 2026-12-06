@@ -20,7 +20,7 @@ import { SlideOverDrawer } from "@/components/ui/slide-over-drawer";
 import { StatusBadge, type BadgeTone } from "@/components/ui/status-badge";
 import { Tooltip } from "@/components/ui/tooltip";
 import {
-  CATEGORY_FILE_ROLES, categoryChannels, categoryLabel, channelSummary, groupByKey, groupOf, PAYMENT_CHANNELS, PAYMENT_FILE_ROLES,
+  CATEGORY_FILE_ROLES, categoryChannels, categoryLabel, channelSummary, groupByKey, groupOf, PAYMENT_CHANNELS, PAYMENT_FILE_ROLES, paymentFileItem,
   type PaymentCategory, type PaymentCategoryKey, type PaymentFileRole, type PaymentGroupKey, type PaymentInvoice, type PaymentRecord,
 } from "@/lib/dms";
 import { buildInvoicePdf, downloadBlob } from "@/lib/invoice-pdf";
@@ -29,6 +29,8 @@ import type { CurrencyCode } from "@/types/database";
 import { cn, formatDate, formatDateTime } from "@/lib/utils";
 import { methodLabel, useCockpit, type CockpitCtx } from "./context";
 import { categoryByKey, categoryStatus, countsTowardGroup, groupStatus, summarizeCategory, totalsByCurrency, type CategorySummary, type ComponentStatus } from "./payment-model";
+import { emitCrmChange, hasCrmListener } from "@/lib/crm-sync-bus";
+import { PAYMENT_TABLES } from "@/lib/realtime-sync";
 
 /*
  * Payments tab (030 · 032): a 2-column grid that fits one desktop viewport. The cards come from
@@ -249,8 +251,8 @@ function FileSlot({ payment, role, onPreview }: { payment: PaymentRecord; role: 
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const label = PAYMENT_FILE_ROLES[role];
-  const item = data.dmsItems.find((i) => i.id === payment.receipt_item_id)
-    ?? data.dmsItems.find((i) => i.payment_category === payment.category && !i.is_archived && !i.is_folder);
+  const item = (role === "receipt" ? data.dmsItems.find((i) => i.id === payment.receipt_item_id) : null)
+    ?? paymentFileItem(data.dmsItems, payment.category, role);
   const linked = role === "receipt"
     ? (payment.receipt_path ? { bucket: "student-documents" as const, path: payment.receipt_path, name: payment.receipt_file_name ?? "receipt", mime: null }
       : payment.legacy_receipt_path ? { bucket: "payment-receipts" as const, path: payment.legacy_receipt_path, name: "receipt", mime: null } : null)
@@ -259,7 +261,8 @@ function FileSlot({ payment, role, onPreview }: { payment: PaymentRecord; role: 
     if (!file || busy || !item) return;
     setBusy(true);
     const failure = await sendFile(item, file, "original", null, payment.id, role).finally(() => setBusy(false));
-    if (!failure) router.refresh();
+    // registerObject announced the file on the sync bus; refresh directly only when no sync listener is mounted.
+    if (!failure && !hasCrmListener()) router.refresh();
   };
   const drop = useFileDrop((files) => void attach(files[0]), { disabled: busy || Boolean(linked) || payment.status === "rejected" || !item });
 
@@ -329,6 +332,7 @@ function PaymentEntry({ payment, invoice, focused, onEdit }: { payment: PaymentR
     const before = Boolean(data.student.gate0_cleared_at);
     const res = await confirmStudentPaymentAction(payment.id);
     if (!res.ok) return void toast.error(res.error.message);
+    emitCrmChange({ studentId: data.student.id, tables: PAYMENT_TABLES, refreshed: true });
     if (!celebrateGateUnlock(before, res.data.gate0_cleared, data.admissionStages[0]?.full_name)) toast.success("Payment verified", { description: payment.payment_ref });
   });
 

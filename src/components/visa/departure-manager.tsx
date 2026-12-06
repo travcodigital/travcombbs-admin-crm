@@ -8,6 +8,7 @@ import {
 } from "@/lib/departures-model";
 import type { DepartureBoard, DepartureTicket } from "@/lib/departures";
 import { cn, includesQuery } from "@/lib/utils";
+import { useCrmRealtime } from "@/hooks/use-crm-realtime";
 import { SearchInput } from "@/components/ui/search-input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { FlightItineraryDrawer, openTicket } from "./flight-itinerary-drawer";
@@ -137,6 +138,8 @@ function DepartureSheet({ group, members, tickets, onEdit }: { group: DepartureG
 /* ------------------------------------------------------------------ page */
 
 export function DepartureManager({ board, today }: { board: DepartureBoard; today: string }) {
+  // Real-time: ticket uploads / OCR corrections (itineraries are re-synced from tickets in the same transaction).
+  useCrmRealtime({ tables: ["student_flight_tickets"] });
   const [q, setQ] = useState("");
   const [scope, setScope] = useState<Scope>("upcoming");
   const [showUngrouped, setShowUngrouped] = useState(true);

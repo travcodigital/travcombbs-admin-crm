@@ -17,6 +17,8 @@ import { categoryByKey, istInputToIso, istLocalInput, summarizeCategory } from "
 import { ForexCalcButton } from "@/components/forex/in-place-forex-modal";
 import { MoneyInput, RemainingBreakdown, UsdInrRow } from "./payment-fields";
 import { categoryLabel } from "@/lib/dms";
+import { emitCrmChange } from "@/lib/crm-sync-bus";
+import { PAYMENT_TABLES } from "@/lib/realtime-sync";
 
 const decimal = (value: string, places: number) => new RegExp(`^\\d+(?:\\.\\d{1,${places}})?$`).test(value.trim());
 
@@ -118,6 +120,7 @@ export function PaymentLogPanel({ categoryKey, payment, onClose }: {
         ? await updateStudentPaymentAction({ paymentId: payment.id, ...fields })
         : await logStudentPaymentAction({ studentId: data.student.id, category: category.key, ...fields, autoConfirm: manage && autoConfirm });
       if (!res.ok) return void setError(res.error.message);
+      emitCrmChange({ studentId: data.student.id, tables: PAYMENT_TABLES, refreshed: true });
       toast.success(editing ? "Payment updated" : "Payment logged", {
         description: `${isUsd ? formatCurrency(value, "USD") : formatCurrency(value, "INR")} · ${category.display_name}${editing ? "" : manage && autoConfirm ? " · confirmed" : " · awaiting confirmation"}`,
       });

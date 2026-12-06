@@ -3,12 +3,13 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Check, ChevronDown, CircleAlert, ExternalLink, FileCheck2, Lock, Plane, Sparkles, Stamp, Wallet } from "lucide-react";
+import { ArrowRight, Check, ChevronDown, Circle, CircleAlert, ExternalLink, FileCheck2, Lock, Plane, Sparkles, Stamp, TriangleAlert, Wallet } from "lucide-react";
 import type { AppRole } from "@/types/database";
 import type { CockpitData } from "@/lib/cockpit";
 import { indexSteps } from "@/lib/dms";
 import { deriveVisa, phaseLabel, summarizeVisaRecord, type JourneyNode } from "@/lib/visa-model";
 import { cn, formatDate } from "@/lib/utils";
+import { READY_FOR_VISA_LABEL, visaDocsDisplay, type VisaReadiness } from "@/lib/visa-readiness";
 import { CockpitContext, type CockpitActions, type CockpitCtx } from "@/components/cockpit/context";
 import { TravelDocOcrCard } from "@/components/cockpit/travel-doc-ocr";
 import { UploadProvider } from "@/components/dms/upload-manager";
@@ -115,7 +116,42 @@ function Timeline({ nodes, approved, studentId }: { nodes: JourneyNode[]; approv
   );
 }
 
-export function VisaDetail({ data, viewer, today }: { data: CockpitData; viewer: { id: string; role: AppRole }; today: string }) {
+/**
+ * The student's visa-submission checklist (047: their own workflow template — Georgia 9, Russia 3), from the same
+ * resolveVisaReadiness result as the board's X/N counter, so the panel and the table can never disagree.
+ */
+function ReadinessChecklist({ readiness }: { readiness: VisaReadiness }) {
+  const view = visaDocsDisplay(readiness);
+  const ready = view.tone === "ready";
+  return (
+    <section aria-label="Visa submission documents" className="rounded-2xl bg-white p-4 shadow-[0_4px_24px_rgba(15,23,42,0.05)] ring-1 ring-slate-900/[0.04]">
+      <header className="mb-2.5 flex items-center gap-2">
+        <h3 className="min-w-0 flex-1 text-[13px] font-bold text-ink">Visa submission documents</h3>
+        {view.showReadyBadge ? <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200/70">Ready</span> : null}
+        <span className={cn("tabular text-[12.5px] font-semibold", ready ? "text-emerald-700" : view.tone === "empty" ? "text-ink-4" : "text-amber-700")} aria-label={view.ariaLabel}>{view.counter}</span>
+      </header>
+      {view.checklist.length ? (
+        <ul className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2">
+          {view.checklist.map((d) => (
+            <li key={d.key} className={cn("flex min-w-0 items-center gap-2 text-[12.5px]", d.state === "uploaded" ? "text-ink" : d.state === "missing" ? "text-ink-3" : "text-amber-700")}>
+              {d.state === "uploaded" ? <Check aria-hidden className="size-3.5 shrink-0 text-emerald-600" strokeWidth={3} />
+                : d.state === "missing" ? <Circle aria-hidden className="size-3.5 shrink-0 text-slate-300" />
+                : <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-amber-500" />}
+              <span className="truncate">{d.label}</span>
+              <span className="sr-only">{d.stateLabel}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {ready ? <p className="mt-2.5 text-[12px] font-medium text-emerald-700">{READY_FOR_VISA_LABEL}</p> : null}
+      {view.warning ? <p className="mt-2.5 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[12px] leading-[1.4] text-amber-800 ring-1 ring-amber-200/70">{view.warning}</p> : null}
+    </section>
+  );
+}
+
+export function VisaDetail({ data, viewer, today, readiness = null }: { data: CockpitData; viewer: { id: string; role: AppRole }; today: string;
+  /** The board's readiness for this student (same resolver, same records); null hides the checklist. */
+  readiness?: VisaReadiness | null }) {
   const derived = useMemo(() => deriveVisa({
     activated: data.admissionProgress.activated, stages: data.admissionStages, steps: data.dmsSteps,
     items: data.dmsItems, visaRecord: data.visaRecord,
@@ -123,7 +159,8 @@ export function VisaDetail({ data, viewer, today }: { data: CockpitData; viewer:
   const style = PHASE_STYLE[derived.phase];
   const record = summarizeVisaRecord(data.visaRecord, today);
   const o = data.overview;
-  const docPending = derived.pending.filter((p) => !p.payment).length;
+  // Pending = the student's own visa-submission checklist (same as the X/N counter), not every visa-stage item.
+  const docPending = readiness ? readiness.missingDocs.length : derived.pending.filter((p) => !p.payment).length;
 
   return (
     <VisaCockpitHost data={data} viewer={viewer}>
@@ -170,6 +207,8 @@ export function VisaDetail({ data, viewer, today }: { data: CockpitData; viewer:
             record.validity.tone === "emerald" && "bg-white text-emerald-700 ring-emerald-200", record.validity.tone === "amber" && "bg-amber-50 text-amber-800 ring-amber-200",
             record.validity.tone === "rose" && "bg-rose-50 text-rose-700 ring-rose-200", record.validity.tone === "blue" && "bg-blue-50 text-blue-700 ring-blue-200")}>{record.validity.label}</span> : null}
         </section>
+
+        {readiness ? <ReadinessChecklist readiness={readiness} /> : null}
 
         {/* Journey */}
         <section className="rounded-2xl bg-white p-4 shadow-[0_4px_24px_rgba(15,23,42,0.05)] ring-1 ring-slate-900/[0.04]">

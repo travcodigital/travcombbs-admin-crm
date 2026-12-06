@@ -6,7 +6,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Modal } from "@/components/ui/modal";
 import { bento } from "@/components/cockpit/primitives";
 import { useCockpit } from "@/components/cockpit/context";
-import { PAYMENT_FILE_ROLES, stageLabel } from "@/lib/dms";
+import { PAYMENT_FILE_ROLES, paymentReceiptItem, stageLabel } from "@/lib/dms";
 import { cn, formatDateTime } from "@/lib/utils";
 import { dmsFileDownloadName, paymentFileDownloadName } from "@/lib/dms-download-name";
 import { openStoredFile, type StoredBucket } from "./file-actions";
@@ -62,7 +62,7 @@ function useRepositoryFiles(): RepoFile[] {
     for (const p of data.payments) {
       if (!p.legacy_receipt_path) continue;
       const category = data.paymentCategories.find((c) => c.key === p.category);
-      const item = data.dmsItems.find((i) => i.payment_category === p.category && !i.is_archived && !i.is_folder);
+      const item = paymentReceiptItem(data.dmsItems, p.category);
       rows.push({
         key: `legacy-${p.id}`,
         title: category?.receipt_title ?? "Payment receipt",

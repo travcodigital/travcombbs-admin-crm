@@ -5,6 +5,7 @@ import { createContext, use, useCallback, useEffect, useMemo, useRef, useState, 
 import { AlertCircle, CheckCircle2, FileText, Loader2, RotateCcw, X } from "lucide-react";
 import type { DmsFile, Item } from "@/lib/dms";
 import { dmsPath, prepareFile, putObject, registerObject, UploadError } from "@/lib/dms-upload";
+import { hasCrmListener } from "@/lib/crm-sync-bus";
 import { formatBytes } from "@/lib/uploads";
 import { cn } from "@/lib/utils";
 
@@ -62,7 +63,10 @@ export function UploadProvider({ serverFiles, children }: { serverFiles: DmsFile
   const patch = useCallback((key: string, changes: Partial<Internal>) =>
     setTasks(all => all.map(task => task.key === key ? { ...task, ...changes } : task)), []);
 
-  const scheduleRefresh = useCallback(() => {
+  // registerObject announces every saved file on the CRM sync bus; a page with useCrmRealtime refreshes (debounced,
+  // coalesced). This timer is only the fallback for a host page without it, or a response that named no student.
+  const scheduleRefresh = useCallback((announced: boolean) => {
+    if (announced && hasCrmListener()) return;
     clearTimeout(refreshTimer.current);
     refreshTimer.current = setTimeout(() => startTransition(() => router.refresh()), 400);
   }, [router]);
@@ -85,7 +89,7 @@ export function UploadProvider({ serverFiles, children }: { serverFiles: DmsFile
       if (saved.file) setRecent(all => [saved.file!, ...all]);
       if (task.previous) setReplaced(all => new Map(all).set(task.previous!, saved.id));
       patch(task.key, { status: "done", error: null, file: null });
-      scheduleRefresh();
+      scheduleRefresh(Boolean(saved.file?.student_id));
     } catch (cause) {
       const error = cause instanceof UploadError ? cause : new UploadError("Upload interrupted. Please try again.", "uploading");
       console.error("[dms upload]", task.name, cause);

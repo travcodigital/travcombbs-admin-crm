@@ -3374,3 +3374,207 @@ ok('046: permanent deletion removes the student\'s itineraries (cascade)', (awai
 ok('046: other students keep theirs', (await itins(m)).length===3);
 for (const id of [pre, archived, m]) await as('exec','select delete_student_permanently($1)',[id]);
 }
+
+// ---------------------------------------------------------------- 047 Workflow sync · First Instalment · canonical documents · visa config
+{
+const sql047 = readSql(laterMigrations.find(name => name.startsWith('047')));
+const uniId = async code => (await as('exec','select id from universities where code=$1',[code]))[0].id;
+const enroll = async (name, code='SEU') => (await as('exec',
+  "insert into students(first_name,university_id,date_of_birth,state) values($1,$2,(current_date - interval '20 years')::date,'Goa') returning id",[name,await uniId(code)]))[0].id;
+const activate = sid => as('exec',"select record_admission_payment($1,'full',0,(select amount from student_fees where student_id=$1 and code='ADMISSION_FEE' and retired_at is null),now()-interval '3 hours','upi')",[sid]);
+const items = async sid => (await db.query('select * from student_dms_items where student_id=$1 order by sort_order,id',[sid])).rows;
+const byCode = async (sid, code) => (await db.query('select i.* from student_dms_items i join dms_item_templates t on t.id=i.template_item_id where i.student_id=$1 and t.code=$2 and not i.is_archived',[sid,code])).rows[0];
+const steps = async sid => as('exec','select * from student_dms_steps where student_id=$1 order by display_number',[sid]);
+const fiFee = async sid => Number((await as('exec',"select applicable_fee from v_student_fee_balances where student_id=$1 and fee_category='first_instalment'",[sid]))[0].applicable_fee);
+const payFI = (sid, usd, channel='wsfx', confirm=true) => as('exec',
+  "select log_student_payment($1,'first_instalment','wire_transfer',now()-interval '1 hour',$2,$5,null,'USD',null,null,$3,null,$4) id",[sid,usd,channel,confirm,usd*88]).then(r=>r[0].id);
+const putFile = async (sid, item, name) => {
+  const path = `dms/${sid}/stage-${item.stage_number}/${item.tab_category}/${item.id}/${crypto.randomUUID()}-${name}.pdf`;
+  await as('exec',"insert into storage.objects(bucket_id,name) values('student-documents',$1)",[path]);
+  return path;
+};
+const register = async (sid, item, name, payment=null, role=null, replace=null) =>
+  (await as('exec',"select register_dms_file($1,$2,$3,'application/pdf',321,$4,$5,$6) id",[item.id, await putFile(sid,item,name), name+'.pdf', replace, payment, role]))[0].id;
+const links = async sid => (await as('exec','select * from v_student_document_links where student_id=$1',[sid]));
+const linkOf = async (sid, code) => { const it = await byCode(sid, code); return (await links(sid)).find(l => l.item_id===it.id); };
+const fiStep = async sid => (await steps(sid)).find(s => s.step_code==='PAYMENT_PROCESSING');
+const state047 = async () => JSON.stringify({
+  files:(await db.query('select id,storage_path,payment_id,payment_file_role,is_current,replaced_by_file_id,version_number from student_dms_files order by id')).rows,
+  objects:(await db.query('select name from storage.objects order by name')).rows,
+  pays:(await db.query('select id,amount,status,category,payment_proof_file_id,tt_copy_file_id,swift_receipt_file_id from payment_transactions order by id')).rows,
+  fees:(await db.query('select id,amount,amount_paid,status from student_fees order by id')).rows,
+  itemIds:(await db.query('select id from student_dms_items order by id')).rows });
+
+// ---- Before 047: Payments puts Payment Proof / TT Copy on the First Instalment Receipt item; Stage 02 checks two other items.
+const g = await enroll('Georgia Pre 047');
+await activate(g);
+const gPay = await payFI(g, await fiFee(g));
+const gReceipt = await byCode(g,'FIRST_INSTALMENT_RECEIPT');
+const gProof = await register(g, gReceipt, 'proof', gPay, 'payment_proof');
+const gTt = await register(g, gReceipt, 'tt', gPay, 'tt_copy');
+ok('047 (pre): Payments files land on the receipt item while Stage 02 still asks for Payment Proof + TT Copy',
+  (await byCode(g,'PAYMENT_PROOF')).status==='pending' && (await byCode(g,'TT_COPY_BANK_STATEMENT')).status==='pending'
+  && (await fiStep(g)).status!=='completed');
+// Stage 01 progress before 047: Application Submission uploaded (file kept), Test Schedule still open.
+const gApp = await byCode(g,'APPLICATION_SUBMISSION');
+const gAppFile = await register(g, gApp, 'application');
+// A Payment Proof uploaded directly in Stages (no payment link), with one payment → unambiguous link.
+const h = await enroll('Georgia Stage Upload 047');
+await activate(h);
+const hPay = await payFI(h, 500);
+const hProofItem = await byCode(h,'PAYMENT_PROOF');
+const hFile = await register(h, hProofItem, 'stage-proof');
+// Same, but two payments → ambiguous (kept as-is, listed for review).
+const k = await enroll('Georgia Ambiguous 047');
+await activate(k);
+await payFI(k, 400); await payFI(k, 300);
+const kFile = await register(k, await byCode(k,'PAYMENT_PROOF'), 'stage-proof');
+// A Georgia flight ticket already in Travel; the Stage 06 Flight Ticket item has no file.
+const ticket = async (sid) => { const p = `ocr/${sid}/flight_ticket/${crypto.randomUUID()}-t.pdf`;
+  await as('exec',"insert into storage.objects(bucket_id,name) values('student-documents',$1)",[p]);
+  return (await as('exec',"select register_travel_document($1,'flight_ticket',$2,'t.pdf','application/pdf') r",[sid,p]))[0].r; };
+await ticket(g);
+ok('047 (pre): a Travel flight ticket does not satisfy the Stage 06 Flight Ticket step', (await byCode(g,'FLIGHT_TICKET')).status==='pending');
+const ru = await enroll('Russia 047','CSMU');
+const SLOT_TITLES = ['First Instalment Receipt','Payment Proof','TT Copy Bank Statement','Flight Ticket','Visa Received'];
+const legacyStatuses = async sid => (await items(sid)).filter(i => !i.is_folder && !SLOT_TITLES.includes(i.title)).sort((a,b) => a.id.localeCompare(b.id)).map(i => i.id+':'+i.status).join();
+const gOthersBefore = await legacyStatuses(g);
+const before = JSON.parse(await state047());
+
+await db.exec(sql047);
+console.log('applied 047');
+const first = await state047();
+await db.exec(sql047);
+ok('047 is idempotent (files, objects, payments, fees and items unchanged by a second run)', first === await state047());
+const after = JSON.parse(first);
+ok('047: zero data loss — every file (path, version chain, payment link), storage object, payment, fee and item survives',
+  JSON.stringify(before.objects)===JSON.stringify(after.objects) && JSON.stringify(before.fees)===JSON.stringify(after.fees)
+  && before.files.every(f => after.files.some(x => x.id===f.id && x.storage_path===f.storage_path && x.is_current===f.is_current && x.version_number===f.version_number
+    && (f.payment_id===null || x.payment_id===f.payment_id)))
+  && before.itemIds.every(r => after.itemIds.some(x => x.id===r.id)) && before.files.length===after.files.length);
+
+// ---- 1. Visa readiness from template configuration
+const visaCfg = async layout => (await as('exec','select code,visa_readiness_label l from dms_item_templates where layout=$1 and required_for_visa_readiness order by visa_readiness_order',[layout])).map(r=>r.code+'='+r.l).join('|');
+ok('047: georgia_v2 requires 9 visa documents', await visaCfg('georgia_v2')==='STUDENT_PASSPORT=Student Passport|CLASS_12_LEAVING_CERTIFICATE=12th Leaving Certificate|EQE_DOCUMENT=EQE|MINISTRY_DECREE=Ministry Decree|RECTOR=Rector Decree|INVITATION_LETTER=Invitation Letter|INSURANCE=Insurance|HOSTEL=Hostel|BANK_STATEMENT=Bank Statement');
+ok('047: russia_v1 requires 3 visa documents (Admission Letter · Invitation Letter · HIV Report)', await visaCfg('russia_v1')==='ADMISSION_LETTER=Admission Letter|INVITATION_LETTER=Invitation Letter|HIV_TEST=HIV Report');
+const req = async sid => (await as('exec','select code from v_student_visa_requirements where student_id=$1 order by readiness_order',[sid])).map(r=>r.code);
+ok('047: a Georgia student resolves 9 requirements, a Russia student 3 with zero Georgian documents',
+  (await req(g)).length===9 && (await req(ru)).join()==='ADMISSION_LETTER,INVITATION_LETTER,HIV_TEST'
+  && !(await req(ru)).some(c => ['EQE_DOCUMENT','MINISTRY_DECREE','RECTOR','INSURANCE','HOSTEL','BANK_STATEMENT'].includes(c)));
+ok('047: every Russia requirement exists in the Russia checklist', (await Promise.all((await req(ru)).map(c => byCode(ru,c)))).every(Boolean));
+const legacyStudent = (await db.query("select id from students where dms_layout='legacy' limit 1")).rows[0]?.id;
+ok('047: a legacy-checklist student has no visa requirements (never a fake count)', !legacyStudent || (await req(legacyStudent)).length===0);
+ok('047: get_student_dms exposes visa_requirements', (await as('exec','select get_student_dms($1) d',[ru]))[0].d.visa_requirements.length===3);
+await expectErr('047: anon cannot read visa requirements','anon','select * from v_student_visa_requirements',[],'permission denied');
+
+// ---- 2. Georgia Stage 01 order
+const stage1 = async sid => (await steps(sid)).filter(s => s.stage_number===1).map(s => s.display_number+'.'+s.title).join('|');
+const order1 = '1.Initial Payment|2.Document Collection|3.Application Submission|4.Test Schedule|5.Demand Note';
+ok('047: existing Georgia student Stage 01 = Initial Payment → Document Collection → Application Submission → Test Schedule → Demand Note', await stage1(g)===order1);
+ok('047: the reorder keeps the same item, its completion and its file', (await byCode(g,'APPLICATION_SUBMISSION')).id===gApp.id
+  && (await byCode(g,'APPLICATION_SUBMISSION')).status==='completed' && (await db.query('select is_current,dms_item_id from student_dms_files where id=$1',[gAppFile])).rows[0].dms_item_id===gApp.id
+  && (await steps(g)).find(s => s.step_code==='APPLICATION_SUBMISSION').status==='completed');
+const n = await enroll('Georgia New 047');
+ok('047: a new Georgia enrollment gets the corrected Stage 01 order', await stage1(n)===order1);
+ok('047: the template order is corrected too', (await db.query("select string_agg(code,',' order by sort_order) c from dms_item_templates where layout='georgia_v2' and parent_template_id is null and code in ('APPLICATION_SUBMISSION','TEST_SCHEDULE')")).rows[0].c==='APPLICATION_SUBMISSION,TEST_SCHEDULE');
+
+// ---- 3. Stage 02 = First Instalment
+const stageNames = async sid => (await as('exec','select stage_number,short_name,stage_kind from student_stage_progress where student_id=$1 order by stage_number',[sid]));
+for (const [label, sid] of [['existing', g], ['new', n]]) {
+  const s = await stageNames(sid);
+  ok(`047: ${label} Georgia student — Stage 02 is "First Instalment"; visa 04–05 and departure 06 kinds kept`,
+    s.length===6 && s[1].short_name==='First Instalment' && s.map(r => r.stage_kind ?? '-').join()==='-,-,-,visa,visa,departure');
+  ok(`047: ${label} Georgia student — the Stage 02 step is titled First Instalment (code PAYMENT_PROCESSING)`, (await fiStep(sid)).title==='First Instalment');
+}
+ok('047: Georgia items of Stage 02 carry the new stage name', (await items(g)).filter(i => i.stage_number===2).every(i => i.stage_short_name==='First Instalment'));
+ok('047: Russia stage names are untouched', (await stageNames(ru)).map(r=>r.short_name).join('|')==='Initial Processing|Admission & Invitation|Documentation & Visa|Payments|Pre-Departure');
+
+// ---- 4. Canonical documents: backfill
+const gProofItem = await byCode(g,'PAYMENT_PROOF'), gTtItem = await byCode(g,'TT_COPY_BANK_STATEMENT');
+const fileRow = async id => (await db.query('select * from student_dms_files where id=$1',[id])).rows[0];
+ok('047: Payments-uploaded Payment Proof / TT Copy now live on their Stage 02 slots (same file ids, paths and payment link)',
+  (await fileRow(gProof)).dms_item_id===gProofItem.id && (await fileRow(gTt)).dms_item_id===gTtItem.id
+  && (await fileRow(gProof)).payment_id===gPay && (await fileRow(gTt)).payment_file_role==='tt_copy');
+const gPayRow = (await as('exec','select * from v_payment_records where id=$1',[gPay]))[0];
+ok('047: Payments / Finance read the same canonical records', gPayRow.payment_proof_file_id===gProof && gPayRow.tt_copy_file_id===gTt);
+ok('047: Stage 02 First Instalment is complete from the payment + linked documents (3/3)', (await fiStep(g)).status==='completed' && (await fiStep(g)).completed_items===3);
+ok('047: the backfill never touched unrelated steps', gOthersBefore===await legacyStatuses(g));
+ok('047: an unambiguous Stage upload is linked to the payment (canonical pointer set)', (await fileRow(hFile)).payment_id===hPay && (await fileRow(hFile)).payment_file_role==='payment_proof'
+  && (await as('exec','select payment_proof_file_id p from payment_transactions where id=$1',[hPay]))[0].p===hFile);
+ok('047: an ambiguous Stage upload (two payments) stays unlinked, still counts, and is listed for review',
+  (await fileRow(kFile)).payment_id===null && (await byCode(k,'PAYMENT_PROOF')).status==='completed'
+  && (await db.query("select count(*)::int n from activity_logs where action='dms.document_link_review' and entity_id=$1",[kFile])).rows[0].n===1);
+ok('047: a current Travel flight ticket satisfies the Flight Ticket step', (await byCode(g,'FLIGHT_TICKET')).status==='completed'
+  && (await linkOf(g,'FLIGHT_TICKET')).state==='uploaded');
+
+// ---- 4. Canonical documents: live flow (Payments ↔ Stages in the same transaction)
+await activate(n);
+const fee = await fiFee(n);
+ok('047: no payment yet → First Instalment slots await the payment', (await Promise.all(['FIRST_INSTALMENT_RECEIPT','PAYMENT_PROOF','TT_COPY_BANK_STATEMENT']
+  .map(c => linkOf(n,c)))).every(l => l.state==='awaiting_payment'));
+{ const slot = await byCode(n,'PAYMENT_PROOF');
+  await expectErr('047: Payment Proof cannot be stored in Stages before the payment is logged (storage policy)','exec',"insert into storage.objects(bucket_id,name) values('student-documents',$1)",
+    [`dms/${n}/stage-2/${slot.tab_category}/${slot.id}/${crypto.randomUUID()}-early.pdf`],'row-level security');
+  const early = `dms/${n}/stage-2/${slot.tab_category}/${slot.id}/${crypto.randomUUID()}-early.pdf`;
+  await db.query("insert into storage.objects(bucket_id,name) values('student-documents',$1)",[early]);
+  await expectErr('047: … nor registered (PAYMENT_REQUIRED)','exec',"select register_dms_file($1,$2,'p.pdf','application/pdf',1)",[slot.id, early],'PAYMENT_REQUIRED'); }
+const othersBefore = await legacyStatuses(n);
+const p1 = await payFI(n, 1000);
+ok('047: a part-payment reports the remaining balance and the genuinely missing documents',
+  (await linkOf(n,'FIRST_INSTALMENT_RECEIPT')).state==='balance_due' && Number((await linkOf(n,'FIRST_INSTALMENT_RECEIPT')).fee_remaining)===fee-1000
+  && (await linkOf(n,'PAYMENT_PROOF')).state==='missing' && (await linkOf(n,'TT_COPY_BANK_STATEMENT')).state==='missing');
+await expectErr('047: a Payment Proof is never stored a second time on the receipt item','exec',"select register_dms_file($1,$2,'p.pdf','application/pdf',1,null,$3,'payment_proof')",
+  [(await byCode(n,'FIRST_INSTALMENT_RECEIPT')).id, await putFile(n, await byCode(n,'FIRST_INSTALMENT_RECEIPT'), 'dup'), p1],'PAYMENT_FILE_SLOT');
+const nProof = await register(n, await byCode(n,'PAYMENT_PROOF'), 'proof', p1, 'payment_proof');
+ok('047: Payment Proof logged from Payments completes its Stage 02 slot at once', (await byCode(n,'PAYMENT_PROOF')).status==='completed'
+  && (await as('exec','select payment_proof_file_id p from payment_transactions where id=$1',[p1]))[0].p===nProof);
+await expectErr('047: the same payment cannot get a second current Payment Proof','exec',"select register_dms_file($1,$2,'p.pdf','application/pdf',1,null,$3,'payment_proof')",
+  [(await byCode(n,'PAYMENT_PROOF')).id, await putFile(n, await byCode(n,'PAYMENT_PROOF'), 'dup2'), p1],'RECEIPT_EXISTS');
+const nTt = await register(n, await byCode(n,'TT_COPY_BANK_STATEMENT'), 'tt', p1);
+ok('047: a Stage upload on the TT slot defaults to the tt_copy role and links the payment', (await fileRow(nTt)).payment_file_role==='tt_copy' && (await fileRow(nTt)).payment_id===p1
+  && (await as('exec','select tt_copy_file_id t from payment_transactions where id=$1',[p1]))[0].t===nTt);
+ok('047: with a balance left the step stays open on the receipt only', (await fiStep(n)).status==='in_progress' && (await fiStep(n)).completed_items===2
+  && (await byCode(n,'FIRST_INSTALMENT_RECEIPT')).status==='pending');
+await payFI(n, fee-1000);
+ok('047: paying the balance completes Stage 02 First Instalment (3/3) with exactly two stored files',
+  (await fiStep(n)).status==='completed' && (await fiStep(n)).completed_items===3
+  && (await db.query("select count(*)::int c from student_dms_files where student_id=$1 and payment_id is not null",[n])).rows[0].c===2);
+const nDms = (await as('exec','select get_student_dms($1) d',[n]))[0].d;
+ok('047: get_student_dms exposes document_links with the shared file ids', nDms.document_links.find(l => l.payment_file_role==='payment_proof').file_ids.join()===nProof
+  && nDms.document_links.find(l => l.payment_category==='first_instalment' && l.payment_file_role==='receipt').file_ids.length===2);
+ok('047: payments never complete unrelated steps', othersBefore===await legacyStatuses(n));
+
+// Replacing keeps one canonical record (new version, pointer moves, slot stays complete).
+const nProof2 = (await as('exec',"select register_dms_file($1,$2,'p2.pdf','application/pdf',9,$3) id",[(await byCode(n,'PAYMENT_PROOF')).id, await putFile(n, await byCode(n,'PAYMENT_PROOF'),'proof-v2'), nProof]))[0].id;
+ok('047: replacing a Payment Proof versions the same record and moves the payment pointer', (await fileRow(nProof2)).version_number===2 && !(await fileRow(nProof)).is_current
+  && (await as('exec','select payment_proof_file_id p from payment_transactions where id=$1',[p1]))[0].p===nProof2 && (await byCode(n,'PAYMENT_PROOF')).status==='completed');
+
+// Link Transfer: TT Copy is not required; deleting the (unconfirmed) payment re-evaluates.
+const lt = await enroll('Georgia Link 047');
+await activate(lt);
+const ltOthers = await legacyStatuses(lt);
+const ltPay = await payFI(lt, 600, 'link_payment', false);
+ok('047: TT Copy is Not Applicable when every payment is a Link Transfer (system-set)', (await linkOf(lt,'TT_COPY_BANK_STATEMENT')).state==='not_required'
+  && (await byCode(lt,'TT_COPY_BANK_STATEMENT')).status==='not_applicable' && (await byCode(lt,'TT_COPY_BANK_STATEMENT')).payment_auto_na===true);
+await as('exec','select delete_student_payment($1,$2)',[ltPay,'Logged by mistake']);
+ok('047: deleting the payment re-evaluates Stage 02 (back to awaiting payment, TT Copy pending again)',
+  (await linkOf(lt,'TT_COPY_BANK_STATEMENT')).state==='awaiting_payment' && (await byCode(lt,'TT_COPY_BANK_STATEMENT')).status==='pending'
+  && (await byCode(lt,'PAYMENT_PROOF')).status==='pending' && ltOthers===await legacyStatuses(lt));
+// Travel archive re-evaluates the Flight Ticket step.
+await as('exec',"select archive_travel_document($1,'flight_ticket')",[g]);
+ok('047: removing the Travel ticket reopens the Flight Ticket step (no file on the item)', (await byCode(g,'FLIGHT_TICKET')).status==='pending');
+
+// Russia keeps one receipt slot per component (Payments files complete it as before).
+await activate(ru);
+const ruPay = (await as('exec',"select log_student_payment($1,'first_instalment','wire_transfer',now()-interval '1 hour',null,300000,null,'INR',null,null,'link_payment',null) id",[ru]))[0].id;
+await register(ru, await byCode(ru,'FIRST_INSTALMENT_RECEIPT'), 'ru-proof', ruPay, 'payment_proof');
+ok('047: Russia First Instalment Receipt is completed by the Payments proof (single slot)', (await byCode(ru,'FIRST_INSTALMENT_RECEIPT')).status==='completed');
+
+// ---- 5. Realtime + privileges
+ok('047: Realtime publishes the canonical tables', (await db.query("select string_agg(tablename,',' order by tablename) t from pg_publication_tables where pubname='supabase_realtime'")).rows[0].t
+  ==='payment_transactions,student_dms_files,student_dms_items,student_fees,student_flight_tickets,student_visa_records');
+await expectErr('047: the sync is internal','exec','select fn_sync_document_links($1)',[g],'permission denied');
+await expectErr('047: anon cannot read document links','anon','select * from v_student_document_links',[],'permission denied');
+for (const id of [g, h, k, n, lt, ru]) await as('exec','select delete_student_permanently($1)',[id]);
+ok('047: permanent deletion still works with the deferred sync', (await db.query('select count(*)::int c from students where id = any($1)',[[g,h,k,n,lt,ru]])).rows[0].c===0);
+}

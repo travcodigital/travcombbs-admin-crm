@@ -641,6 +641,10 @@ export type Database = {
       /** 031: one row per step (root checklist item) with document counts and gap-free display numbers. */
       student_dms_steps: {Row:import("@/lib/dms").DmsStep;Relationships:[]};
       v_payment_records: { Row: import("@/lib/dms").PaymentRecord; Relationships: [] };
+      /** 047: payment / Travel document slots with their derived state. */
+      v_student_document_links: { Row: import("@/lib/dms").DocumentLink; Relationships: [] };
+      /** 047: visa-submission documents per student (template configuration minus university exceptions). */
+      v_student_visa_requirements: { Row: import("@/lib/dms").VisaRequirement; Relationships: [] };
       v_student_fee_balances: { Row: import("@/lib/dms").FeeBalance; Relationships: [] };
       v_current_refunds: { Row: RefundRow; Relationships: [] };
       v_university_catalog: { Row: UniversityCatalogRow; Relationships: [] };
@@ -651,6 +655,7 @@ export type Database = {
       get_student_dms: { Args: {p_student:string}; Returns:{items:Item[];files:DmsFile[];apostilles:VisaApostille[];stages:AdmissionStage[];progress:AdmissionProgress;
         /** 031 */ steps?:import("@/lib/dms").DmsStep[];layout?:import("@/lib/dms").DmsLayout;requires_eqe?:boolean;
         /** 032 */ payment_layout?:import("@/lib/dms").PaymentLayoutEntry[];
+        /** 047 */ document_links?:import("@/lib/dms").DocumentLink[];visa_requirements?:import("@/lib/dms").VisaRequirement[];
         payment_categories:import("@/lib/dms").PaymentCategory[];payments:import("@/lib/dms").PaymentRecord[];usd_to_inr_rate:number;
         admission:import("@/lib/dms").AdmissionFeeState|null;invoices:import("@/lib/dms").PaymentInvoice[];
         fee_balances:import("@/lib/dms").FeeBalance[];fee_revisions:import("@/lib/dms").FeeRevision[]} };

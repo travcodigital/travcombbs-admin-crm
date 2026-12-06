@@ -1,13 +1,15 @@
 "use client";
 
-import { ArrowRight, CircleCheckBig, Lock } from "lucide-react";
+import { ArrowRight, CircleCheckBig, Lock, Wallet } from "lucide-react";
 import { useCockpit } from "./context";
 import { bento, ProgressBar } from "./primitives";
 import { CompactChecklist, MarksheetApostille, SLOT_GRID, StagesWorkspace } from "@/components/dms/workspace";
 import { SlideOverDrawer } from "@/components/ui/slide-over-drawer";
 import { StatusBadge, type BadgeTone } from "@/components/ui/status-badge";
-import { isStepLayout, liveSteps, stageLabel, stepItems, stepStatusLabel, stepTotals, type AdmissionStage, type Item, type NumberedStep, type StepStatus } from "@/lib/dms";
-import { cn } from "@/lib/utils";
+import { categoryLabel, isStepLayout, liveSteps, PAYMENT_CHANNELS, stageLabel, stepItems, stepStatusLabel, stepTotals, type AdmissionStage, type Item, type NumberedStep, type PaymentCategoryKey, type StepStatus } from "@/lib/dms";
+import { cn, formatDateIN } from "@/lib/utils";
+import { formatCurrency } from "@/components/ui/currency-display";
+import { categoryStatus, summarizeCategory } from "./payment-model";
 
 /**
  * Stages tab. Georgia students (031 layout georgia_v2): six compact stage sections, each a grid of numbered step
@@ -141,12 +143,16 @@ function StepDrawer({ step, total, onClose }: { step: NumberedStep | null; total
   const withApostilles = tree.some(item => item.special_kind === "name_diversion");
   const stage = step ? data.admissionStages.find(s => s.stage_number === step.stage_number) : undefined;
   // Document-heavy steps (e.g. Stage 01 · Document Collection) lay their slots out in two equal columns.
+  // 047: a payment step (e.g. Stage 02 · First Instalment) shows the logged transactions it is synced from.
+  const paymentCategories = [...new Set(tree.filter(item => !item.is_archived && !item.is_activation_payment && item.payment_category)
+    .map(item => item.payment_category as PaymentCategoryKey))];
   const grid = Boolean(root?.is_folder) && items.filter(item => item.parent_item_id === root?.id && !item.is_folder && item.status !== "not_applicable").length >= GRID_MIN_SLOTS;
   return <SlideOverDrawer open={Boolean(step && root)} onClose={onClose} width={grid ? "xl" : "lg"}
     title={step ? <span className="flex min-w-0 items-center gap-2"><span className="figure rounded-md bg-blue-50 px-1.5 py-0.5 text-[12px] font-semibold text-blue-700">{stageLabel(step.number)}</span><span className="truncate">{step.title}</span></span> : ""}
     description={step ? <>Step {stageLabel(step.number)} of {total} · Stage {stageLabel(step.stage_number)} {stage?.full_name ?? ""} · {stepStatusLabel[step.status]}{step.required_items ? ` · ${step.completed_items}/${step.required_items} complete` : ""}</> : undefined}>
     {step && root && <div className="space-y-3">
       {!data.admissionProgress.activated && <p className="rounded-xl bg-amber-50 px-3.5 py-2.5 text-[12.5px] text-amber-800 ring-1 ring-amber-200/70">Pending Activation: uploads open once the Admission Fee is verified.</p>}
+      {paymentCategories.map(key => <StepPaymentSummary key={key} categoryKey={key} />)}
       {/* 032: compact document slots so 6–8 documents fit without scrolling; progress / Retry stay inline. */}
       <ul className={grid ? SLOT_GRID : "space-y-1.5"}>
         {root.is_folder
@@ -157,4 +163,49 @@ function StepDrawer({ step, total, onClose }: { step: NumberedStep | null; total
       <p className="text-[11.5px] text-ink-3">Files are stored once and also listed in Documents. PDF, JPG, PNG or WebP · up to 15 MB each.</p>
     </div>}
   </SlideOverDrawer>;
+}
+
+const PAY_TONE: Record<"paid" | "partial" | "pending", [BadgeTone, string]> = { paid: ["emerald", "Paid"], partial: ["amber", "Partial"], pending: ["slate", "Pending"] };
+
+/**
+ * 047: the payment a step is synced from — every logged, non-rejected transaction of the category straight from the
+ * Payments ledger (the same records, never a copy), and only what is genuinely still open: the remaining balance or
+ * "nothing logged yet", each with the one action that fixes it. Proof / TT Copy files render on their slots below.
+ */
+function StepPaymentSummary({ categoryKey }: { categoryKey: PaymentCategoryKey }) {
+  const { data, actions } = useCockpit();
+  const category = data.paymentCategories.find(c => c.key === categoryKey);
+  if (!category) return null;
+  const summary = summarizeCategory(data, category);
+  const status = categoryStatus(summary);
+  const [tone, label] = PAY_TONE[status];
+  const records = data.payments.filter(p => p.category === categoryKey && p.status !== "rejected")
+    .sort((a, b) => (a.paid_at ?? a.paid_on).localeCompare(b.paid_at ?? b.paid_on));
+  const amount = (p: (typeof records)[number]) => p.amount_usd !== null && p.currency === "USD"
+    ? `${formatCurrency(p.amount_usd, "USD")}${p.amount_inr !== null ? ` · ${formatCurrency(p.amount_inr, "INR", { decimals: 2 })}` : ""}`
+    : formatCurrency(p.amount_inr ?? p.ledger_amount, "INR", { decimals: 2 });
+  return <section aria-label={`${categoryLabel(category)} payments`} className="rounded-xl bg-slate-50/80 p-3 ring-1 ring-slate-900/[0.05]">
+    <header className="flex items-center gap-2">
+      <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-white text-blue-600 ring-1 ring-slate-900/[0.05] [&_svg]:size-3.5"><Wallet /></span>
+      <p className="min-w-0 flex-1 truncate text-[13px] font-semibold text-ink">{categoryLabel(category)} · Payments</p>
+      <StatusBadge size="xs" tone={tone} label={label} className="rounded-full border-0" />
+      <button type="button" onClick={() => actions.showPayments(category.fee_code)} className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[12px] font-semibold text-blue-600 hover:bg-blue-50 [&_svg]:size-3.5">Open Payments <ArrowRight /></button>
+    </header>
+    {records.length ? <ul className="mt-2 space-y-1">
+      {records.map(p => <li key={p.id} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg bg-white px-2.5 py-1.5 text-[12px] ring-1 ring-slate-900/[0.04]">
+        <span className="figure text-[11.5px] text-ink-3">{p.payment_ref}</span>
+        <span className="figure font-semibold text-ink">{amount(p)}</span>
+        <span className="tabular text-ink-3">{formatDateIN(p.paid_at ?? p.paid_on)}</span>
+        {p.payment_channel ? <span className="text-ink-3">{PAYMENT_CHANNELS[p.payment_channel]}</span> : null}
+        <StatusBadge size="xs" tone={p.status === "confirmed" ? "emerald" : "amber"} label={p.status === "confirmed" ? "Verified" : "Awaiting verification"} className="ml-auto rounded-full border-0" />
+      </li>)}
+    </ul> : null}
+    {summary.remaining > 0 || !records.length ? <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px]">
+      <span className={cn("font-medium", records.length ? "text-amber-800" : "text-ink-2")}>
+        {records.length ? <>Remaining balance due · <span className="figure">{formatCurrency(summary.remaining, summary.currency, { decimals: 2 })}</span></> : "No payment logged yet"}
+      </span>
+      {summary.loggable > 0 || !records.length ? <button type="button" onClick={() => actions.logCategoryPayment(categoryKey)}
+        className="ml-auto inline-flex h-7 items-center gap-1 rounded-full bg-blue-600 px-2.5 text-[12px] font-semibold text-white shadow-sm hover:bg-blue-700 [&_svg]:size-3.5"><Wallet /> Log payment</button> : null}
+    </div> : null}
+  </section>;
 }

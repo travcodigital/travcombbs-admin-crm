@@ -26,6 +26,8 @@ import { openStoredFile } from "@/components/dms/file-actions";
 import { useFileDrop } from "@/components/ui/use-file-drop";
 import { relativeTime, useCockpit } from "./context";
 import { BentoCard } from "./primitives";
+import { emitCrmChange } from "@/lib/crm-sync-bus";
+import { TRAVEL_TABLES } from "@/lib/realtime-sync";
 
 /**
  * 033 · Flight Ticket / Visa OCR card. Upload (direct to private storage) → read (POST /api/ocr/extract) → saved record.
@@ -157,7 +159,8 @@ export function useTravelDoc<T extends TravelDocType>(docType: T, initial: Trave
       else toast.success(`${DOC_LABEL[docType].short} details read — please review them`, { id: startToastId });
       setScan({ phase: "done", progress: 100, file: null, target: null });
       doneTimer.current = setTimeout(() => setScan((s) => (s?.phase === "done" ? null : s)), 1600);
-      startTransition(() => router.refresh());
+      // Real-time sync: Stages / Documents / Visa / Departures refresh (debounced); direct refresh only without a listener.
+      if (!emitCrmChange({ studentId: data.student.id, tables: TRAVEL_TABLES })) startTransition(() => router.refresh());
     } catch (cause) {
       console.error("[travel-ocr] error", cause);
       if (!current()) return; // left the page / switched student / newer scan: nothing to show (logged above)
@@ -222,7 +225,7 @@ export function useTravelDoc<T extends TravelDocType>(docType: T, initial: Trave
     setConfirmRemove(false);
     setRemoving(false);
     toast.success(`${DOC_LABEL[docType].short} removed`, { description: "It is kept in the student's history. You can upload a new one now." });
-    startTransition(() => router.refresh());
+    if (!emitCrmChange({ studentId: data.student.id, tables: TRAVEL_TABLES })) startTransition(() => router.refresh());
   };
   const view = async () => {
     if (!record) return;
@@ -802,6 +805,7 @@ function EditDialog({ open, onClose, docType, record, onSaved }: {
       return;
     }
     toast.success(`${DOC_LABEL[docType].short} details saved`);
+    emitCrmChange({ studentId: record.student_id, tables: TRAVEL_TABLES, refreshed: true });
     onSaved(result.data as FlightTicket | VisaRecord);
   });
 

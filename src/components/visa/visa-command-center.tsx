@@ -16,13 +16,17 @@ import { FilterPill, type FilterOption } from "@/components/students/filter-pill
 import { MiniTrack, PHASE_STYLE, PhasePill } from "./visa-ui";
 import { VisaDetail, VisaDetailSkeleton } from "./visa-detail";
 import { VisaDocsCell } from "./visa-docs-cell";
+import { pendingVisaDocs } from "@/lib/visa-readiness";
+import { useCrmRealtime } from "@/hooks/use-crm-realtime";
+import { VISA_TABLES } from "@/lib/realtime-sync";
 
 const PAGE = 60;
 const PRIORITY: Record<VisaPhase, number> = { awaiting: 0, preparing: 1, not_started: 2, pending_activation: 3, approved: 4 };
 const ROW_GRID = "grid-cols-1 gap-y-1.5 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1.35fr)_5rem_8.5rem] md:gap-x-4";
 
 const stageKey = (s: VisaStudent) => s.derived.currentStage?.shortName ?? (s.derived.approved ? "Visa complete" : "Not started");
-const pendingDocs = (s: VisaStudent) => s.derived.pending.filter((p) => !p.payment);
+// Pending docs = the SAME per-student checklist as the X/N counter (visa-readiness.ts), never another document list.
+const pendingDocs = (s: VisaStudent) => pendingVisaDocs(s.readiness);
 const toggleSet = (set: Set<string>, value: string) => { const next = new Set(set); if (next.has(value)) next.delete(value); else next.add(value); return next; };
 
 function FlagBadge({ code }: { code: string }) {
@@ -119,6 +123,8 @@ export function VisaCommandCenter({ students, countries, universities, today, se
 }) {
   const router = useRouter();
   const [, startTransition] = useTransition();
+  // Real-time: any student's visa-document upload / replacement / removal re-reads readiness (X/N) and the journey.
+  useCrmRealtime({ tables: VISA_TABLES });
   const [q, setQ] = useState("");
   const [country, setCountry] = useState(new Set<string>());
   const [uni, setUni] = useState(new Set<string>());
@@ -139,7 +145,7 @@ export function VisaCommandCenter({ students, countries, universities, today, se
   const rows = useMemo(() => {
     const list = scope.filter((s) =>
       (!phase.size || phase.has(s.derived.phase)) && (!stage.size || stage.has(stageKey(s))) &&
-      (!docs.size || (docs.has("__any") ? pendingDocs(s).length > 0 : false) || pendingDocs(s).some((p) => docs.has(p.title))) &&
+      (!docs.size || (docs.has("__any") ? pendingDocs(s).length > 0 : false) || pendingDocs(s).some((label) => docs.has(label))) &&
       includesQuery(q, s.name, s.code, s.university, s.country, s.course, s.intake, s.derived.nextAction));
     return list.sort((a, b) => PRIORITY[a.derived.phase] - PRIORITY[b.derived.phase] || pendingDocs(b).length - pendingDocs(a).length || a.name.localeCompare(b.name));
   }, [scope, phase, stage, docs, q]);
@@ -152,7 +158,7 @@ export function VisaCommandCenter({ students, countries, universities, today, se
   const options = useMemo(() => {
     const opt = (m: Map<string, number>, label: (k: string) => string = (k) => k): FilterOption[] => [...m].map(([value, count]) => ({ value, label: label(value), count })).sort((a, b) => a.label.localeCompare(b.label));
     const countryName = new Map(countries.map((c) => [c.code, c.name]));
-    const pendingCounts = countBy((s) => pendingDocs(s).map((p) => p.title));
+    const pendingCounts = countBy((s) => pendingDocs(s));
     return {
       country: opt(countBy((s) => [s.countryCode]), (k) => countryName.get(k) ?? k),
       uni: universities.filter((u) => !country.size || country.has(u.countryCode)).map((u) => ({ value: u.id, label: u.short, count: students.filter((s) => s.universityId === u.id).length })),
@@ -187,7 +193,7 @@ export function VisaCommandCenter({ students, countries, universities, today, se
           <PhaseChips scope={scope} phases={phase} onPhase={(p) => { setPhase((prev) => toggleSet(prev, p)); setLimit(PAGE); }} />
         </div>
         <div className={cn("hidden border-b border-slate-100 bg-slate-50/70 px-4 py-1.5 text-[10.5px] font-semibold uppercase tracking-[0.07em] text-ink-4 md:grid", ROW_GRID)}>
-          <span>Student</span><span>University · Course</span><span>Journey · Current step</span><span title="Visa documents uploaded (of 9)">Visa docs</span><span className="text-right">Status</span>
+          <span>Student</span><span>University · Course</span><span>Journey · Current step</span><span title="Required visa documents uploaded, of the student's own workflow checklist">Visa docs</span><span className="text-right">Status</span>
         </div>
         {shown.length ? (
           <ul className="divide-y divide-slate-100">
@@ -211,7 +217,7 @@ export function VisaCommandCenter({ students, countries, universities, today, se
       <SlideOverDrawer open={Boolean(openId)} onClose={() => open(null)} width="lg"
         title={current ? <span className="flex items-center gap-2">Visa file <PhasePill phase={current.derived.phase} label={phaseLabel(current.derived.phase)} /></span> : "Visa file"}
         description={current ? <span className="figure">{current.code}</span> : undefined}>
-        {openId && detail && detail.student.id === openId ? <VisaDetail key={detail.student.id} data={detail} viewer={viewer} today={today} /> : openId ? <VisaDetailSkeleton /> : null}
+        {openId && detail && detail.student.id === openId ? <VisaDetail key={detail.student.id} data={detail} viewer={viewer} today={today} readiness={current?.readiness ?? null} /> : openId ? <VisaDetailSkeleton /> : null}
       </SlideOverDrawer>
     </div>
   );

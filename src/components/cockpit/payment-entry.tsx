@@ -12,7 +12,7 @@ import { Field, Input, Select, Textarea } from "@/components/ui/form";
 import { IndianDateInput, IndianDateTimeInput } from "@/components/ui/indian-date-input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { SlideOverDrawer } from "@/components/ui/slide-over-drawer";
-import { categoryChannels, categoryLabel, channelSummary, groupByKey, PAYMENT_CHANNELS, PAYMENT_FILE_ROLES, type Item, type PaymentCategory, type PaymentCategoryKey, type PaymentChannel, type PaymentFileRole, type PaymentGroupKey } from "@/lib/dms";
+import { categoryChannels, categoryLabel, channelSummary, groupByKey, PAYMENT_CHANNELS, PAYMENT_FILE_ROLES, paymentFileItem, type Item, type PaymentCategory, type PaymentCategoryKey, type PaymentChannel, type PaymentFileRole, type PaymentGroupKey } from "@/lib/dms";
 import { ACCEPT_ATTR, validateFile } from "@/lib/uploads";
 import type { PaymentMethod } from "@/types/database";
 import { cn } from "@/lib/utils";
@@ -22,6 +22,8 @@ import { categoryByKey, categoryStatus, istInputToIso, istLocalInput, summarizeC
 import { ForexCalcButton } from "@/components/forex/in-place-forex-modal";
 import { DROP_ACTIVE, useFileDrop } from "@/components/ui/use-file-drop";
 import { MoneyInput, RemainingBreakdown, UsdInrRow, type BreakdownRow } from "./payment-fields";
+import { emitCrmChange } from "@/lib/crm-sync-bus";
+import { PAYMENT_TABLES } from "@/lib/realtime-sync";
 
 const money = (value: string) => /^\d+(?:\.\d{1,2})?$/.test(value.trim());
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -72,17 +74,20 @@ function FileSlot({ role, file, onChange, required }: { role: PaymentFileRole; f
   );
 }
 
-function receiptItem(items: Item[], key: PaymentCategoryKey) {
-  return items.find((i) => i.payment_category === key && !i.is_archived && !i.is_folder) ?? null;
-}
-
-/** Saves the attached files against the new payment. Returns how many failed (payment itself is already saved). */
-async function uploadPaymentFiles(item: Item | null, paymentId: string, files: [PaymentFileRole, File | null][]) {
+/**
+ * Saves the attached files against the new payment, each on its canonical checklist slot (047: Georgia Stage 02
+ * Payment Proof / TT Copy have their own; otherwise the category's receipt item). Returns how many failed (the payment
+ * itself is already saved).
+ */
+async function uploadPaymentFiles(items: Item[], key: PaymentCategoryKey, paymentId: string, files: [PaymentFileRole, File | null][]) {
   const queue = files.filter((f): f is [PaymentFileRole, File] => f[1] !== null);
   if (!queue.length) return 0;
-  if (!item) { toast.error("No receipt checklist item for this category; attach files from the payment record."); return queue.length; }
   let failed = 0;
-  for (const [role, file] of queue) if (await sendFile(item, file, "original", null, paymentId, role)) failed++;
+  for (const [role, file] of queue) {
+    const item = paymentFileItem(items, key, role);
+    if (!item) { toast.error("No checklist item for this payment file; attach it from the payment record."); failed++; continue; }
+    if (await sendFile(item, file, "original", null, paymentId, role)) failed++;
+  }
   return failed;
 }
 
@@ -172,11 +177,12 @@ export function AdmissionPaymentDrawer({ open, onClose }: { open: boolean; onClo
       const res = await recordAdmissionPaymentAction({ studentId: data.student.id, paymentType: type, discountInr: disc, amountInr: round2(received),
         paidAt: istInputToIso(paidAt), method, reference: reference.trim() || null, remarks: remarks.trim() || null });
       if (!res.ok) return void setError(res.error.message);
-      const failed = await uploadPaymentFiles(receiptItem(data.dmsItems, "admission_fee"), res.data.paymentId, [["swift_receipt", swift], ["payment_proof", proof]]);
+      const failed = await uploadPaymentFiles(data.dmsItems, "admission_fee", res.data.paymentId, [["swift_receipt", swift], ["payment_proof", proof]]);
       toast.success("Admission Fee payment verified", {
         description: `${formatCurrency(received, "INR")} · invoice generated${after > 0 ? ` · ${formatCurrency(after, "INR")} outstanding` : ""}${failed ? " · retry failed uploads from the payment record" : ""}`,
       });
-      router.refresh();
+      // The action already refreshed this tab; attached files announced themselves. Other tabs / pages sync via the bus.
+      if (!emitCrmChange({ studentId: data.student.id, tables: PAYMENT_TABLES, refreshed: true })) router.refresh();
       onClose();
     });
   };
@@ -361,12 +367,13 @@ export function CategoryPaymentDrawer({ categoryKey, onClose }: { categoryKey: E
         channel, mode: wsfx ? mode.trim() : null, autoConfirm: true,
       });
       if (!res.ok) return void setError(res.error.message);
-      const failed = await uploadPaymentFiles(receiptItem(data.dmsItems, categoryKey), res.data.paymentId,
+      const failed = await uploadPaymentFiles(data.dmsItems, categoryKey, res.data.paymentId,
         wsfx ? [["payment_proof", proof], ["tt_copy", tt]] : [["payment_proof", proof]]);
       toast.success(`${category.display_name} verified`, {
         description: `${inrFee ? formatCurrency(inr, "INR", { decimals: 2 }) : `${formatCurrency(value, "USD")} · ${formatCurrency(inr, "INR", { decimals: 2 })}`} via ${PAYMENT_CHANNELS[channel]}${failed ? " · retry failed uploads from the payment record" : ""}`,
       });
-      router.refresh();
+      // The action already refreshed this tab; attached files announced themselves. Other tabs / pages sync via the bus.
+      if (!emitCrmChange({ studentId: data.student.id, tables: PAYMENT_TABLES, refreshed: true })) router.refresh();
       onClose();
     });
   };
@@ -590,13 +597,14 @@ export function GroupPaymentDrawer({ group, preselect, onClose }: { group: Payme
       // The shared Payment Proof / TT Copy is linked to every component record it covers.
       let failed = 0;
       for (const [i, p] of parts.entries()) {
-        failed += await uploadPaymentFiles(receiptItem(data.dmsItems, p.s.category.key), res.data.paymentIds[i], wsfx ? [["payment_proof", proof], ["tt_copy", tt]] : [["payment_proof", proof]]);
+        failed += await uploadPaymentFiles(data.dmsItems, p.s.category.key, res.data.paymentIds[i], wsfx ? [["payment_proof", proof], ["tt_copy", tt]] : [["payment_proof", proof]]);
       }
       const usdTotal = parts.reduce((n, p) => n + cents(p.usd ?? 0), 0) / 100;
       toast.success(`${plan.label} · ${parts.length} component${parts.length > 1 ? "s" : ""} verified`, {
         description: `${parts.map((p) => categoryLabel(p.s.category)).join(" · ")}${usdTotal ? ` · ${formatCurrency(usdTotal, "USD")}` : ""} · ${formatCurrency(combinedInr, "INR", { decimals: 2 })}${failed ? " · retry failed uploads from History" : ""}`,
       });
-      router.refresh();
+      // The action already refreshed this tab; attached files announced themselves. Other tabs / pages sync via the bus.
+      if (!emitCrmChange({ studentId: data.student.id, tables: PAYMENT_TABLES, refreshed: true })) router.refresh();
       onClose();
     });
   };

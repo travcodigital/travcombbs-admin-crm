@@ -27,10 +27,15 @@ import { PaymentsTab } from "./tab-payments";
 import { PaymentLogPanel } from "./payment-log-panel";
 import { AdmissionPaymentDrawer, CategoryPaymentDrawer, GroupPaymentDrawer } from "./payment-entry";
 import { cn } from "@/lib/utils";
+import { useCrmRealtime } from "@/hooks/use-crm-realtime";
+import { STUDENT_PROFILE_TABLES } from "@/lib/realtime-sync";
 import { groupOf, indexSteps, isStepLayout, nextStep, type PaymentCategoryKey, type PaymentGroupKey, type PaymentRecord } from "@/lib/dms";
 
 export function StudentCockpit({ data, viewer, initialTab }: { data: CockpitData; viewer: { id: string; role: AppRole }; initialTab: CockpitTab }) {
   const [tab, setTab] = useState<CockpitTab>(initialTab);
+  // Real-time sync, scoped to this student: uploads, replacements, N/A toggles and payments made anywhere (this tab,
+  // another tab, another user) refresh every tab of this profile — Stages, Payments, Documents, Overview, Activity.
+  useCrmRealtime({ studentId: data.student.id, tables: STUDENT_PROFILE_TABLES });
   const [stageSelection, setStageSelection] = useState<number | null>(null);
   const [openStepId, setOpenStepId] = useState<string | null>(null);
   // 031/032: step layouts (Georgia, Russia) never lock stages, so the current stage holds the next incomplete step.

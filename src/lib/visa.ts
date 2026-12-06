@@ -3,10 +3,10 @@ import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { dayKey } from "@/lib/utils";
 import { loadOnboardingOptions } from "@/lib/students";
-import type { AdmissionStage, DmsStep, Item } from "@/lib/dms";
+import type { AdmissionStage, DmsStep, Item, VisaRequirement } from "@/lib/dms";
 import type { VisaRecord } from "@/lib/travel-docs";
 import { deriveVisa, summarizeVisaRecord, type VisaStudent } from "@/lib/visa-model";
-import { resolveVisaReadiness, VISA_READINESS_CODES, type ReadinessFile, type ReadinessItem } from "@/lib/visa-readiness";
+import { resolveVisaReadiness, type ReadinessFile, type ReadinessItem } from "@/lib/visa-readiness";
 
 export type VisaBoard = {
   error: string | null;
@@ -70,15 +70,25 @@ export async function loadVisaBoard(): Promise<VisaBoard> {
     }
   }
 
-  // Visa readiness (9 documents): the items carrying those template codes in ANY stage (incl. archived, so an excluded
-  // document reads as "not in this workflow"), and their current files. Matched by code, never by id or title.
-  const templatesRes = await supabase.from("dms_item_templates").select("id, code").in("code", VISA_READINESS_CODES);
-  if (templatesRes.error) return empty(templatesRes.error.message);
-  const templateCodes = Object.fromEntries((templatesRes.data ?? []).map((t) => [t.id, t.code]));
-  const templateIds = Object.keys(templateCodes);
-  const codeFilter = [templateIds.length ? `template_item_id.in.(${templateIds.join(",")})` : null, `step_code.in.(${VISA_READINESS_CODES.join(",")})`].filter(Boolean).join(",");
-  const readinessItems: ReadinessItem[] = [];
+  // Visa readiness (047): each student's required documents come from their own workflow template
+  // (v_student_visa_requirements); the items carrying those template codes in ANY stage (incl. archived, so an excluded
+  // document reads as "not in this workflow") and their current files say which are uploaded. Matched by code only.
+  const requirements: VisaRequirement[] = [];
   for (const part of chunks(ids, CHUNK)) {
+    for (let from = 0; ; from += pageSize) {
+      const { data, error } = await supabase.from("v_student_visa_requirements").select("*").in("student_id", part)
+        .order("student_id").order("readiness_order").range(from, from + pageSize - 1);
+      if (error) return empty(error.message);
+      requirements.push(...(data ?? []));
+      if ((data?.length ?? 0) < pageSize) break;
+    }
+  }
+  const templateCodes = Object.fromEntries(requirements.map((r) => [r.template_item_id, r.code]));
+  const templateIds = Object.keys(templateCodes);
+  const codes = [...new Set(requirements.map((r) => r.code).filter((c): c is string => Boolean(c)))];
+  const codeFilter = [templateIds.length ? `template_item_id.in.(${templateIds.join(",")})` : null, codes.length ? `step_code.in.(${codes.join(",")})` : null].filter(Boolean).join(",");
+  const readinessItems: ReadinessItem[] = [];
+  for (const part of codeFilter ? chunks(ids, CHUNK) : []) {
     for (let from = 0; ; from += pageSize) {
       const { data, error } = await supabase.from("student_dms_items").select("id, student_id, template_item_id, step_code, is_archived, is_folder, status")
         .in("student_id", part).or(codeFilter).order("id").range(from, from + pageSize - 1);
@@ -90,7 +100,7 @@ export async function loadVisaBoard(): Promise<VisaBoard> {
   const readinessFiles: ReadinessFile[] = [];
   for (const part of chunks(readinessItems.map((i) => i.id), 150)) {
     for (let from = 0; ; from += pageSize) {
-      const { data, error } = await supabase.from("student_dms_files").select("id, dms_item_id, is_current, file_size, payment_id")
+      const { data, error } = await supabase.from("student_dms_files").select("id, dms_item_id, is_current, file_size, payment_id, file_kind")
         .in("dms_item_id", part).eq("is_current", true).order("id").range(from, from + pageSize - 1);
       if (error) return empty(error.message);
       readinessFiles.push(...((data ?? []) as ReadinessFile[]));
@@ -104,7 +114,7 @@ export async function loadVisaBoard(): Promise<VisaBoard> {
     return map;
   };
   const stagesBy = group(stages), stepsBy = group(steps), itemsBy = group(items);
-  const readinessItemsBy = group(readinessItems);
+  const readinessItemsBy = group(readinessItems), requirementsBy = group(requirements);
   const filesByItem = new Map<string, ReadinessFile[]>();
   for (const f of readinessFiles) filesByItem.set(f.dms_item_id, [...(filesByItem.get(f.dms_item_id) ?? []), f]);
   const recordBy = new Map(visaRecords.map((r) => [r.student_id, r]));
@@ -125,7 +135,7 @@ export async function loadVisaBoard(): Promise<VisaBoard> {
       visa: summarizeVisaRecord(record, today),
       readiness: (() => {
         const mine = readinessItemsBy.get(r.id) ?? [];
-        return resolveVisaReadiness({ items: mine, files: mine.flatMap((i) => filesByItem.get(i.id) ?? []), templateCodes });
+        return resolveVisaReadiness({ requirements: requirementsBy.get(r.id) ?? [], items: mine, files: mine.flatMap((i) => filesByItem.get(i.id) ?? []), templateCodes });
       })(),
     });
   }
