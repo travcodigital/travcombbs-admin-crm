@@ -12,6 +12,10 @@ import { Button } from "@/components/ui/button";
 import { Field, Input, Textarea } from "@/components/ui/form";
 import { IndianDateInput } from "@/components/ui/indian-date-input";
 import { cn, formatDateIN, formatDateTime } from "@/lib/utils";
+import { ParentOcrReviewDrawer, SensitiveInput, type ParentSlotKey } from "@/components/dms/parent-ocr-review-drawer";
+import {
+  PARENT_PROVENANCE_LABEL, SENSITIVE_FIELD_TYPE, parentDocTitle, type ParentFieldValue, type ParentRole,
+} from "@/lib/parent-ocr-model";
 import { useCockpit } from "./context";
 
 type Draft = Record<PersonDetailKey, string>;
@@ -51,6 +55,9 @@ function checkDraft(d: Draft): Partial<Record<PersonDetailKey, string>> {
  * 044 · Settings → Affidavit Generator → Saved Person Details: the Student's, Mother's and Father's details exactly as
  * printed on their documents. Every affidavit pre-fills from them first, then from the CRM profile (shown as the hint
  * under a blank field). Drafts are kept per person while switching tabs; Save Details writes only the active person.
+ * 049: in the Mother / Father tabs a detail read from that parent's Aadhaar / PAN / own Passport (verified, or an
+ * unreviewed high-confidence read) is shown read-only with its provenance — it takes priority over the saved value — and
+ * is corrected through the document's Review drawer. Identity numbers are masked until revealed.
  */
 export function PersonDetails() {
   const { data, staffName } = useCockpit();
@@ -72,6 +79,15 @@ export function PersonDetails() {
   const [errors, setErrors] = useState<Partial<Record<PersonDetailKey, string>>>({});
   const [justSaved, setJustSaved] = useState<PersonRole | null>(null);
   const [pending, start] = useTransition();
+  const [review, setReview] = useState<ParentSlotKey | null>(null);
+  const parentIdentity = data.parentIdentity;
+  /** 049: the document value in force for a parent's detail (null = none; the saved / CRM value applies). */
+  const documentValue = (key: PersonDetailKey): ParentFieldValue | null => {
+    if (active === "student" || !parentIdentity.available) return null;
+    const r = parentIdentity.resolved[active as ParentRole].details[key];
+    return r && (r.source === "ocr_verified" || r.source === "ocr_extracted") && r.value ? r : null;
+  };
+  const ownPassportName = active !== "student" && parentIdentity.available ? parentIdentity.resolved[active as ParentRole].own.passport_holder_name : null;
 
   const draft = drafts[active] ?? saved(active);
   const dirty = (role: PersonRole) => !!drafts[role] && !same(drafts[role]!, saved(role));
@@ -140,21 +156,44 @@ export function PersonDetails() {
             <section key={section.key} aria-label={section.title}>
               <h4 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-4">{section.title}</h4>
               <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+                {section.key === "passport" && ownPassportName?.value ? (
+                  <Field label={`${PERSON_ROLES.find((r) => r.key === active)!.label}’s Name as per own Passport`} htmlFor={`pd-${active}-own-passport-name`}
+                    aside={<ProvenanceCue source={ownPassportName.source} />}
+                    hint={<>From {parentDocTitle(active as ParentRole, "passport")} · not the name on the student’s passport · <ReviewLink onClick={() => setReview({ role: active as ParentRole, doc: "passport" })} /></>}>
+                    <Input id={`pd-${active}-own-passport-name`} value={ownPassportName.value} readOnly className="cursor-default bg-slate-50 text-ink-2" />
+                  </Field>
+                ) : null}
                 {details.map((d) => {
                   const id = `pd-${active}-${d.key}`;
                   const label = d.label(active);
+                  const sensitive = SENSITIVE_FIELD_TYPE[d.key];
+                  const fromDoc = documentValue(d.key);
+                  if (fromDoc?.document) {
+                    const slot = { role: active as ParentRole, doc: fromDoc.document };
+                    const savedValue = clean(saved(active)[d.key]);
+                    return (
+                      <Field key={id} label={label} htmlFor={id} aside={<ProvenanceCue source={fromDoc.source} />}
+                        hint={<>From {parentDocTitle(slot.role, slot.doc)}{savedValue && savedValue !== fromDoc.value ? " · used instead of the saved value" : ""} · <ReviewLink onClick={() => setReview(slot)} /></>}>
+                        {sensitive ? <SensitiveInput id={id} type={sensitive} value={fromDoc.value!} readOnly />
+                          : <Input id={id} value={d.type === "date" ? formatDateIN(fromDoc.value) : fromDoc.value!} readOnly className="cursor-default bg-slate-50 text-ink-2" />}
+                      </Field>
+                    );
+                  }
+                  const manual = active !== "student" && clean(draft[d.key]) !== "" && clean(draft[d.key]) === clean(saved(active)[d.key]);
                   return (
                     <Field key={id} label={label} htmlFor={id} error={errors[d.key]} hint={crmHint(d.key, d.type)}
+                      aside={manual ? <ProvenanceCue source="manual" /> : null}
                       className={d.type === "textarea" ? "sm:col-span-2" : undefined}>
                       {d.type === "date" ? (
                         <IndianDateInput id={id} value={draft[d.key]} onChange={(v) => setField(d.key, v)} invalid={!!errors[d.key]} aria-label={label} />
                       ) : d.type === "textarea" ? (
                         <Textarea id={id} value={draft[d.key]} rows={2} maxLength={d.maxLength} className="min-h-16" aria-invalid={errors[d.key] ? true : undefined}
                           onChange={(e) => setField(d.key, e.target.value)} />
+                      ) : sensitive ? (
+                        <SensitiveInput id={id} type={sensitive} value={draft[d.key]} placeholder={d.placeholder} invalid={!!errors[d.key]}
+                          onChange={(v) => setField(d.key, v)} />
                       ) : (
                         <Input id={id} value={draft[d.key]} maxLength={d.maxLength} autoComplete="off" spellCheck={false} placeholder={d.placeholder}
-                          inputMode={d.key === "aadhaar_number" ? "numeric" : undefined}
-                          className={["aadhaar_number", "pan_number", "passport_number"].includes(d.key) ? "figure" : undefined}
                           aria-invalid={errors[d.key] ? true : undefined} onChange={(e) => setField(d.key, e.target.value)} />
                       )}
                     </Field>
@@ -177,6 +216,17 @@ export function PersonDetails() {
           {pending ? <LoaderCircle className="animate-spin" /> : <Save />} {pending ? "Saving…" : "Save Details"}
         </Button>
       </div>
+      <ParentOcrReviewDrawer slot={review} onClose={() => setReview(null)} />
     </div>
   );
+}
+
+const CUE_TONE: Record<string, string> = { ocr_verified: "text-emerald-700", ocr_extracted: "text-sky-700", manual: "text-ink-3", crm: "text-ink-3" };
+/** Subtle provenance cue (≡ the Affidavit Generator review card). */
+function ProvenanceCue({ source }: { source: ParentFieldValue["source"] }) {
+  const label = PARENT_PROVENANCE_LABEL[source];
+  return label ? <span className={cn("text-[11px] font-medium", CUE_TONE[source])}>{label}</span> : null;
+}
+function ReviewLink({ onClick }: { onClick: () => void }) {
+  return <button type="button" onClick={onClick} className="font-medium text-blue-600 hover:text-blue-700 hover:underline">Review</button>;
 }

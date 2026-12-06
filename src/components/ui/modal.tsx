@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useId, useRef, useSyncExternalStore, type Re
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { pushOverlay } from "./overlay-stack";
 
 const noop = () => () => {};
 
@@ -43,11 +44,12 @@ export function Modal({
   useEffect(() => {
     if (!open) return;
     const prev = document.activeElement as HTMLElement | null;
+    const layer = pushOverlay();
     const { overflow } = document.body.style;
     document.body.style.overflow = "hidden";
     const t = setTimeout(() => (ref.current?.querySelector<HTMLElement>("textarea,input,button:not([data-close])") ?? ref.current)?.focus(), 10);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && layer.isTop()) {
         e.stopPropagation();
         requestClose();
       }
@@ -55,6 +57,7 @@ export function Modal({
     document.addEventListener("keydown", onKey);
     return () => {
       clearTimeout(t);
+      layer.pop();
       document.removeEventListener("keydown", onKey);
       document.body.style.overflow = overflow;
       prev?.focus?.();

@@ -356,3 +356,118 @@ export function maskSensitiveId(value: string | null | undefined, type: Sensitiv
   const masked = "X".repeat(v.length - show) + v.slice(-show);
   return type === "aadhaar" && v.length === 12 ? `${masked.slice(0, 4)} ${masked.slice(4, 8)} ${masked.slice(8)}` : masked;
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Review UI helpers (Document Collection chip, review drawer, Settings provenance). Pure; never log values.
+// ---------------------------------------------------------------------------------------------------------------
+/** The identity number each document carries (masked everywhere except while it is being edited). */
+export const PARENT_DOC_ID_FIELD: Record<ParentDocType, "aadhaar_number" | "pan_number" | "passport_number"> = {
+  aadhaar: "aadhaar_number", pan: "pan_number", passport: "passport_number",
+};
+/** Document fields / Saved Person Details keys that hold an identity number → how to mask them. */
+export const SENSITIVE_FIELD_TYPE: Partial<Record<string, SensitiveIdType>> = {
+  aadhaar_number: "aadhaar", pan_number: "pan", passport_number: "passport",
+};
+export const PARENT_DATE_FIELDS: ReadonlySet<string> = new Set(["dob", "passport_issue_date", "passport_expiry_date"]);
+export const PARENT_LONG_FIELDS: ReadonlySet<string> = new Set(["address", "passport_address"]);
+/** Review-drawer labels (the parent's OWN passport name is never "Name as per Student's Passport"). */
+export const PARENT_REVIEW_LABEL: Record<ParentDocFieldKey, string> = {
+  ...PARENT_FIELD_LABEL,
+  aadhaar_name: "Full Name", pan_name: "Full Name", passport_holder_name: "Passport Holder Name",
+  passport_authority: "Issuing Authority / Place of Issue", passport_address: "Residential Address",
+  passport_issue_date: "Date of Issue", passport_expiry_date: "Date of Expiry",
+};
+
+/** Provenance cue text (≡ the Affidavit Generator review card). Empty = no cue. */
+export const PARENT_PROVENANCE_LABEL: Record<ParentProvenance, string> = {
+  ocr_verified: "Verified document", ocr_extracted: "Read from document · unreviewed", manual: "Manual", crm: "From profile", empty: "",
+};
+
+export type ParentSlotRows = { latest: ParentDocExtraction | null; verified: ParentDocExtraction | null };
+/** The latest upload's read and the verified record in force for one person × document. */
+export function parentSlot(rows: readonly ParentDocExtraction[], role: ParentRole, doc: ParentDocType): ParentSlotRows {
+  const slot = rows.filter((r) => r.person_role === role && r.document_type === doc);
+  return { latest: slot.find((r) => r.is_latest) ?? null, verified: slot.find((r) => r.is_active_verified) ?? null };
+}
+
+export type ParentChipState = "none" | "pending" | "extracted" | "needs_review" | "verified" | "failed";
+export type ParentOcrChip = {
+  state: ParentChipState;
+  label: string;
+  tone: "slate" | "emerald" | "amber" | "blue";
+  /** Review button text (null = nothing to review yet). */
+  review: "Review" | "Review changes" | "Enter details" | null;
+  /** Offer Retry OCR (failed read) / Read details (a file uploaded before any read). */
+  retry: "Retry OCR" | "Read details" | null;
+  /** A newer upload has an unreviewed read while an older verified record is still in force. */
+  replaced: boolean;
+};
+
+/** Document Collection status chip of one slot (≡ the drawer header). */
+export function parentOcrChip({ latest, verified }: ParentSlotRows, hasFile = true): ParentOcrChip {
+  const replaced = !!latest && !!verified && verified.id !== latest.id;
+  if (!latest) {
+    if (verified) return { state: "verified", label: "Verified", tone: "emerald", review: "Review", retry: null, replaced: false };
+    return { state: "none", label: "", tone: "slate", review: null, retry: hasFile ? "Read details" : null, replaced: false };
+  }
+  switch (latest.status) {
+    case "pending": return { state: "pending", label: "Extracting…", tone: "slate", review: null, retry: null, replaced };
+    case "failed": return { state: "failed", label: "OCR unavailable", tone: "slate", review: "Enter details", retry: "Retry OCR", replaced };
+    case "verified": return { state: "verified", label: "Verified", tone: "emerald", review: "Review", retry: null, replaced: false };
+    case "needs_review": return { state: "needs_review", label: "Needs review", tone: "amber", review: replaced ? "Review changes" : "Review", retry: null, replaced };
+    case "extracted": return { state: "extracted", label: "Extracted", tone: "blue", review: replaced ? "Review changes" : "Review", retry: null, replaced };
+  }
+}
+
+/** The masked identity number shown beside the chip (never the full value). Empty when there is none. */
+export function parentInlineId(rows: ParentSlotRows, doc: ParentDocType): string {
+  const field = PARENT_DOC_ID_FIELD[doc];
+  const { latest, verified } = rows;
+  const value = latest?.status === "verified" ? latest.verified_fields?.[field]
+    : latest && (latest.status === "extracted" || latest.status === "needs_review") ? latest.extracted_fields?.[field]
+      : verified?.verified_fields?.[field];
+  return maskSensitiveId(value ?? "", doc);
+}
+
+/** Initial drawer values of the latest read: its verified values once verified, else what was read (blank = not read). */
+export function parentReviewDraft(doc: ParentDocType, latest: ParentDocExtraction | null): Record<string, string> {
+  const source = latest?.status === "verified" ? latest.verified_fields ?? {} : latest?.status === "failed" ? {} : latest?.extracted_fields ?? {};
+  return Object.fromEntries((PARENT_DOC_FIELDS[doc] as readonly string[]).map((k) => [k, text(source[k]) ?? ""]));
+}
+
+/** Quiet per-field cue of an unreviewed read: "Check this field" (medium / low confidence) or "Not detected". */
+export function parentFieldCue(latest: ParentDocExtraction | null, field: string): "Check this field" | "Not detected" | null {
+  if (!latest || latest.status === "verified" || latest.status === "pending" || latest.status === "failed") return null;
+  if (latest.low_confidence_fields?.includes(field)) return text(latest.extracted_fields?.[field]) ? "Check this field" : "Not detected";
+  if (latest.missing_fields?.includes(field)) return "Not detected";
+  return null;
+}
+
+/** Client checks matching fn_parent_ocr_clean / verify_parent_doc_extraction (the database stays the authority). */
+export function checkParentReview(doc: ParentDocType, draft: Record<string, string>, today: string) {
+  const errors: Record<string, string> = {};
+  const keys = PARENT_DOC_FIELDS[doc] as readonly ParentDocFieldKey[];
+  for (const k of keys) {
+    const v = (draft[k] ?? "").replace(/\s+/g, " ").trim();
+    if (!v) continue;
+    const max = PARENT_LONG_FIELDS.has(k) ? 400 : k === "nationality" ? 60 : 120;
+    if (/[{}<>]/.test(v)) errors[k] = "Remove { } < > characters.";
+    else if (!PARENT_DATE_FIELDS.has(k) && v.length > max) errors[k] = `At most ${max} characters.`;
+    else if (k === "aadhaar_number" && !/^\d{12}$/.test(v.replace(/[\s-]/g, ""))) errors[k] = "12 digits.";
+    else if (k === "pan_number" && !/^[A-Z]{5}\d{4}[A-Z]$/.test(v.replace(/\s/g, "").toUpperCase())) errors[k] = "Format ABCDE1234F.";
+    else if (k === "passport_number" && !/^[A-Z0-9]{5,20}$/.test(v.replace(/\s/g, "").toUpperCase())) errors[k] = "Letters and digits only (5–20).";
+    else if (PARENT_DATE_FIELDS.has(k) && !realDay(v)) errors[k] = "Enter a valid date.";
+    else if (k === "dob" && v > today) errors[k] = "Cannot be in the future.";
+  }
+  const issue = draft.passport_issue_date, expiry = draft.passport_expiry_date;
+  if (doc === "passport" && issue && expiry && !errors.passport_issue_date && !errors.passport_expiry_date && expiry <= issue) {
+    errors.passport_expiry_date = "Must be after the Date of Issue.";
+  }
+  const empty = keys.every((k) => !(draft[k] ?? "").trim());
+  return { errors, empty, valid: !empty && Object.keys(errors).length === 0 };
+}
+
+/** Drawer values → saveVerifiedParentOcr payload: every field of the document, blank = null. */
+export function parentVerifiedPayload(doc: ParentDocType, draft: Record<string, string>): Record<string, string | null> {
+  return Object.fromEntries((PARENT_DOC_FIELDS[doc] as readonly string[]).map((k) => [k, text(draft[k])]));
+}

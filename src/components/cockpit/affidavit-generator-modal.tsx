@@ -289,8 +289,11 @@ function AffidavitFieldInput({ field, value, error, onChange, onBlur }: {
 }) {
   const id = `aff-${field.key}`;
   const prefilled = field.source !== "manual";
+  // 049: an unreviewed document read is marked apart from verified / saved values; any edit applies to this affidavit only.
   const aside = prefilled && value === field.value
-    ? <span className="text-[11px] font-medium text-emerald-700">{AFFIDAVIT_SOURCE_LABEL[field.source as Exclude<typeof field.source, "manual">] ?? "From profile"}</span>
+    ? <span className={cn("text-[11px] font-medium", field.source === "ocr_extracted" ? "text-sky-700" : "text-emerald-700")}
+        title={field.source === "ocr_extracted" ? "Read from the parent’s document and not reviewed yet — verify it in Stage 01 · Document Collection" : undefined}>
+        {AFFIDAVIT_SOURCE_LABEL[field.source as Exclude<typeof field.source, "manual">] ?? "From profile"}</span>
     : prefilled ? <span className="text-[11px] font-medium text-amber-700">Edited</span> : null;
   let hint: ReactNode = field.help;
   if (field.format === "aadhaar") {

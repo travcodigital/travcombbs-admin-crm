@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useId, useRef, useSyncExternalStore, type Re
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { pushOverlay } from "./overlay-stack";
 
 const noopSubscribe = () => () => {};
 /** true only after hydration — avoids SSR/CSR mismatch for the portal. */
@@ -53,6 +54,7 @@ export function SlideOverDrawer({
   useEffect(() => {
     if (!open) return;
     const previouslyFocused = document.activeElement as HTMLElement | null;
+    const layer = pushOverlay();
     const { overflow } = document.body.style;
     document.body.style.overflow = "hidden";
     const t = setTimeout(() => {
@@ -61,6 +63,8 @@ export function SlideOverDrawer({
     }, 10);
 
     function onKey(e: KeyboardEvent) {
+      // A drawer / dialog opened from inside this one handles its own keys.
+      if (!layer.isTop()) return;
       if (e.key === "Escape") {
         e.stopPropagation();
         requestClose();
@@ -82,6 +86,7 @@ export function SlideOverDrawer({
     document.addEventListener("keydown", onKey);
     return () => {
       clearTimeout(t);
+      layer.pop();
       document.removeEventListener("keydown", onKey);
       document.body.style.overflow = overflow;
       previouslyFocused?.focus?.();

@@ -27,6 +27,8 @@ import { DROP_ACTIVE, useFileDrop, type FileDropHandlers } from "@/components/ui
 import { dmsFileDownloadName } from "@/lib/dms-download-name";
 import { emitCrmChange, hasCrmListener } from "@/lib/crm-sync-bus";
 import { DOCUMENT_TABLES } from "@/lib/realtime-sync";
+import { PARENT_DOC_LABEL, PARENT_DOC_TYPES, PARENT_ROLE_LABEL, PARENT_ROLES } from "@/lib/parent-ocr-model";
+import { ParentOcrStatusLine, parentSlotOf } from "./parent-ocr-review-drawer";
 
 // ---------------------------------------------------------------- shared look (matches Overview)
 const softBtn = "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full bg-slate-50 px-3 text-[12.5px] font-medium text-ink-2 ring-1 ring-slate-900/[0.05] transition-colors duration-150 hover:bg-slate-100 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:size-3.5";
@@ -389,6 +391,7 @@ export function OperationalRow({ item, view, onRemove }: { item: Item; view: Vie
     </>}
     details={<>
       <UploadQueue itemId={item.id} className="px-4 pb-2.5 pl-[60px]" />
+      <ParentOcrStatusLine item={item} files={files} className="px-4 pb-2.5 pl-[60px]" />
       {expanded && <fieldset disabled={busy || readOnly} className="mx-4 mb-3 ml-[60px] space-y-3 rounded-xl bg-slate-50/80 p-4 text-[12px]">
         <label className="block"><span className="micro-label">Remarks</span><Textarea className="mt-1 min-h-16 bg-white text-[13px]" value={notes} onChange={event => setNotes(event.target.value)} maxLength={10000} /></label>
         {!readOnly && notes !== (item.remarks ?? "") && <button type="button" className={softBtn} onClick={() => save({ remarks: notes || null })}>Save remarks</button>}
@@ -625,7 +628,7 @@ const compactUpload = "inline-flex h-7 shrink-0 cursor-pointer items-center gap-
  * links with Replace (a new version; earlier versions stay in Documents). Upload progress, the error and Retry
  * render inline from the shared UploadProvider. Drop files anywhere on the row.
  */
-function DocumentSlot({ item }: { item: Item }) {
+function DocumentSlot({ item, label }: { item: Item; /** Shorter title inside a labelled group (049: "Aadhaar Card" under Mother). */ label?: string }) {
   const uploads = useUploads();
   const files = useItemFiles(item.id).filter(file => file.file_kind === "original" && file.is_current);
   const uploading = uploads.tasks.some(task => task.itemId === item.id && (task.status === "uploading" || task.status === "registering"));
@@ -636,7 +639,7 @@ function DocumentSlot({ item }: { item: Item }) {
   return <li className={cn(slotCls, "min-w-0 transition-colors duration-150", drop.active && DROP_ACTIVE)} {...drop.handlers}>
     <div className="flex min-w-0 items-center gap-2">
       <p className={cn("min-w-0 flex-1 truncate text-[13px] font-medium", item.status === "not_applicable" ? "text-ink-3" : "text-ink")} title={item.title}>
-        {item.title}
+        {label ?? item.title}
         {item.is_optional && !item.person ? <span className="ml-1.5 text-[11.5px] font-normal text-ink-4">Optional</span> : null}
         {item.condition_rule !== "none" ? <span className="ml-1.5 text-[11.5px] font-normal text-ink-4">{conditions[item.condition_rule]}</span> : null}
       </p>
@@ -650,6 +653,7 @@ function DocumentSlot({ item }: { item: Item }) {
     {files.length > 0 && <ul className="mt-1.5 space-y-1">
       {files.map(file => <SlotFile key={file.id} file={file} onReplace={canUpload ? next => upload([next], file.id) : undefined} />)}
     </ul>}
+    <ParentOcrStatusLine item={item} files={files} className="mt-1.5" />
     <UploadQueue itemId={item.id} className="mt-2" />
   </li>;
 }
@@ -695,7 +699,10 @@ export function CompactChecklist({ items, parent = null, grid = false }: { items
   grid?: boolean }) {
   const { data } = useCockpit();
   const view: ViewOpts = { showTag: false };
-  const sorted = items.filter(item => item.parent_item_id === parent).sort(taskOrder);
+  const all = items.filter(item => item.parent_item_id === parent).sort(taskOrder);
+  // 049: the Mother / Father identity documents render together under person sub-labels (found by tag, never by code).
+  const parentDocs = all.filter(item => !item.is_folder && item.status !== "not_applicable" && parentSlotOf(item));
+  const sorted = all.filter(item => !parentDocs.includes(item));
   const rows = grid ? pairDocumentSlots(sorted) : sorted;
   const wide = grid ? FULL_ROW : null;
   const hidden = rows.filter(item => !item.is_folder && item.status === "not_applicable"
@@ -718,6 +725,7 @@ export function CompactChecklist({ items, parent = null, grid = false }: { items
         <ul className={grid ? SLOT_GRID : "space-y-1.5"}><CompactChecklist items={items} parent={item.id} grid={grid} /></ul>
       </li>;
     })}
+    {parentDocs.length > 0 && <ParentIdentityGroup items={parentDocs} className={wide ?? undefined} />}
     {hidden.length > 0 && <li className={cn("list-none", wide)}>
       <details>
         <summary className="cursor-pointer list-none px-1 py-1 text-[12px] font-medium text-ink-3 hover:text-ink-2 [&::-webkit-details-marker]:hidden">Show {hidden.length} not applicable</summary>
@@ -725,6 +733,29 @@ export function CompactChecklist({ items, parent = null, grid = false }: { items
       </details>
     </li>}
   </>;
+}
+
+/**
+ * 049: the parents' Aadhaar / PAN / Passport slots under Mother and Father sub-labels (side by side from md). Each slot is
+ * the same DocumentSlot (upload, preview, replace, history in Documents) plus its OCR status line.
+ */
+function ParentIdentityGroup({ items, className }: { items: Item[]; className?: string }) {
+  return <li className={cn("list-none space-y-1.5 pt-1", className)}>
+    <p className="flex flex-wrap items-baseline gap-x-2 px-1 text-[12px] font-semibold text-ink-2">
+      Parents’ identity documents<span className="text-[11.5px] font-normal text-ink-4">Details are read automatically for the affidavits</span>
+    </p>
+    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+      {PARENT_ROLES.map(role => {
+        const mine = items.filter(item => item.parent_identity_role === role)
+          .sort((a, b) => PARENT_DOC_TYPES.indexOf(a.parent_identity_doc!) - PARENT_DOC_TYPES.indexOf(b.parent_identity_doc!));
+        if (!mine.length) return null;
+        return <section key={role} aria-label={`${PARENT_ROLE_LABEL[role]}’s identity documents`} className="min-w-0 space-y-1.5">
+          <h4 className="px-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-4">{PARENT_ROLE_LABEL[role]}</h4>
+          <ul className="space-y-1.5">{mine.map(item => <DocumentSlot key={item.id} item={item} label={PARENT_DOC_LABEL[item.parent_identity_doc!]} />)}</ul>
+        </section>;
+      })}
+    </div>
+  </li>;
 }
 
 function AttachedFiles({ itemId }: { itemId: string }) {

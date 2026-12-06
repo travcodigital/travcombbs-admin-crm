@@ -19,6 +19,7 @@ import { TimelineTab } from "./tab-timeline";
 import { MinistryDecreeReminderModal } from "./ministry-decree-reminder-modal";
 import { UploadProvider } from "@/components/dms/upload-manager";
 import { DocumentRepository } from "@/components/dms/repository";
+import { ParentOcrPendingWatch } from "@/components/dms/parent-ocr-review-drawer";
 import { ActivityTab, SettingsTab } from "./tab-misc";
 import { TravelTab } from "./tab-travel";
 import { NeetTab } from "./tab-neet";
@@ -194,6 +195,7 @@ export function StudentCockpit({ data, viewer, initialTab }: { data: CockpitData
       <DeleteStudentModal open={dialog === "delete"} onClose={close} />
       {/* 048: persistent reminders (Ministry Decree → Bank Statement) on every tab until marked Done. */}
       <MinistryDecreeReminderModal tab={tab} />
+      <ParentOcrPendingWatch />
       </UploadProvider>
     </CockpitContext>
   );

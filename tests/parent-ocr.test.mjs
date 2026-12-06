@@ -9,6 +9,7 @@ import fs from "node:fs";
 import {
   CONFIDENCE_HIGH, OCR_PERSON_DETAIL_KEYS, PARENT_DOC_EXPECTED, PARENT_DOC_FIELDS, PARENT_FIELD_TARGET, checkParentField, confidenceBand,
   currentParentSlots, maskSensitiveId, normaliseParentRead, parentOcrValues, resolveParentDetails, reviewOf, verhoeffCheckDigit, verhoeffValid,
+  checkParentReview, parentFieldCue, parentInlineId, parentOcrChip, parentReviewDraft, parentSlot, parentVerifiedPayload,
 } from "../src/lib/parent-ocr-model.ts";
 import {
   AFFIDAVIT_TEMPLATES, PERSON_DETAIL_KEYS, personProfilesFrom, personValue, resolveAffidavitFields, validateAffidavitValues,
@@ -324,6 +325,89 @@ test("maskSensitiveId keeps only the last characters of Aadhaar, PAN and passpor
     const masked = maskSensitiveId(v, t);
     assert.ok(!masked.replace(/\s/g, "").startsWith(v.slice(0, 3)), `${t} prefix hidden`);
   }
+});
+
+// ------------------------------------------------------------------------------------------------ review UI (chip · drawer)
+test("Document Collection chip: one state per slot, Review changes on a replaced verified document, Retry only after a failed read", () => {
+  const none = parentOcrChip({ latest: null, verified: null });
+  assert.deepEqual([none.state, none.label, none.review, none.retry], ["none", "", null, "Read details"], "a file uploaded before any read");
+  assert.equal(parentOcrChip({ latest: null, verified: null }, false).retry, null, "no file → nothing to read");
+  const pending = row("father", "pan", {}, { status: "pending" });
+  assert.deepEqual(pick(parentOcrChip({ latest: pending, verified: null })), ["pending", "Extracting…", null, null]);
+  const failed = row("father", "pan", {}, { status: "failed" });
+  assert.deepEqual(pick(parentOcrChip({ latest: failed, verified: null })), ["failed", "OCR unavailable", "Enter details", "Retry OCR"]);
+  const read = row("father", "pan", { pan_name: "Ramesh Naik", pan_number: "ABCPN1234K" });
+  assert.deepEqual(pick(parentOcrChip({ latest: read, verified: null })), ["extracted", "Extracted", "Review", null]);
+  const review = row("father", "pan", { pan_name: "Ramesh Naik" }, { status: "needs_review" });
+  assert.deepEqual(pick(parentOcrChip({ latest: review, verified: null })), ["needs_review", "Needs review", "Review", null]);
+  const verified = row("father", "pan", {}, { verified: { pan_name: "Ramesh Naik", pan_number: "ABCPN1234K" }, active: true });
+  assert.deepEqual(pick(parentOcrChip({ latest: verified, verified })), ["verified", "Verified", "Review", null]);
+  const replaced = parentOcrChip({ latest: review, verified });
+  assert.deepEqual([...pick(replaced), replaced.replaced, replaced.tone], ["needs_review", "Needs review", "Review changes", null, true, "amber"]);
+  assert.equal(parentOcrChip({ latest: failed, verified }).replaced, true, "a failed re-scan of a replacement keeps the verified record");
+  function pick(c) { return [c.state, c.label, c.review, c.retry]; }
+});
+
+test("inline row value is the masked identity number only — the verified one once verified, never a full number", () => {
+  const verified = row("mother", "aadhaar", {}, { verified: { aadhaar_name: "Sunita Shetty Naik", aadhaar_number: MOTHER_AADHAAR }, active: true });
+  assert.equal(parentInlineId({ latest: verified, verified }, "aadhaar"), `XXXX XXXX ${MOTHER_AADHAAR.slice(8)}`);
+  const fresh = row("mother", "aadhaar", { aadhaar_number: FATHER_AADHAAR }, { status: "needs_review" });
+  assert.equal(parentInlineId({ latest: fresh, verified }, "aadhaar"), `XXXX XXXX ${FATHER_AADHAAR.slice(8)}`, "the new read is what is being reviewed");
+  assert.equal(parentInlineId({ latest: row("mother", "aadhaar", {}, { status: "pending" }), verified }, "aadhaar"), `XXXX XXXX ${MOTHER_AADHAAR.slice(8)}`, "while reading: the verified number");
+  assert.equal(parentInlineId({ latest: row("father", "passport", {}, { status: "failed" }), verified: null }, "passport"), "");
+  for (const v of [parentInlineId({ latest: fresh, verified }, "aadhaar"), parentInlineId({ latest: verified, verified }, "aadhaar")]) {
+    assert.doesNotMatch(v.replace(/\s/g, ""), /\d{5,}/, "never more than the last four digits");
+  }
+});
+
+test("review drawer: draft = what was read (verified values once verified, blank after a failed read); cues never invent values", () => {
+  const read = row("father", "passport", { passport_holder_name: "RAMESH NAIK", passport_number: "N1234567", nationality: "INDIAN" }, {
+    status: "needs_review", confidence: { passport_number: "medium" } });
+  read.low_confidence_fields = ["passport_number", "passport_authority"];
+  read.missing_fields = ["dob", "passport_issue_date"];
+  const draft = parentReviewDraft("passport", read);
+  assert.deepEqual(Object.keys(draft), [...PARENT_DOC_FIELDS.passport], "every passport field, in order");
+  assert.equal(draft.passport_holder_name, "RAMESH NAIK");
+  assert.equal(draft.dob, "", "nothing invented for a field that was not read");
+  assert.equal(parentFieldCue(read, "passport_number"), "Check this field");
+  assert.equal(parentFieldCue(read, "passport_authority"), "Not detected", "a low read was dropped → not detected");
+  assert.equal(parentFieldCue(read, "dob"), "Not detected");
+  assert.equal(parentFieldCue(read, "nationality"), null);
+  const verified = row("father", "passport", { passport_number: "N0000000" }, { verified: { passport_number: "N7654321" }, active: true });
+  assert.equal(parentReviewDraft("passport", verified).passport_number, "N7654321");
+  assert.equal(parentFieldCue(verified, "dob"), null, "no cues once verified");
+  assert.deepEqual(Object.values(parentReviewDraft("pan", row("father", "pan", { pan_name: "X Y" }, { status: "failed" }))), ["", ""]);
+  const older = row("father", "passport", {}, { verified: { passport_number: "N7654321" }, active: true, latest: false });
+  const slots = parentSlot([read, older, row("mother", "passport", {})], "father", "passport");
+  assert.deepEqual([slots.latest.id, slots.verified.id], [read.id, older.id], "latest upload + verified record in force, this person only");
+});
+
+test("review drawer checks match fn_parent_ocr_clean; the payload sends every field of the document (blank = null)", () => {
+  const ok = checkParentReview("aadhaar", { aadhaar_name: "Ramesh Naik", aadhaar_number: "2345 6789 0123", dob: "", address: "" }, TODAY);
+  assert.equal(ok.valid, true);
+  assert.equal(checkParentReview("aadhaar", { aadhaar_number: "12345" }, TODAY).errors.aadhaar_number, "12 digits.");
+  assert.equal(checkParentReview("pan", { pan_number: "ABC123" }, TODAY).errors.pan_number, "Format ABCDE1234F.");
+  assert.equal(checkParentReview("pan", { pan_number: "abcpn1234k" }, TODAY).valid, true, "lower case is upper-cased by the database");
+  assert.equal(checkParentReview("passport", { passport_number: "N-1234567" }, TODAY).errors.passport_number, "Letters and digits only (5–20).");
+  assert.equal(checkParentReview("passport", { dob: "2030-01-01" }, TODAY).errors.dob, "Cannot be in the future.");
+  assert.equal(checkParentReview("passport", { passport_issue_date: "2020-01-01", passport_expiry_date: "2019-01-01" }, TODAY).errors.passport_expiry_date, "Must be after the Date of Issue.");
+  assert.equal(checkParentReview("pan", { pan_name: "<b>" }, TODAY).errors.pan_name, "Remove { } < > characters.");
+  const empty = checkParentReview("pan", { pan_name: " ", pan_number: "" }, TODAY);
+  assert.deepEqual([empty.empty, empty.valid], [true, false], "at least one value (≡ verify_parent_doc_extraction)");
+  assert.deepEqual(parentVerifiedPayload("pan", { pan_name: "  Ramesh   Naik ", pan_number: "" }), { pan_name: "Ramesh Naik", pan_number: null });
+});
+
+test("the Document Collection and Settings UI never print a full identity number or log values", () => {
+  for (const file of ["src/components/dms/parent-ocr-review-drawer.tsx", "src/components/dms/workspace.tsx", "src/components/cockpit/person-details.tsx"]) {
+    const src = fs.readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+    for (const call of src.match(/console\.\w+\([^;]*\);/g) ?? []) assert.doesNotMatch(call, /value|draft|fields|extraction|verified/, `${file}: ${call}`);
+  }
+  const drawer = fs.readFileSync(new URL("../src/components/dms/parent-ocr-review-drawer.tsx", import.meta.url), "utf8");
+  assert.match(drawer, /parentInlineId\(/, "the row shows the masked number");
+  assert.match(drawer, /maskSensitiveId\(before, sensitive\)/, "earlier verified numbers are masked");
+  assert.match(drawer, /value=\{masked \? maskSensitiveId\(value, type\) : value\}/, "inputs are masked until revealed");
+  const settings = fs.readFileSync(new URL("../src/components/cockpit/person-details.tsx", import.meta.url), "utf8");
+  assert.ok((settings.match(/<SensitiveInput /g) ?? []).length >= 2, "Settings masks saved and document numbers");
 });
 
 // ------------------------------------------------------------------------------------------------ log hygiene
