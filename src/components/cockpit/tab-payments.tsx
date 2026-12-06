@@ -3,11 +3,11 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import {
-  ArrowRight, Check, ChevronDown, CircleAlert, CircleCheckBig, DollarSign, Download, Eye, FileText,
+  ArrowRight, Check, ChevronDown, CircleAlert, CircleCheckBig, Download, Eye, FileText,
   Link2, LoaderCircle, Paperclip, PencilLine, Receipt, Wallet,
 } from "lucide-react";
 import { toast } from "sonner";
-import { confirmStudentPaymentAction, markAdmissionDuesClearedAction } from "@/app/actions/payments";
+import { confirmStudentPaymentAction } from "@/app/actions/payments";
 import { sendFile } from "@/components/dms/workspace";
 import { openStoredFile } from "@/components/dms/file-actions";
 import { DROP_ACTIVE, useFileDrop } from "@/components/ui/use-file-drop";
@@ -31,7 +31,7 @@ import { methodLabel, useCockpit, type CockpitCtx } from "./context";
 import { categoryByKey, categoryStatus, countsTowardGroup, groupStatus, summarizeCategory, totalsByCurrency, type CategorySummary, type ComponentStatus } from "./payment-model";
 
 /*
- * Payments tab (030 · 032): slim progress bar + a 2-column grid that fits one desktop viewport. The cards come from
+ * Payments tab (030 · 032): a 2-column grid that fits one desktop viewport. The cards come from
  * the student's layout (data.paymentPlan): Georgia = Admission · First Instalment · Second Instalment · Forex;
  * Russia = Admission · First Instalment · Second Instalment (INR components + USD Documentation Fee + optional
  * Personal Expenses).
@@ -39,7 +39,7 @@ import { categoryByKey, categoryStatus, countsTowardGroup, groupStatus, summariz
  *   header   title · status pill · [Record Payment | Verify pending]
  *   body     1 Admission Fee · 2 First Instalment: Applicable / Received / Remaining strip
  *            3 Second Instalment · 4 Forex: one borderless row per component (name · status · amount)
- *   footer   state note or Total · Paid · Due, and History (N) →
+ *   footer   state note (single cards) and History (N) →. Admission Fee dues clear automatically once settled (045).
  * Fee revisions (029) happen only inside the Record Payment drawers. Recorded payments, files, verification,
  * invoices and the fee-revision audit log live in the History drawer.
  */
@@ -86,42 +86,7 @@ function MoneyList({ items, className }: { items: { currency: CurrencyCode; amou
 
 /** Paid = verified money covers the applicable fee (or waived); Partial = some verified money; else Pending. */
 const isCategoryComplete = (s: CategorySummary) => categoryStatus(s) === "paid";
-/** Progress also needs upfront Admission Fee dues cleared (Stage 06 hold). */
-function admissionComplete(a: CockpitCtx["data"]["admission"]) {
-  if (!a) return false;
-  return a.remaining_inr <= 0 && (a.status === "paid" || a.status === "waived") && (a.payment_type === "full" || Boolean(a.dues_cleared_at));
-}
 const statusPill = (s: CategorySummary) => <StatusPill status={categoryStatus(s)} />;
-
-// ---------------------------------------------------------------- progress bar
-function PaymentProgress() {
-  const { data } = useCockpit();
-  // 030: a grouped card counts only when every one of its (non-optional) components is Paid.
-  const singles = singleCards(data);
-  const groups = data.paymentPlan.groups.map((g) => groupParts(data, g.key)).filter((parts) => parts.length > 0);
-  const total = singles.length + groups.length;
-  const done = singles.filter((c) => c.key === "admission_fee" ? admissionComplete(data.admission) : isCategoryComplete(summarizeCategory(data, c))).length
-    + groups.filter((parts) => groupStatus(parts) === "paid").length;
-  const pct = total ? Math.round((100 * done) / total) : 0;
-  return (
-    <section className="flex items-center gap-4 rounded-xl bg-white px-4 py-2.5 ring-1 ring-slate-900/[0.05]">
-      <h2 className="shrink-0 text-[13px] font-semibold text-ink">Payment Progress</h2>
-      <div role="progressbar" aria-label="Payment cards completed" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} className="relative mx-2.5 h-5 min-w-0 flex-1">
-        <div className="absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 overflow-hidden rounded-full bg-slate-200/80">
-          <div className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-green-500 transition-all duration-700 ease-out motion-reduce:transition-none" style={{ width: `${pct}%` }} />
-        </div>
-        <span aria-hidden className="absolute top-1/2 grid size-5 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-emerald-500 text-white shadow-[0_0_0_2.5px_rgba(255,255,255,1),0_3px_10px_rgba(16,185,129,0.35)] transition-[left] duration-700 ease-out motion-reduce:transition-none"
-          style={{ left: `${pct}%` }}>
-          <DollarSign className="size-3" strokeWidth={2.75} />
-        </span>
-      </div>
-      <p className="tabular flex shrink-0 items-center gap-2 text-[12.5px] text-ink-2" aria-live="polite">
-        <span><span className="font-bold text-ink">{done}</span><span className="text-ink-4"> / {total}</span> Completed</span>
-        <span className={cn("rounded-full px-2 py-0.5 text-[11.5px] font-semibold", pct === 100 ? "bg-emerald-100 text-emerald-800" : "bg-emerald-50 text-emerald-700")}>{pct}%</span>
-      </p>
-    </section>
-  );
-}
 
 // ---------------------------------------------------------------- shared card parts
 function Metric({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
@@ -160,7 +125,6 @@ function CardAction({ s, onRecord, onVerify }: { s: CategorySummary; onRecord: (
 
 function FeeCard({ category, onHistory }: { category: PaymentCategory; onHistory: (key: PaymentCategoryKey, focusId?: string) => void }) {
   const { data, actions, highlight, staffName } = useCockpit();
-  const [clearing, startClear] = useTransition();
   const s = summarizeCategory(data, category);
   const a = category.key === "admission_fee" ? data.admission : null;
   const currency = s.currency;
@@ -168,23 +132,9 @@ function FeeCard({ category, onHistory }: { category: PaymentCategory; onHistory
   const unverified = s.records.filter((p) => p.status === "logged").length;
   const last = live[0];
 
-  const clearDues = () => startClear(async () => {
-    const res = await markAdmissionDuesClearedAction({ studentId: data.student.id, note: null });
-    if (!res.ok) return void toast.error(res.error.message);
-    toast.success("Admission Fee dues cleared", { description: "Stage 06 · Pre-Departure is no longer held." });
-  });
-
   const footer: ReactNode = a?.dues_cleared_at ? (
-    <span className="truncate font-medium text-emerald-700" title={`Cleared by ${staffName(a.dues_cleared_by) ?? "—"} · ${formatDateTime(a.dues_cleared_at)} IST`}>
+    <span className="truncate font-medium text-emerald-700" title={`Dues cleared automatically when the balance reached ₹0 · ${formatDateTime(a.dues_cleared_at)} IST${a.dues_cleared_by ? ` · ${staffName(a.dues_cleared_by) ?? "—"}` : ""}`}>
       Dues Cleared · <span className="tabular-nums">{formatDate(a.dues_cleared_at)}</span>
-    </span>
-  ) : a && s.remaining <= 0 && s.confirmed > 0 ? (
-    <span className="flex min-w-0 items-center gap-2">
-      <button type="button" disabled={clearing} onClick={clearDues}
-        className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-emerald-600 px-2.5 text-[11.5px] font-medium whitespace-nowrap text-white hover:bg-emerald-700 disabled:opacity-60">
-        {clearing ? <LoaderCircle className="size-3 animate-spin" /> : null} Mark Dues Cleared
-      </button>
-      <span className="truncate text-ink-3">{a.payment_type === "upfront" ? "Releases Stage 06" : "Balance ₹0"}</span>
     </span>
   ) : !live.length ? (
     <span className="truncate text-ink-4">No payments recorded yet</span>
@@ -258,14 +208,10 @@ function GroupCard({ group, onHistory }: { group: PaymentGroupKey; onHistory: (t
   if (!meta || !parts.length) return null;
   const active = data.student.status === "active";
   const status = groupStatus(parts);
-  // 032: totals per currency over the components that count (an optional component without an amount does not).
-  const counted = parts.filter(countsTowardGroup);
   const records = parts.flatMap((p) => p.records);
   const unverified = records.find((p) => p.status === "logged");
   const canRecord = active && parts.some((p) => p.loggable > 0 || p.unset);
   const target: HistoryTarget = { keys: parts.map((p) => p.category.key), group };
-  const due = totalsByCurrency(counted, (p) => p.remaining);
-  const dueAny = due.some((t) => t.amount > 0);
 
   return (
     <article className={cardShell}>
@@ -285,16 +231,7 @@ function GroupCard({ group, onHistory }: { group: PaymentGroupKey; onHistory: (t
         ))}
       </ul>
 
-      <footer className={cardFooter}>
-        <dl className="tabular-nums flex min-w-0 flex-1 flex-wrap items-baseline gap-x-4 gap-y-0.5">
-          {([["Total", totalsByCurrency(counted, (p) => p.expected), "text-ink"], ["Paid", totalsByCurrency(counted, (p) => p.confirmed), "text-ink"],
-            ["Due", due, dueAny ? "text-amber-700" : "text-emerald-700"]] as const).map(([label, value, tone]) => (
-            <div key={label} className="flex items-baseline gap-1.5">
-              <dt className="text-ink-3">{label}</dt>
-              <dd className="flex flex-wrap items-baseline"><MoneyList items={value} className={cn("text-[12.5px] font-semibold", tone)} /></dd>
-            </div>
-          ))}
-        </dl>
+      <footer className={cn(cardFooter, "justify-end")}>
         <HistoryButton count={records.length} onClick={() => onHistory(target)} />
       </footer>
     </article>
@@ -613,7 +550,6 @@ export function PaymentsTab() {
   const singles = singleCards(data);
   return (
     <div className="space-y-3">
-      <PaymentProgress />
       <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
         {singles.map((c) => <FeeCard key={c.key} category={c} onHistory={(key, focusId) => setHistory(historyFor(data, key, focusId))} />)}
         {data.paymentPlan.groups.map((g) => <GroupCard key={g.key} group={g.key} onHistory={setHistory} />)}

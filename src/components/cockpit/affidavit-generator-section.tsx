@@ -1,8 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { CircleAlert, Download, Eye, FileSignature, FileText, RotateCcw, Sparkles } from "lucide-react";
-import { AFFIDAVIT_TEMPLATES, type AffidavitHistoryEntry } from "@/lib/affidavits/registry";
+import { CircleAlert, Download, Eye, FileSignature, RotateCcw, Sparkles } from "lucide-react";
+import { type AffidavitHistoryEntry } from "@/lib/affidavits/registry";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { cn, formatDateTime } from "@/lib/utils";
@@ -12,8 +12,8 @@ import { AffidavitGeneratorModal, PdfDownloadButton, templateLabel, type Affidav
 import { PersonDetails } from "./person-details";
 
 /**
- * Student Profile → Settings: the six affidavit types (headings only), ONE "Generate Affidavit" entry point, the
- * Saved Person Details (044: what every affidavit pre-fills from) and this student's generated versions.
+ * Student Profile → Settings: heading + ONE "Generate Affidavit" entry point (the six templates are picked inside the
+ * modal), the Saved Person Details (044: what every affidavit pre-fills from) and this student's generated versions.
  */
 export function AffidavitGeneratorSection() {
   const { data, staffName } = useCockpit();
@@ -24,23 +24,10 @@ export function AffidavitGeneratorSection() {
 
   return (
     <BentoCard className="overflow-hidden">
-      <BentoHeader icon={<FileSignature />} tone="bg-indigo-100 text-indigo-600" title="Affidavit Generator"
-        description="Notary-ready affidavits from this student’s profile · DOCX, plus PDF when the server can convert"
+      <BentoHeader icon={<FileSignature />} tone="bg-indigo-100 text-indigo-600" title="Affidavit Generator" className="items-center"
         action={<Button size="sm" onClick={() => open({ kind: "pick" })}><Sparkles /> Generate Affidavit</Button>} />
 
       <div className="px-5 py-4">
-        <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-4">Affidavits</h3>
-        <ul className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
-          {AFFIDAVIT_TEMPLATES.map((t) => (
-            <li key={t.slug} className="flex h-9 items-center gap-2.5 rounded-lg bg-slate-50/70 px-3 ring-1 ring-slate-200/60">
-              <FileText className="size-3.5 shrink-0 text-ink-4" aria-hidden />
-              <span className="truncate text-[13px] font-medium text-ink">{t.label}</span>
-            </li>
-          ))}
-        </ul>
-      </div>
-
-      <div className="border-t border-slate-100 px-5 py-4">
         <div className="mb-2 flex items-baseline gap-2">
           <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-4">Saved Person Details</h3>
           <span className="text-[11.5px] text-ink-4">Saved once · pre-fills every affidavit · never changes the CRM profile</span>

@@ -3183,3 +3183,52 @@ ok('044: the other student\'s details are untouched', (await db.query('select co
 await as('exec','select delete_student_permanently($1)',[sB]);
 await as('exec','select delete_student_permanently($1)',[pre]);
 }
+
+// ---------------------------------------------------------------- 045 Admission Fee dues clear automatically
+{
+const sql045 = readSql(laterMigrations.find(name => name.startsWith('045')));
+const snap = async (id) => (await as('exec','select get_student_dms($1) r',[id]))[0].r;
+const at = () => new Date(Date.now()-3600e3).toISOString();
+const admit = (student, type, amount) =>
+  as('exec',"select record_admission_payment($1,$2,0,$3,$4::timestamptz,'upi','UTR-045','note') id",[student,type,amount,at()]).then(r=>r[0].id);
+const received = async (id) => Number((await as('exec',"select coalesce(sum(t.amount),0) n from payment_transactions t join student_fees f on f.id=t.student_fee_id where f.student_id=$1 and f.code='ADMISSION_FEE' and t.status='verified'",[id]))[0].n);
+const cleared = async (id) => (await as('exec',"select admission_dues_cleared_at c, admission_dues_cleared_by b from student_fees where student_id=$1 and code='ADMISSION_FEE' and retired_at is null",[id]))[0];
+
+// Before 045: a settled upfront fee still waits for the manual step.
+const pre = (await as('exec',"insert into students(first_name,university_id,state) values('Dues Pre 045',$1,'Goa') returning id",[uni]))[0].id;
+await admit(pre, 'upfront', 20000);
+await admit(pre, 'upfront', Number((await snap(pre)).admission.remaining_inr));
+const prePaid = await received(pre);
+const partial = (await as('exec',"insert into students(first_name,university_id,state) values('Dues Partial 045',$1,'Goa') returning id",[uni]))[0].id;
+await admit(partial, 'upfront', 10000);
+ok('045 (pre): settled upfront fee is not yet cleared', (await snap(pre)).admission.dues_cleared_at === null && Number((await snap(pre)).admission.remaining_inr) === 0);
+const ledger = () => as('fin','select id,student_fee_id,amount,status from payment_transactions order by id');
+const ledgerBefore = JSON.stringify(await ledger());
+
+await db.exec(sql045);
+console.log('applied 045');
+ok('045: settled fees are backfilled as cleared (system actor)', (await cleared(pre)).c !== null && (await cleared(pre)).b === null);
+ok('045: the backfill is logged', (await as('exec',"select count(*)::int n from activity_logs where student_id=$1 and action='fee.dues_cleared' and details->>'note'='Settled automatically'",[pre]))[0].n===1);
+ok('045: a fee with a balance is never cleared by the backfill', (await cleared(partial)).c === null && Number((await snap(partial)).admission.remaining_inr) > 0);
+ok('045: payment records are untouched (no payment invented)', ledgerBefore === JSON.stringify(await ledger()) && await received(pre) === prePaid);
+await db.exec(sql045);
+ok('045 is idempotent (no second activity entry)', (await as('exec',"select count(*)::int n from activity_logs where student_id=$1 and action='fee.dues_cleared'",[pre]))[0].n===1);
+
+// After 045: logging the balance clears dues with no manual step.
+await expectErr('045: dues still cannot be cleared with a balance','exec','select mark_admission_dues_cleared($1)',[partial],'DUES_OUTSTANDING');
+const remaining = Number((await snap(partial)).admission.remaining_inr);
+await admit(partial, 'upfront', remaining);
+const s = await snap(partial);
+ok('045: paying the actual balance clears dues automatically', s.admission.dues_cleared_at !== null && Number(s.admission.remaining_inr) === 0 && s.admission.status === 'paid');
+ok('045: the automatic clearance records the staff actor', (await cleared(partial)).b === U.exec);
+ok('045: Stage 06 is no longer held for Admission Fee dues', s.stages.every(st => st.lock_reason !== 'admission_dues'));
+ok('045: received total equals the money actually logged', await received(partial) === 10000 + remaining);
+await expectErr('045: the manual RPC refuses already-cleared dues','exec','select mark_admission_dues_cleared($1)',[partial],'INVALID_STATE');
+await expectErr('045: cleared dues still freeze the fee upward','exec','select set_student_fee_amount($1,$2,$3)',[partial,'admission_fee',remaining+10000+5000],'DUES_CLEARED');
+
+// A part-payment alone never clears dues.
+const part = (await as('exec',"insert into students(first_name,university_id,state) values('Dues Part 045',$1,'Goa') returning id",[uni]))[0].id;
+await admit(part, 'upfront', 5000);
+ok('045: a part-payment leaves dues uncleared', (await snap(part)).admission.dues_cleared_at === null);
+for (const id of [pre, partial, part]) await as('exec','select delete_student_permanently($1)',[id]);
+}

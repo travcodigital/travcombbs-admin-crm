@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { deleteStudentPayment, recordAdmissionPayment, logCombinedPayment, logStudentPayment, markAdmissionDuesCleared, setAdmissionFeeTerms, setStudentFeeAmount, setUsdToInrRate, updateStudentPayment, verifyPaymentTransaction } from "@/lib/workflow-engine";
+import { deleteStudentPayment, recordAdmissionPayment, logCombinedPayment, logStudentPayment, setAdmissionFeeTerms, setStudentFeeAmount, setUsdToInrRate, updateStudentPayment, verifyPaymentTransaction } from "@/lib/workflow-engine";
 
 // Thin wrappers: validation, role checks and auditing live in the engine + database.
 const refresh = () => {
@@ -35,9 +35,6 @@ export async function setUsdToInrRateAction(rate: number) {
 }
 export async function setAdmissionFeeTermsAction(input: Parameters<typeof setAdmissionFeeTerms>[0]) {
   return wrap(setAdmissionFeeTerms)(input);
-}
-export async function markAdmissionDuesClearedAction(input: Parameters<typeof markAdmissionDuesCleared>[0]) {
-  return wrap(markAdmissionDuesCleared)(input);
 }
 export async function recordAdmissionPaymentAction(input: Parameters<typeof recordAdmissionPayment>[0]) {
   return wrap(recordAdmissionPayment)(input);

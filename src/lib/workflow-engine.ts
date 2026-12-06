@@ -934,15 +934,7 @@ export async function setAdmissionFeeTerms(input: z.input<typeof feeTermsInput>)
     parse: (data) => ({ feeId: z.uuid().parse(data) }),
   });
 }
-const duesInput = z.object({ studentId: z.uuid(), note: z.string().trim().max(500).nullable().default(null) });
-export async function markAdmissionDuesCleared(input: z.input<typeof duesInput>) {
-  return run({
-    operation: "mark_admission_dues_cleared", schema: duesInput, input, entityType: "student_fee",
-    entity: (i) => ({ studentId: i.studentId }),
-    execute: (sb, i) => sb.rpc("mark_admission_dues_cleared", { p_student: i.studentId, p_note: i.note }),
-    parse: (data) => ({ clearedAt: z.string().parse(data) }),
-  });
-}
+// 045: Admission Fee dues clear automatically once the balance is settled (no manual mutation).
 
 // ---------------------------------------------------------------------------
 // 017: Admission Fee entry (terms + confirmed payment in one transaction)

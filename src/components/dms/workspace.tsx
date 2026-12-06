@@ -769,7 +769,7 @@ function StagePanel({ stageNumber, range, onSelect }: { stageNumber: number; ran
   const marksheets = stage.stage_number === 4 ? data.visaApostilles : [];
   const required = admissionStages.find(item => item.status === "in_progress");
   const lockCopy = stage.lock_reason === "admission_dues"
-    ? { title: "Pre-Departure is on hold", description: "Clear the Admission Fee balance and mark dues cleared in Payments to unlock Stage 06.", action: <Button variant="secondary" size="xs" onClick={() => actions.showPayments("ADMISSION_FEE")}>Open Payments →</Button> }
+    ? { title: "Pre-Departure is on hold", description: "Clear the Admission Fee balance in Payments; Stage 06 unlocks automatically once it reaches ₹0.", action: <Button variant="secondary" size="xs" onClick={() => actions.showPayments("ADMISSION_FEE")}>Open Payments →</Button> }
     : admissionProgress.activated && required
     ? { title: "Stage locked", description: `Complete the remaining tasks in Stage ${stageLabel(required.stage_number)} to advance.`, action: <Button variant="secondary" size="xs" onClick={() => onSelect(required.stage_number)}>Go to Stage {stageLabel(required.stage_number)} →</Button> }
     : { title: "Stage locked", description: "Record the Admission Fee to complete Enrollment Activation and unlock Stage 01.", action: <Button variant="secondary" size="xs" onClick={() => actions.showPayments("ADMISSION_FEE")}>Open Payments →</Button> };

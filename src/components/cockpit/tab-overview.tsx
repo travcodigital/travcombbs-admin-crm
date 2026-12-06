@@ -51,7 +51,7 @@ export function OverviewTab() {
   // guardian phone there (never lost).
   const altNumber = s.alternate_phone ?? s.guardian_phone;
   const legacyGuardianName = s.guardian_name && s.guardian_phone && s.guardian_phone === altNumber ? s.guardian_name : null;
-  const cityState = [s.residential_city ?? s.city, s.residential_state ?? s.state].filter(Boolean).join(", ");
+  const stateCity = [s.residential_state ?? s.state, s.residential_city ?? s.city].filter(Boolean).join(", ");
   const age = s.date_of_birth && s.date_of_birth <= data.today ? ageOn(s.date_of_birth, data.today) : null;
   const parents = [
     { relation: "Father", name: s.father_name, phone: s.father_phone, passport: s.father_passport_no },
@@ -100,9 +100,9 @@ export function OverviewTab() {
             </> : null}
           </Field>
           <Field label="Mobile Number">{phoneChip(s.phone, "Mobile number")}</Field>
-          <Field label="City & State"><span className="break-words">{cityState || null}</span></Field>
           <Field label="Nationality">{s.nationality || null}</Field>
           <Field label="Country">{s.residential_country || null}</Field>
+          <Field label="State & City"><span className="break-words">{stateCity || null}</span></Field>
         </dl>
 
         <dl className={BLOCK}>
@@ -110,7 +110,7 @@ export function OverviewTab() {
           <Field label="Passport Status">
             {passportStatus ? <span className={cn("inline-flex h-[22px] w-fit items-center rounded-full px-2 text-[11.5px] font-semibold", PASSPORT_TONE[passportStatus])}>{PASSPORT_STATUSES[passportStatus]}</span> : null}
           </Field>
-          <Field label="Aadhaar Details" className="sm:col-span-2">{s.aadhaar_number ? <span className="figure text-sm text-ink">•••• •••• {s.aadhaar_number.slice(-4)}</span> : null}</Field>
+          <Field label="Aadhaar Details" className="sm:col-span-2">{s.aadhaar_number ? <span className="figure break-all text-sm text-ink">{s.aadhaar_number}</span> : null}</Field>
 
           <div className="col-span-2 border-t border-slate-200/70 pt-3 sm:col-span-4">
             <p className={LABEL}>Parents&apos; Contact Details</p>
