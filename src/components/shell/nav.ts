@@ -1,5 +1,6 @@
 import {
   ArrowLeftRight,
+  PlaneTakeoff,
   ScrollText,
   GraduationCap,
   LayoutDashboard,
@@ -27,7 +28,11 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "Workspace",
     items: [
       { href: "/students", label: "Students", icon: GraduationCap, keywords: ["admissions", "pipeline", "management"] },
-      { href: "/visa", label: "Visa Management", icon: Stamp, keywords: ["visa", "embassy", "application", "approval", "documents", "journey"] },
+      { href: "/visa", label: "Visa Management", icon: Stamp, keywords: ["visa", "embassy", "application", "approval", "documents", "journey"],
+        children: [
+          { href: "/visa/departure", label: "Departure", icon: PlaneTakeoff, keywords: ["departure", "flight", "ticket", "itinerary", "airport", "coordinator", "travel", "group"] },
+        ],
+      },
       { href: "/finance", label: "Finance", icon: Wallet, count: "payments",
         keywords: ["payments", "fees", "finance master", "master sheet", "apf", "instalment", "second instalment", "hostel", "trc", "documentation", "personal expenses", "fee register"],
         children: [
@@ -82,6 +87,7 @@ export const flatNavItems = (items: NavItem[]): NavItem[] => items.flatMap((item
 /** Contextual breadcrumb for the command bar. */
 export function crumbsFor(pathname: string): { label: string; href?: string }[] {
   if (pathname === "/visa") return [{ label: "Visa Management" }];
+  if (pathname === "/visa/departure") return [{ label: "Visa Management", href: "/visa" }, { label: "Departure" }];
   if (pathname === "/finance") return [{ label: "Finance" }];
   if (pathname === "/finance/logs") return [{ label: "Finance", href: "/finance" }, { label: "Payment Logs" }];
   if (pathname.startsWith("/settings")) return [{ label: "Settings & Fees" }];

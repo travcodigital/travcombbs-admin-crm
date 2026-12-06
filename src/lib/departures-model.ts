@@ -277,3 +277,15 @@ export const formatLegDate = (iso: string | null) => (iso && /^\d{4}-\d{2}-\d{2}
 /** "FZ446 DEL→DXB · FZ721 DXB→TBS". */
 export const routeLabel = (legs: FlightLeg[]) =>
   legs.map((l) => `${l.flight_number ?? "?"} ${l.origin_airport ?? "?"}→${l.destination_airport ?? "?"}`).join(" · ");
+/** "AI123" → "AI 123" (designator + number, as printed on tickets). Unreadable values are shown as typed. */
+export function displayFlight(flight: string | null | undefined) {
+  if (!flight) return "";
+  const carrier = carrierOf(flight);
+  return carrier ? `${carrier} ${flight.slice(carrier.length)}` : flight;
+}
+/** "AI 123 → FZ 711". */
+export const flightChain = (legs: Pick<FlightLeg, "flight_number">[]) => legs.map((l) => displayFlight(l.flight_number) || "—").join(" → ");
+/** Full leg chain for tooltips: "FZ 446 DEL→DXB 10/02/2027 04:15 · FZ 721 DXB→TBS 10/02/2027 09:00". */
+export const legChain = (legs: FlightLeg[]) =>
+  legs.map((l) => [displayFlight(l.flight_number) || "—", `${l.origin_airport ?? "?"}→${l.destination_airport ?? "?"}`, formatLegDate(l.departure_date), l.departure_time ?? ""]
+    .filter(Boolean).join(" ")).join(" · ");
