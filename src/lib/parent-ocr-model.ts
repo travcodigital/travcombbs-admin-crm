@@ -1,16 +1,22 @@
-// Plain (server + client safe, DOM-free) module: 049 parent identity OCR — field definitions, value sanity checks, the
-// confidence rules (≡ record_parent_doc_extraction) and the per-field resolver that feeds the Affidavit Generator.
-// Pure and unit-tested (tests/parent-ocr.test.mjs).
+// Plain (server + client safe, DOM-free) module: 049 + 050 identity OCR (Student / Mother / Father) — field definitions,
+// value sanity checks, the confidence rules (≡ record_parent_doc_extraction) and the per-field resolver that feeds the
+// Affidavit Generator. Pure and unit-tested (tests/parent-ocr.test.mjs).
 //
 // Source separation (never conflated):
 //   Aadhaar Card  → aadhaar_name, aadhaar_number (+ dob only when a FULL date is printed, address)
 //   PAN Card      → pan_name, pan_number
-//   Own Passport  → passport_holder_name (the parent's name on THEIR OWN passport), passport_number, nationality, dob,
+//   Own Passport  → passport_holder_name (the holder's name on THEIR OWN passport), passport_number, nationality, dob,
 //                   passport_issue_date, passport_expiry_date, passport_authority, passport_address
-// 044's `passport_name` of a parent is "<Parent>'s Name as per the STUDENT's Passport" — no parent document fills it,
-// and `bank_statement_name` / `marksheet_name` are never touched by OCR. Mother and Father are resolved separately.
+//   Student Passport only (050, printed last page): father_name_on_student_passport, mother_name_on_student_passport
+// 044's `passport_name` is "Name as per the STUDENT's Passport" for everyone: the Student's own passport name fills the
+// student's, and the parents' names printed on the Student's Passport fill the Mother's / Father's. A parent's OWN
+// passport name never fills it; `bank_statement_name` / `marksheet_name` are never touched by OCR. Each person is
+// resolved separately — the only cross-person source is that sanctioned Student Passport → parent name mapping.
 import { CRM_FALLBACK, type AffidavitStudentRow, type PersonDetailKey, type PersonProfiles } from "@/lib/affidavits/registry";
 
+/** 050: every person whose identity documents are read (Student Passport / Aadhaar / PAN + both parents'). */
+export const IDENTITY_ROLES = ["student", "mother", "father"] as const;
+export type IdentityRole = (typeof IDENTITY_ROLES)[number];
 export const PARENT_ROLES = ["mother", "father"] as const;
 export type ParentRole = (typeof PARENT_ROLES)[number];
 export const PARENT_DOC_TYPES = ["aadhaar", "pan", "passport"] as const;
@@ -26,6 +32,14 @@ export const PARENT_DOC_FIELDS = {
 } as const satisfies Record<ParentDocType, readonly string[]>;
 export type ParentDocField<D extends ParentDocType = ParentDocType> = (typeof PARENT_DOC_FIELDS)[D][number];
 export type ParentDocFieldKey = ParentDocField<ParentDocType>;
+/** 050: the Student Passport's printed last page also names both parents (optional; null on single-page / barcode-only scans). */
+export const STUDENT_PASSPORT_PARENT_FIELDS = ["father_name_on_student_passport", "mother_name_on_student_passport"] as const;
+export type StudentPassportParentField = (typeof STUDENT_PASSPORT_PARENT_FIELDS)[number];
+export type IdentityDocFieldKey = ParentDocFieldKey | StudentPassportParentField;
+/** Every field one person's document yields, in display order (≡ fn_identity_ocr_keys). Role absent = a parent. */
+export function identityDocFields(doc: ParentDocType, role?: IdentityRole): readonly IdentityDocFieldKey[] {
+  return role === "student" && doc === "passport" ? [...PARENT_DOC_FIELDS.passport, ...STUDENT_PASSPORT_PARENT_FIELDS] : PARENT_DOC_FIELDS[doc];
+}
 
 /** Fields a complete scan must contain (≡ fn_parent_ocr_keys(doc, true)); the rest are read only when printed. */
 export const PARENT_DOC_EXPECTED: Record<ParentDocType, readonly ParentDocFieldKey[]> = {
@@ -35,15 +49,19 @@ export const PARENT_DOC_EXPECTED: Record<ParentDocType, readonly ParentDocFieldK
 };
 
 export const PARENT_DOC_LABEL: Record<ParentDocType, string> = { aadhaar: "Aadhaar Card", pan: "PAN Card", passport: "Passport" };
-export const PARENT_ROLE_LABEL: Record<ParentRole, "Mother" | "Father"> = { mother: "Mother", father: "Father" };
-export const parentDocTitle = (role: ParentRole, doc: ParentDocType) => `${PARENT_ROLE_LABEL[role]}’s ${PARENT_DOC_LABEL[doc]}`;
+export const PARENT_ROLE_LABEL: Record<IdentityRole, "Student" | "Mother" | "Father"> = { student: "Student", mother: "Mother", father: "Father" };
+/** "Student Passport" / "Aadhaar Card" / "PAN Card" (the Document Collection titles) · "Mother’s PAN Card". */
+export const parentDocTitle = (role: IdentityRole, doc: ParentDocType) =>
+  role === "student" ? (doc === "passport" ? "Student Passport" : `Student’s ${PARENT_DOC_LABEL[doc]}`) : `${PARENT_ROLE_LABEL[role]}’s ${PARENT_DOC_LABEL[doc]}`;
 
-export const PARENT_FIELD_LABEL: Record<ParentDocFieldKey, string> = {
+export const PARENT_FIELD_LABEL: Record<IdentityDocFieldKey, string> = {
   aadhaar_name: "Name as per Aadhaar Card", aadhaar_number: "Aadhaar Number", dob: "Date of Birth", address: "Address as per Aadhaar Card",
   pan_name: "Name as per PAN Card", pan_number: "PAN Number",
   passport_holder_name: "Name as per own Passport", passport_number: "Passport Number", nationality: "Nationality",
   passport_issue_date: "Passport Issue Date", passport_expiry_date: "Passport Expiry Date", passport_authority: "Passport Issuing Authority",
   passport_address: "Address as per Passport",
+  father_name_on_student_passport: "Father’s Name as per Student’s Passport",
+  mother_name_on_student_passport: "Mother’s Name as per Student’s Passport",
 };
 
 /**
@@ -60,14 +78,52 @@ export const PARENT_FIELD_TARGET: { [D in ParentDocType]: Record<ParentDocField<
     passport_authority: "passport_issuing_authority", passport_address: null,
   },
 };
+/**
+ * 050: Student document field → the STUDENT's 044 key. The Student's own passport name IS "Name as per Passport" and its
+ * address page IS the affidavits' passport address; the parent names on its last page fill the parents (below), never
+ * the student.
+ */
+export const STUDENT_FIELD_TARGET: { [D in ParentDocType]: Record<D extends "passport" ? ParentDocField<D> | StudentPassportParentField : ParentDocField<D>, PersonDetailKey | null> } = {
+  aadhaar: { aadhaar_name: "aadhaar_name", aadhaar_number: "aadhaar_number", dob: "date_of_birth", address: null },
+  pan: { pan_name: "pan_name", pan_number: "pan_number" },
+  passport: {
+    passport_holder_name: "passport_name", passport_number: "passport_number", nationality: "nationality", dob: "date_of_birth",
+    passport_issue_date: "passport_issue_date", passport_expiry_date: "passport_expiry_date",
+    passport_authority: "passport_issuing_authority", passport_address: "passport_address",
+    father_name_on_student_passport: null, mother_name_on_student_passport: null,
+  },
+};
+/** 050: the Student Passport field holding each parent's "Name as per Student's Passport". */
+export const STUDENT_PASSPORT_PARENT_NAME: Record<ParentRole, StudentPassportParentField> = {
+  father: "father_name_on_student_passport", mother: "mother_name_on_student_passport",
+};
 /** When two documents fill the same detail (Date of Birth), the earlier document wins within a tier. */
 const DOC_PRIORITY: readonly ParentDocType[] = ["passport", "aadhaar", "pan"];
 
-/** Parent details OCR can fill (the targets above), in Saved Person Details order. */
+/** Details a parent's OWN documents can fill (the PARENT_FIELD_TARGET targets), in Saved Person Details order. */
 export const OCR_PERSON_DETAIL_KEYS: readonly PersonDetailKey[] = [
   "aadhaar_name", "pan_name", "aadhaar_number", "pan_number", "nationality", "date_of_birth",
   "passport_number", "passport_issue_date", "passport_expiry_date", "passport_issuing_authority",
 ];
+/**
+ * 050: every detail OCR can fill for a person: the student's own three documents (incl. passport name + address), a
+ * parent's own documents plus their name as printed on the Student Passport.
+ */
+export function ocrPersonDetailKeys(role: IdentityRole): readonly PersonDetailKey[] {
+  return role === "student" ? ["passport_name", ...OCR_PERSON_DETAIL_KEYS, "passport_address"] : ["passport_name", ...OCR_PERSON_DETAIL_KEYS];
+}
+/** One OCR source of a person's detail: whose document, which document and which field. */
+export type OcrSourceRef = { role: IdentityRole; doc: ParentDocType; field: IdentityDocFieldKey };
+/** The documents (in tier-internal priority) that can fill `key` for `role` (≡ the mapping documented above). */
+export function ocrSourcesFor(role: IdentityRole, key: PersonDetailKey): OcrSourceRef[] {
+  const out: OcrSourceRef[] = [];
+  if (role !== "student" && key === "passport_name") out.push({ role: "student", doc: "passport", field: STUDENT_PASSPORT_PARENT_NAME[role] });
+  for (const doc of DOC_PRIORITY) {
+    const map = (role === "student" ? STUDENT_FIELD_TARGET[doc] : PARENT_FIELD_TARGET[doc]) as Record<string, PersonDetailKey | null>;
+    for (const [field, target] of Object.entries(map)) if (target === key) out.push({ role, doc, field: field as IdentityDocFieldKey });
+  }
+  return out;
+}
 /** Values read from a document that no affidavit field uses (shown in the review card only). */
 export const PARENT_OWN_KEYS = ["passport_holder_name", "aadhaar_address", "passport_address"] as const;
 export type ParentOwnKey = (typeof PARENT_OWN_KEYS)[number];
@@ -118,12 +174,13 @@ type Checked = { value: string | null; cap: FieldConfidence };
 const NAME = /^[A-Za-z][A-Za-z .'-]{0,118}[A-Za-z.]$/;
 
 /** Shape checks per field. `today` = ISO day (dates in the future are not a date of birth / issue). */
-export function checkParentField(field: ParentDocFieldKey, raw: unknown, today: string): Checked {
+export function checkParentField(field: IdentityDocFieldKey, raw: unknown, today: string): Checked {
   const v = squash(raw);
   if (!v || /^(null|undefined|n\/?a|-+)$/i.test(v)) return { value: null, cap: "missing" };
   if (/[{}<>]/.test(v)) return { value: null, cap: "low" };
   switch (field) {
     case "aadhaar_name": case "pan_name": case "passport_holder_name":
+    case "father_name_on_student_passport": case "mother_name_on_student_passport":
       return v.length <= 120 && NAME.test(v) && !/\d/.test(v) ? { value: v, cap: "high" } : { value: null, cap: "low" };
     case "aadhaar_number": {
       const d = v.replace(/[\s-]/g, "");
@@ -134,7 +191,7 @@ export function checkParentField(field: ParentDocFieldKey, raw: unknown, today: 
     case "pan_number": {
       const p = v.replace(/\s/g, "").toUpperCase();
       if (!/^[A-Z]{5}\d{4}[A-Z]$/.test(p)) return { value: null, cap: "low" };
-      // 4th letter = holder type; a parent is an individual (P). Another valid type is kept but reviewed.
+      // 4th letter = holder type; a student / parent is an individual (P). Another valid type is kept but reviewed.
       if (p[3] === "P") return { value: p, cap: "high" };
       return "CHFATBLJG".includes(p[3]) ? { value: p, cap: "medium" } : { value: null, cap: "low" };
     }
@@ -179,11 +236,11 @@ export type ParentOcrRead = {
  * lower of the model's own score and what the value's shape allows; a low value is dropped (null). Cross-field: a
  * passport whose expiry is not after its issue date has both dates downgraded to low.
  */
-export function normaliseParentRead(doc: ParentDocType, raw: unknown, today: string): ParentOcrRead {
+export function normaliseParentRead(doc: ParentDocType, raw: unknown, today: string, role?: IdentityRole): ParentOcrRead {
   const source = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const fields: Record<string, string | null> = {};
   const confidence: Record<string, FieldConfidence> = {};
-  for (const key of PARENT_DOC_FIELDS[doc] as readonly ParentDocFieldKey[]) {
+  for (const key of identityDocFields(doc, role)) {
     const item = (source[key] && typeof source[key] === "object" ? source[key] : {}) as { value?: unknown; confidence?: unknown };
     const checked = checkParentField(key, item.value, today);
     let band = checked.value === null ? checked.cap : lower(confidenceBand(item.confidence, true), checked.cap);
@@ -198,8 +255,8 @@ export function normaliseParentRead(doc: ParentDocType, raw: unknown, today: str
 }
 
 /** The review lists and status the database derives for a stored read (≡ record_parent_doc_extraction). */
-export function reviewOf(doc: ParentDocType, read: ParentOcrRead, slotHasVerified: boolean) {
-  const keys = PARENT_DOC_FIELDS[doc] as readonly ParentDocFieldKey[];
+export function reviewOf(doc: ParentDocType, read: ParentOcrRead, slotHasVerified: boolean, role?: IdentityRole) {
+  const keys = identityDocFields(doc, role);
   const low = keys.filter((k) => read.confidence[k] === "low" || read.confidence[k] === "medium");
   const missing = PARENT_DOC_EXPECTED[doc].filter((k) => !read.fields[k] && read.confidence[k] !== "low");
   const status: ParentOcrStatus = low.length || missing.length || slotHasVerified ? "needs_review" : "extracted";
@@ -207,12 +264,12 @@ export function reviewOf(doc: ParentDocType, read: ParentOcrRead, slotHasVerifie
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Stored extractions → affidavit values (3-tier per field, per parent).
+// Stored extractions → affidavit values (3-tier per field, per person).
 // ---------------------------------------------------------------------------------------------------------------
 export type ParentDocExtraction = {
   id: string;
   student_id: string;
-  person_role: ParentRole;
+  person_role: IdentityRole;
   document_type: ParentDocType;
   dms_file_id: string;
   status: ParentOcrStatus;
@@ -234,8 +291,8 @@ export type ParentDocExtraction = {
 export type ParentProvenance = "ocr_verified" | "ocr_extracted" | "manual" | "crm" | "empty";
 export type ParentOcrSource = Extract<ParentProvenance, "ocr_verified" | "ocr_extracted">;
 export type ParentFieldValue = { value: string | null; source: ParentProvenance; document: ParentDocType | null; extractionId: string | null };
-/** What the affidavit registry reads: OCR-derived values only (tiers 1–2), per parent and Saved Person Details key. */
-export type ParentOcrValues = Record<ParentRole, Partial<Record<PersonDetailKey, { value: string; source: ParentOcrSource }>>>;
+/** What the affidavit registry reads: OCR-derived values only (tiers 1–2), per person and Saved Person Details key. */
+export type ParentOcrValues = Record<IdentityRole, Partial<Record<PersonDetailKey, { value: string; source: ParentOcrSource }>>>;
 
 type Candidate = { value: string; source: ParentOcrSource; document: ParentDocType; extractionId: string };
 const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.replace(/\s+/g, " ").trim() : null);
@@ -247,7 +304,7 @@ const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.replace(/\s+
  *      unreviewed replacement upload never overrides (or fills in around) values staff already verified.
  * Failed / pending reads contribute nothing.
  */
-function slotCandidates(rows: readonly ParentDocExtraction[], role: ParentRole, doc: ParentDocType, field: ParentDocFieldKey): Candidate | null {
+function slotCandidates(rows: readonly ParentDocExtraction[], role: IdentityRole, doc: ParentDocType, field: IdentityDocFieldKey): Candidate | null {
   const slot = rows.filter((r) => r.person_role === role && r.document_type === doc);
   const verified = slot.find((r) => r.is_active_verified && r.status === "verified" && r.verified_fields);
   if (verified) {
@@ -260,16 +317,12 @@ function slotCandidates(rows: readonly ParentDocExtraction[], role: ParentRole, 
   return v ? { value: v, source: "ocr_extracted", document: doc, extractionId: latest.id } : null;
 }
 
-/** Best OCR value for one Saved Person Details key of one parent: tier 1 from any document, else tier 2. */
-function ocrCandidate(rows: readonly ParentDocExtraction[], role: ParentRole, key: PersonDetailKey): Candidate | null {
+/** Best OCR value for one Saved Person Details key of one person: tier 1 from any source document, else tier 2. */
+function ocrCandidate(rows: readonly ParentDocExtraction[], role: IdentityRole, key: PersonDetailKey): Candidate | null {
   const found: Candidate[] = [];
-  for (const doc of DOC_PRIORITY) {
-    const map = PARENT_FIELD_TARGET[doc] as Record<string, PersonDetailKey | null>;
-    for (const [field, target] of Object.entries(map)) {
-      if (target !== key) continue;
-      const c = slotCandidates(rows, role, doc, field as ParentDocFieldKey);
-      if (c) found.push(c);
-    }
+  for (const source of ocrSourcesFor(role, key)) {
+    const c = slotCandidates(rows, source.role, source.doc, source.field);
+    if (c) found.push(c);
   }
   return found.find((c) => c.source === "ocr_verified") ?? found.find((c) => c.source === "ocr_extracted") ?? null;
 }
@@ -277,9 +330,9 @@ function ocrCandidate(rows: readonly ParentDocExtraction[], role: ParentRole, ke
 /** Tier 1–2 values for the affidavit context (`AffidavitStudentContext.parentOcr`). Rows of other students are ignored. */
 export function parentOcrValues(rows: readonly ParentDocExtraction[], studentId?: string): ParentOcrValues {
   const own = studentId ? rows.filter((r) => r.student_id === studentId) : rows;
-  const out: ParentOcrValues = { mother: {}, father: {} };
-  for (const role of PARENT_ROLES) {
-    for (const key of OCR_PERSON_DETAIL_KEYS) {
+  const out: ParentOcrValues = { student: {}, mother: {}, father: {} };
+  for (const role of IDENTITY_ROLES) {
+    for (const key of ocrPersonDetailKeys(role)) {
       const c = ocrCandidate(own, role, key);
       if (c) out[role][key] = { value: c.value, source: c.source };
     }
@@ -287,7 +340,7 @@ export function parentOcrValues(rows: readonly ParentDocExtraction[], studentId?
   return out;
 }
 
-export type ResolvedParentDetails = Record<ParentRole, {
+export type ResolvedParentDetails = Record<IdentityRole, {
   /** Every Saved Person Details key with its value and where it came from (4 tiers: verified OCR → OCR → saved → CRM → empty). */
   details: Record<PersonDetailKey, ParentFieldValue>;
   /** Document values no affidavit reads (own passport name, Aadhaar / passport address) — tiers 1–2 only. */
@@ -310,10 +363,10 @@ export function resolveParentDetails(input: {
   keys: readonly PersonDetailKey[];
 }): ResolvedParentDetails {
   const rows = input.studentId ? input.extractions.filter((r) => r.student_id === input.studentId) : input.extractions;
-  const resolve = (role: ParentRole) => {
+  const resolve = (role: IdentityRole) => {
     const details = {} as Record<PersonDetailKey, ParentFieldValue>;
     for (const key of input.keys) {
-      const ocr = OCR_PERSON_DETAIL_KEYS.includes(key) ? ocrCandidate(rows, role, key) : null;
+      const ocr = ocrPersonDetailKeys(role).includes(key) ? ocrCandidate(rows, role, key) : null;
       if (ocr) { details[key] = { value: ocr.value, source: ocr.source, document: ocr.document, extractionId: ocr.extractionId }; continue; }
       const saved = text(input.profiles?.[role]?.[key]);
       if (saved) { details[key] = { value: saved, source: "manual", document: null, extractionId: null }; continue; }
@@ -327,12 +380,12 @@ export function resolveParentDetails(input: {
     }
     return { details, own };
   };
-  return { mother: resolve("mother"), father: resolve("father") };
+  return { student: resolve("student"), mother: resolve("mother"), father: resolve("father") };
 }
 
 /** The slot rows that matter now: the latest upload and the verified record in force (may be the same row). */
 export function currentParentSlots(rows: readonly ParentDocExtraction[]) {
-  return PARENT_ROLES.flatMap((role) => PARENT_DOC_TYPES.map((doc) => {
+  return IDENTITY_ROLES.flatMap((role) => PARENT_DOC_TYPES.map((doc) => {
     const slot = rows.filter((r) => r.person_role === role && r.document_type === doc);
     const latest = slot.find((r) => r.is_latest) ?? null;
     const verified = slot.find((r) => r.is_active_verified) ?? null;
@@ -371,12 +424,18 @@ export const SENSITIVE_FIELD_TYPE: Partial<Record<string, SensitiveIdType>> = {
 export const PARENT_DATE_FIELDS: ReadonlySet<string> = new Set(["dob", "passport_issue_date", "passport_expiry_date"]);
 export const PARENT_LONG_FIELDS: ReadonlySet<string> = new Set(["address", "passport_address"]);
 /** Review-drawer labels (the parent's OWN passport name is never "Name as per Student's Passport"). */
-export const PARENT_REVIEW_LABEL: Record<ParentDocFieldKey, string> = {
+export const PARENT_REVIEW_LABEL: Record<IdentityDocFieldKey, string> = {
   ...PARENT_FIELD_LABEL,
   aadhaar_name: "Full Name", pan_name: "Full Name", passport_holder_name: "Passport Holder Name",
   passport_authority: "Issuing Authority / Place of Issue", passport_address: "Residential Address",
   passport_issue_date: "Date of Issue", passport_expiry_date: "Date of Expiry",
 };
+/** Review-drawer label of one person's field (050: the Student Passport's own names read as "as per Passport"). */
+export function identityReviewLabel(role: IdentityRole, field: string): string {
+  if (role === "student" && field === "passport_holder_name") return "Name as per Passport";
+  if (role === "student" && field === "passport_address") return "Residential Address as per Passport";
+  return PARENT_REVIEW_LABEL[field as IdentityDocFieldKey] ?? field;
+}
 
 /** Provenance cue text (≡ the Affidavit Generator review card). Empty = no cue. */
 export const PARENT_PROVENANCE_LABEL: Record<ParentProvenance, string> = {
@@ -385,7 +444,7 @@ export const PARENT_PROVENANCE_LABEL: Record<ParentProvenance, string> = {
 
 export type ParentSlotRows = { latest: ParentDocExtraction | null; verified: ParentDocExtraction | null };
 /** The latest upload's read and the verified record in force for one person × document. */
-export function parentSlot(rows: readonly ParentDocExtraction[], role: ParentRole, doc: ParentDocType): ParentSlotRows {
+export function parentSlot(rows: readonly ParentDocExtraction[], role: IdentityRole, doc: ParentDocType): ParentSlotRows {
   const slot = rows.filter((r) => r.person_role === role && r.document_type === doc);
   return { latest: slot.find((r) => r.is_latest) ?? null, verified: slot.find((r) => r.is_active_verified) ?? null };
 }
@@ -430,9 +489,9 @@ export function parentInlineId(rows: ParentSlotRows, doc: ParentDocType): string
 }
 
 /** Initial drawer values of the latest read: its verified values once verified, else what was read (blank = not read). */
-export function parentReviewDraft(doc: ParentDocType, latest: ParentDocExtraction | null): Record<string, string> {
+export function parentReviewDraft(doc: ParentDocType, latest: ParentDocExtraction | null, role?: IdentityRole): Record<string, string> {
   const source = latest?.status === "verified" ? latest.verified_fields ?? {} : latest?.status === "failed" ? {} : latest?.extracted_fields ?? {};
-  return Object.fromEntries((PARENT_DOC_FIELDS[doc] as readonly string[]).map((k) => [k, text(source[k]) ?? ""]));
+  return Object.fromEntries(identityDocFields(doc, role ?? latest?.person_role).map((k) => [k, text(source[k]) ?? ""]));
 }
 
 /** Quiet per-field cue of an unreviewed read: "Check this field" (medium / low confidence) or "Not detected". */
@@ -444,9 +503,9 @@ export function parentFieldCue(latest: ParentDocExtraction | null, field: string
 }
 
 /** Client checks matching fn_parent_ocr_clean / verify_parent_doc_extraction (the database stays the authority). */
-export function checkParentReview(doc: ParentDocType, draft: Record<string, string>, today: string) {
+export function checkParentReview(doc: ParentDocType, draft: Record<string, string>, today: string, role?: IdentityRole) {
   const errors: Record<string, string> = {};
-  const keys = PARENT_DOC_FIELDS[doc] as readonly ParentDocFieldKey[];
+  const keys = identityDocFields(doc, role);
   for (const k of keys) {
     const v = (draft[k] ?? "").replace(/\s+/g, " ").trim();
     if (!v) continue;
@@ -468,6 +527,6 @@ export function checkParentReview(doc: ParentDocType, draft: Record<string, stri
 }
 
 /** Drawer values → saveVerifiedParentOcr payload: every field of the document, blank = null. */
-export function parentVerifiedPayload(doc: ParentDocType, draft: Record<string, string>): Record<string, string | null> {
-  return Object.fromEntries((PARENT_DOC_FIELDS[doc] as readonly string[]).map((k) => [k, text(draft[k])]));
+export function parentVerifiedPayload(doc: ParentDocType, draft: Record<string, string>, role?: IdentityRole): Record<string, string | null> {
+  return Object.fromEntries(identityDocFields(doc, role).map((k) => [k, text(draft[k])]));
 }

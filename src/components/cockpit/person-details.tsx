@@ -14,7 +14,7 @@ import { IndianDateInput } from "@/components/ui/indian-date-input";
 import { cn, formatDateIN, formatDateTime } from "@/lib/utils";
 import { ParentOcrReviewDrawer, SensitiveInput, type ParentSlotKey } from "@/components/dms/parent-ocr-review-drawer";
 import {
-  PARENT_PROVENANCE_LABEL, SENSITIVE_FIELD_TYPE, parentDocTitle, type ParentFieldValue, type ParentRole,
+  PARENT_PROVENANCE_LABEL, SENSITIVE_FIELD_TYPE, parentDocTitle, type IdentityRole, type ParentFieldValue,
 } from "@/lib/parent-ocr-model";
 import { useCockpit } from "./context";
 
@@ -55,9 +55,10 @@ function checkDraft(d: Draft): Partial<Record<PersonDetailKey, string>> {
  * 044 · Settings → Affidavit Generator → Saved Person Details: the Student's, Mother's and Father's details exactly as
  * printed on their documents. Every affidavit pre-fills from them first, then from the CRM profile (shown as the hint
  * under a blank field). Drafts are kept per person while switching tabs; Save Details writes only the active person.
- * 049: in the Mother / Father tabs a detail read from that parent's Aadhaar / PAN / own Passport (verified, or an
- * unreviewed high-confidence read) is shown read-only with its provenance — it takes priority over the saved value — and
- * is corrected through the document's Review drawer. Identity numbers are masked until revealed.
+ * 049 + 050: in every tab a detail read from that person's Aadhaar / PAN / own Passport (verified, or an unreviewed
+ * high-confidence read) — or, for a parent's "Name as per Student's Passport", from the Student Passport — is shown
+ * read-only with its provenance (it takes priority over the saved value) and is corrected through that document's Review
+ * drawer. Identity numbers are masked until revealed.
  */
 export function PersonDetails() {
   const { data, staffName } = useCockpit();
@@ -81,13 +82,17 @@ export function PersonDetails() {
   const [pending, start] = useTransition();
   const [review, setReview] = useState<ParentSlotKey | null>(null);
   const parentIdentity = data.parentIdentity;
-  /** 049: the document value in force for a parent's detail (null = none; the saved / CRM value applies). */
+  /** 049 + 050: the document value in force for a person's detail (null = none; the saved / CRM value applies). */
   const documentValue = (key: PersonDetailKey): ParentFieldValue | null => {
-    if (active === "student" || !parentIdentity.available) return null;
-    const r = parentIdentity.resolved[active as ParentRole].details[key];
+    if (!parentIdentity.available) return null;
+    const r = parentIdentity.resolved[active].details[key];
     return r && (r.source === "ocr_verified" || r.source === "ocr_extracted") && r.value ? r : null;
   };
-  const ownPassportName = active !== "student" && parentIdentity.available ? parentIdentity.resolved[active as ParentRole].own.passport_holder_name : null;
+  // A parent's name on their OWN passport (no affidavit reads it). The Student's own passport name IS their passport_name.
+  const ownPassportName = active !== "student" && parentIdentity.available ? parentIdentity.resolved[active].own.passport_holder_name : null;
+  /** Whose document a value came from (a parent's passport_name is read from the Student Passport). */
+  const sourceRole = (extractionId: string | null): IdentityRole =>
+    parentIdentity.extractions.find((r) => r.id === extractionId)?.person_role ?? active;
 
   const draft = drafts[active] ?? saved(active);
   const dirty = (role: PersonRole) => !!drafts[role] && !same(drafts[role]!, saved(role));
@@ -159,7 +164,7 @@ export function PersonDetails() {
                 {section.key === "passport" && ownPassportName?.value ? (
                   <Field label={`${PERSON_ROLES.find((r) => r.key === active)!.label}’s Name as per own Passport`} htmlFor={`pd-${active}-own-passport-name`}
                     aside={<ProvenanceCue source={ownPassportName.source} />}
-                    hint={<>From {parentDocTitle(active as ParentRole, "passport")} · not the name on the student’s passport · <ReviewLink onClick={() => setReview({ role: active as ParentRole, doc: "passport" })} /></>}>
+                    hint={<>From {parentDocTitle(active, "passport")} · not the name on the student’s passport · <ReviewLink onClick={() => setReview({ role: active, doc: "passport" })} /></>}>
                     <Input id={`pd-${active}-own-passport-name`} value={ownPassportName.value} readOnly className="cursor-default bg-slate-50 text-ink-2" />
                   </Field>
                 ) : null}
@@ -169,17 +174,19 @@ export function PersonDetails() {
                   const sensitive = SENSITIVE_FIELD_TYPE[d.key];
                   const fromDoc = documentValue(d.key);
                   if (fromDoc?.document) {
-                    const slot = { role: active as ParentRole, doc: fromDoc.document };
+                    const slot = { role: sourceRole(fromDoc.extractionId), doc: fromDoc.document };
                     const savedValue = clean(saved(active)[d.key]);
                     return (
                       <Field key={id} label={label} htmlFor={id} aside={<ProvenanceCue source={fromDoc.source} />}
+                        className={d.type === "textarea" ? "sm:col-span-2" : undefined}
                         hint={<>From {parentDocTitle(slot.role, slot.doc)}{savedValue && savedValue !== fromDoc.value ? " · used instead of the saved value" : ""} · <ReviewLink onClick={() => setReview(slot)} /></>}>
                         {sensitive ? <SensitiveInput id={id} type={sensitive} value={fromDoc.value!} readOnly />
+                          : d.type === "textarea" ? <Textarea id={id} value={fromDoc.value!} rows={2} readOnly className="min-h-16 cursor-default bg-slate-50 text-ink-2" />
                           : <Input id={id} value={d.type === "date" ? formatDateIN(fromDoc.value) : fromDoc.value!} readOnly className="cursor-default bg-slate-50 text-ink-2" />}
                       </Field>
                     );
                   }
-                  const manual = active !== "student" && clean(draft[d.key]) !== "" && clean(draft[d.key]) === clean(saved(active)[d.key]);
+                  const manual = clean(draft[d.key]) !== "" && clean(draft[d.key]) === clean(saved(active)[d.key]);
                   return (
                     <Field key={id} label={label} htmlFor={id} error={errors[d.key]} hint={crmHint(d.key, d.type)}
                       aside={manual ? <ProvenanceCue source="manual" /> : null}

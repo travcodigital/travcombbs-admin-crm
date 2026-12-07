@@ -625,7 +625,7 @@ export type Database = {
       student_generated_affidavits: Table<StudentGeneratedAffidavitRow, never, never>;
       // 043/044: Saved Person Details (read-only for clients; written by save_affidavit_person_profile only).
       student_name_diversion_profiles: Table<StudentNameDiversionProfileRow, never, never>;
-      // 049: parent identity OCR (Mother / Father × Aadhaar / PAN / Passport), one row per uploaded DMS file. Read-only for
+      // 049 + 050: identity OCR (Student / Mother / Father × Aadhaar / PAN / Passport), one row per uploaded DMS file. Read-only for
       // clients; written by the file insert trigger, begin_parent_doc_extraction, record_parent_doc_extraction and
       // verify_parent_doc_extraction only.
       student_parent_doc_extractions: Table<import("@/lib/parent-ocr-model").ParentDocExtraction, never, never>;

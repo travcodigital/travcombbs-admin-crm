@@ -31,7 +31,7 @@ import {
   TIMELINE_EVENT_TYPES, TIMELINE_STATUSES, type TimelineReminder, type TimelineSnapshot, type TimelineStatus,
 } from "@/lib/process-timeline-model";
 import { NEET_FIELD_KEYS, NEET_FIELD_MAX, type NeetRecord } from "@/lib/neet";
-import { PARENT_DOC_TYPES, PARENT_ROLES, type ParentDocExtraction } from "@/lib/parent-ocr-model";
+import { IDENTITY_ROLES, PARENT_DOC_TYPES, type ParentDocExtraction } from "@/lib/parent-ocr-model";
 import { NEET_CREDENTIAL_MAX, NEET_PASSWORD_MAX, type NeetCredentials } from "@/lib/neet-credentials-model";
 import { NeetCredentialsKeyError, assertNeetKey, decryptNeetPassword, encryptNeetPassword, type EncryptedSecret } from "@/lib/neet-credentials";
 import { onboardStudentInput, optional, updateStudentInput, type OnboardStudentInput, type UpdateStudentInput } from "@/lib/schemas/student";
@@ -1425,14 +1425,14 @@ export async function saveAffidavitPersonProfile(input: SaveAffidavitPersonProfi
 }
 
 // ---------------------------------------------------------------------------
-// 049: Parent identity OCR (Mother / Father × Aadhaar / PAN / Passport). The database cleans and validates every value,
+// 049 + 050: Identity OCR (Student / Mother / Father × Aadhaar / PAN / Passport). The database cleans and validates every value,
 // decides the status (needs_review on any low / missing field or when verified values already exist) and logs field
 // NAMES only. Raw database errors are never logged for these calls (redactDbErrors).
 // ---------------------------------------------------------------------------
 const parentFieldValues = z.record(z.string().regex(/^[a-z_]{2,40}$/), z.string().max(400).nullable())
   .refine((r) => Object.keys(r).length <= 12, "Too many details.");
 const parentExtractionSchema = z.looseObject({
-  id: z.uuid(), student_id: z.uuid(), person_role: z.enum(PARENT_ROLES), document_type: z.enum(PARENT_DOC_TYPES), dms_file_id: z.uuid(),
+  id: z.uuid(), student_id: z.uuid(), person_role: z.enum(IDENTITY_ROLES), document_type: z.enum(PARENT_DOC_TYPES), dms_file_id: z.uuid(),
   status: z.enum(["pending", "extracted", "needs_review", "verified", "failed"]),
   extracted_fields: z.record(z.string(), z.string().nullable()), field_confidence: z.record(z.string(), z.enum(["high", "medium", "low", "missing"])),
   low_confidence_fields: z.array(z.string()), missing_fields: z.array(z.string()),
@@ -1443,7 +1443,7 @@ const parentExtractionSchema = z.looseObject({
 export const parseParentExtraction = (data: unknown) => parentExtractionSchema.parse(data) as unknown as ParentDocExtraction;
 
 export const beginParentDocExtractionInput = z.object({
-  studentId: z.uuid(), dmsFileId: z.uuid(), personRole: z.enum(PARENT_ROLES), documentType: z.enum(PARENT_DOC_TYPES),
+  studentId: z.uuid(), dmsFileId: z.uuid(), personRole: z.enum(IDENTITY_ROLES), documentType: z.enum(PARENT_DOC_TYPES),
 });
 export type BeginParentDocExtractionInput = z.input<typeof beginParentDocExtractionInput>;
 /** Starts (or restarts) reading one parent document file: returns its 'pending' extraction. A verified one is refused. */

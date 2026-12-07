@@ -4107,3 +4107,148 @@ catch (e) { ok('049: an extraction can never move to another person / file', e.h
 for (const id of [pre, preRu, g]) await as('exec','select delete_student_permanently($1)',[id]);
 ok('049: permanent deletion cascades the extractions', (await db.query('select count(*)::int n from student_parent_doc_extractions where student_id=any($1)',[[pre, preRu, g]])).rows[0].n===0);
 }
+
+// ---------------------------------------------------------------- 050 Student identity OCR (Student Passport / Aadhaar / PAN)
+{
+const sql050 = readSql(laterMigrations.find(name => name.startsWith('050')));
+const uniId = async code => (await as('exec','select id from universities where code=$1',[code]))[0].id;
+const enroll = async (name, code='SEU') => (await as('exec',
+  "insert into students(first_name,university_id,date_of_birth,state) values($1,$2,(current_date - interval '20 years')::date,'Goa') returning id",[name,await uniId(code)]))[0].id;
+const activate = sid => as('exec',"select record_admission_payment($1,'full',0,(select amount from student_fees where student_id=$1 and code='ADMISSION_FEE' and retired_at is null),now()-interval '3 hours','upi')",[sid]);
+const byCode = async (sid, code) => (await db.query('select i.* from student_dms_items i join dms_item_templates t on t.id=i.template_item_id where i.student_id=$1 and t.code=$2 and not i.is_archived',[sid,code])).rows[0];
+const register = async (sid, item, name, replace=null) => {
+  const path = `dms/${sid}/stage-${item.stage_number}/${item.tab_category}/${item.id}/${crypto.randomUUID()}-${name}.pdf`;
+  await as('exec',"insert into storage.objects(bucket_id,name) values('student-documents',$1)",[path]);
+  return (await as('exec',"select register_dms_file($1,$2,$3,'application/pdf',321,$4) id",[item.id, path, name+'.pdf', replace]))[0].id;
+};
+const completeStep = async (sid, code) => {
+  const root = await byCode(sid, code);
+  const docs = (await db.query("select * from student_dms_items where parent_item_id=$1 and not is_archived and not is_optional and not is_folder and status not in ('completed','not_applicable') order by sort_order",[root.id])).rows;
+  for (const it of docs) await register(sid, it, code.toLowerCase()+'-'+it.sort_order);
+};
+const stepOf = async (sid, code) => (await as('exec','select * from student_dms_steps where student_id=$1 and step_code=$2',[sid,code]))[0];
+const fileOf = async (sid, code) => (await db.query('select id from student_dms_files where dms_item_id=$1 and is_current',[(await byCode(sid,code)).id])).rows[0].id;
+const ext = async fileId => (await db.query('select * from student_parent_doc_extractions where dms_file_id=$1',[fileId])).rows[0];
+const record = (id, outcome, fields={}, confidence={}, error=null) =>
+  as('exec','select record_parent_doc_extraction($1,$2,$3::jsonb,$4::jsonb,$5) r',[id,outcome,JSON.stringify(fields),JSON.stringify(confidence),error]).then(r => r[0].r);
+const verify = (sid, id, fields) => as('exec','select verify_parent_doc_extraction($1,$2,$3::jsonb) r',[sid,id,JSON.stringify(fields)]).then(r => r[0].r);
+const begin = (sid, file, role, doc) => as('exec','select begin_parent_doc_extraction($1,$2,$3,$4) r',[sid,file,role,doc]).then(r => r[0].r);
+const high = keys => Object.fromEntries(keys.map(k => [k,'high']));
+const visaCount = async sid => (await as('exec','select count(*)::int n from v_student_visa_requirements where student_id=$1',[sid]))[0].n;
+const STUDENT_CODES = { STUDENT_PASSPORT:'student/passport', AADHAAR_CARD:'student/aadhaar', PAN_CARD:'student/pan' };
+
+// ---- Before 050: Georgia + Russia students with a complete Document Collection (Student Passport / Aadhaar / PAN uploaded).
+const pre = await enroll('Student OCR Pre 050');
+await activate(pre); await completeStep(pre, 'DOCUMENT_COLLECTION');
+const preRu = await enroll('Student OCR Russia Pre 050', 'CSMU');
+await activate(preRu); await completeStep(preRu, 'DOCUMENT_COLLECTION');
+ok('050 fixture: Document Collection complete before the migration', (await stepOf(pre,'DOCUMENT_COLLECTION')).status==='completed'
+  && (await stepOf(preRu,'DOCUMENT_COLLECTION')).status==='completed');
+const state050 = async () => JSON.stringify({
+  items:(await db.query('select id,status,is_optional,is_archived,updated_at,title,sort_order,special_kind from student_dms_items order by id')).rows,
+  files:(await db.query('select id,dms_item_id,is_current,version_number from student_dms_files order by id')).rows,
+  steps:(await db.query('select * from student_dms_steps order by student_id, display_number')).rows,
+  timeline:(await db.query('select * from student_timeline_steps order by id')).rows,
+  tlEvents:(await db.query('select * from student_timeline_events order by id')).rows,
+  tlRem:(await db.query('select * from student_timeline_reminders order by id')).rows,
+  visa:(await db.query('select * from v_student_visa_requirements order by student_id, readiness_order')).rows,
+  students:(await db.query('select * from students order by id')).rows,
+  profiles:(await db.query('select * from student_name_diversion_profiles order by id')).rows,
+  affidavits:(await db.query('select * from student_generated_affidavits order by id')).rows,
+  extractions:(await db.query('select * from student_parent_doc_extractions order by id')).rows });
+const before050 = await state050();
+const visaBefore = [await visaCount(pre), await visaCount(preRu)];
+
+await db.exec(sql050);
+console.log('applied 050');
+const tags050 = async () => JSON.stringify((await db.query('select id,parent_identity_role,parent_identity_doc from student_dms_items where parent_identity_role is not null order by id')).rows);
+const firstTags = await tags050();
+await db.exec(sql050);
+ok('050 is idempotent (second run changes no tag)', firstTags === await tags050());
+ok('050: zero existing CRM state touched — item statuses / is_optional / updated_at, files, steps, 048 timeline, 047 visa readiness, students, saved details, affidavits, extractions',
+  before050 === await state050());
+ok('050: visa readiness counters unchanged (Georgia 9, Russia 3)', JSON.stringify(visaBefore)==='[9,3]' && (await visaCount(pre))===9 && (await visaCount(preRu))===3);
+ok('050: no extraction is invented for Student files uploaded before 050', (await db.query("select count(*)::int n from student_parent_doc_extractions where person_role='student'")).rows[0].n===0);
+
+// ---- Slots: the three EXISTING Student documents, tagged in every layout; nothing duplicated, the passport stays required.
+const tpl = (await db.query(`select t.layout, t.code, t.title, t.is_optional, t.parent_identity_doc doc,
+  (select p.code from dms_item_templates p where p.id=t.parent_template_id) parent from dms_item_templates t where t.parent_identity_role='student' order by t.layout, t.sort_order`)).rows;
+for (const layout of ['georgia_v2','russia_v1']) {
+  const rows = tpl.filter(r => r.layout===layout);
+  ok(`050: ${layout} tags exactly STUDENT_PASSPORT / AADHAAR_CARD / PAN_CARD under DOCUMENT_COLLECTION (required, unchanged)`, rows.length===3
+    && rows.every(r => STUDENT_CODES[r.code]==='student/'+r.doc && r.parent==='DOCUMENT_COLLECTION' && r.is_optional===false));
+  ok(`050: ${layout} gained no template item`, (await db.query("select count(*)::int n from dms_item_templates where layout=$1 and code in ('STUDENT_PASSPORT','AADHAAR_CARD','PAN_CARD')",[layout])).rows[0].n===3);
+}
+ok('050: legacy templates are tagged by their frozen titles', JSON.stringify(tpl.filter(r => r.layout==='legacy').map(r => r.title+'='+r.doc).sort())
+  === JSON.stringify(['Aadhaar Card=aadhaar','PAN Card=pan','Student Passport=passport']));
+for (const sid of [pre, preRu]) {
+  const tagged = (await db.query(`select t.code, i.parent_identity_role||'/'||i.parent_identity_doc tag, i.is_optional from student_dms_items i
+    join dms_item_templates t on t.id=i.template_item_id where i.student_id=$1 and i.parent_identity_role='student'`,[sid])).rows;
+  ok('050: existing student items tagged in place (3)', tagged.length===3 && tagged.every(r => STUDENT_CODES[r.code]===r.tag && !r.is_optional));
+  ok('050: parent tags unchanged (6)', (await db.query("select count(*)::int n from student_dms_items where student_id=$1 and parent_identity_role in ('mother','father')",[sid])).rows[0].n===6);
+}
+try { await db.query("update student_dms_items set is_optional=false where student_id=$1 and parent_identity_role='mother' and parent_identity_doc='passport'",[pre]); ok('050: parent passports stay optional', false); }
+catch (e) { ok('050: parent passports stay optional', /parent_passport_optional/.test(e.message)); }
+try { await db.query("update student_dms_items set parent_identity_role='guardian' where student_id=$1 and parent_identity_role='student'",[pre]); ok('050: role check', false); }
+catch (e) { ok('050: only student / mother / father are identity roles', /parent_identity_check/.test(e.message)); }
+
+// ---- Files uploaded before 050: "Read details" starts a read of the existing file (no re-upload).
+const prePass = await fileOf(pre,'STUDENT_PASSPORT');
+const read0 = await begin(pre, prePass, 'student', 'passport');
+ok('050: a Student Passport uploaded before 050 can be read in one call', read0.status==='pending' && read0.person_role==='student' && read0.is_latest);
+await expectErr('050: begin refuses the wrong person for a Student file', 'exec', 'select begin_parent_doc_extraction($1,$2,$3,$4)',[pre,prePass,'father','passport'], 'PARENT_DOC_MISMATCH');
+await expectErr('050: begin refuses an unknown role', 'exec', 'select begin_parent_doc_extraction($1,$2,$3,$4)',[pre,prePass,'guardian','passport'], 'VALIDATION_FAILED');
+
+// ---- New students: provisioning snapshots nine tags; Student uploads stage student extractions; nothing blocks Stage 1 / 048.
+const g = await enroll('Student OCR 050');
+await activate(g);
+ok('050: a new student gets 9 tagged items (3 student + 6 parent)', (await db.query(`select count(*) filter (where parent_identity_role='student')::int s,
+  count(*)::int n from student_dms_items where student_id=$1 and parent_identity_role is not null`,[g])).rows[0].n===9);
+await completeStep(g, 'DOCUMENT_COLLECTION');
+ok('050: Document Collection completes exactly as before', (await stepOf(g,'DOCUMENT_COLLECTION')).status==='completed');
+ok('050: the 048 Document Collection deadline completes',
+  (await as('exec',"select status from v_student_timeline_steps where student_id=$1 and rule_code='DOCUMENT_COLLECTION'",[g]))[0].status.startsWith('completed'));
+const sPass = await fileOf(g,'STUDENT_PASSPORT'), sAad = await fileOf(g,'AADHAAR_CARD'), sPan = await fileOf(g,'PAN_CARD');
+const staged = (await db.query("select document_type, status from student_parent_doc_extractions where student_id=$1 and person_role='student' order by 1",[g])).rows;
+ok('050: each Student upload stages one pending extraction', staged.map(r => r.document_type).join()==='aadhaar,pan,passport' && staged.every(r => r.status==='pending'));
+
+// ---- Reads: front + back page, barcode-only last page, Aadhaar, PAN; strict per-person keys.
+const SP = { passport_holder_name:'PRAGS NAIK', passport_number:'z 7654321', nationality:'INDIAN', dob:'2006-04-12',
+  passport_issue_date:'2022-01-10', passport_expiry_date:'2032-01-09', passport_authority:'PANAJI',
+  passport_address:'H No 12, Altinho, Panaji, Goa', father_name_on_student_passport:'RAMESH NAIK', mother_name_on_student_passport:'SUNITA NAIK' };
+const sp = await record((await ext(sPass)).id, 'extracted', SP, high(Object.keys(SP)));
+ok('050: Student Passport front + back page → extracted with the parents\' names', sp.status==='extracted' && sp.extracted_fields.passport_number==='Z7654321'
+  && sp.extracted_fields.father_name_on_student_passport==='RAMESH NAIK' && sp.extracted_fields.mother_name_on_student_passport==='SUNITA NAIK');
+const FRONT = Object.fromEntries(Object.entries(SP).slice(0,7));
+const rp = await record(read0.id, 'extracted', { ...FRONT, passport_address:null, father_name_on_student_passport:null, mother_name_on_student_passport:null }, high(Object.keys(FRONT)));
+ok('050: barcode-only / single-page scan → back-page fields null and never flagged', rp.status==='extracted' && rp.missing_fields.length===0
+  && rp.field_confidence.father_name_on_student_passport==='missing' && rp.extracted_fields.passport_address===null);
+const sa = await record((await ext(sAad)).id, 'extracted', { aadhaar_name:'Prags Ramesh Naik', aadhaar_number:'4567 8901 2345' }, high(['aadhaar_name','aadhaar_number']));
+ok('050: Student Aadhaar read (digits normalised)', sa.status==='extracted' && sa.extracted_fields.aadhaar_number==='456789012345');
+await expectErr('050: a malformed Student PAN is refused', 'exec', 'select record_parent_doc_extraction($1,$2,$3::jsonb,$4::jsonb,null)',
+  [(await ext(sPan)).id,'extracted',JSON.stringify({ pan_number:'CDEPN34567' }),'{}'], 'VALIDATION_FAILED');
+await expectErr('050: Student-passport parent names are refused on an Aadhaar read', 'exec', 'select record_parent_doc_extraction($1,$2,$3::jsonb,$4::jsonb,null)',
+  [(await ext(sPan)).id,'extracted',JSON.stringify({ father_name_on_student_passport:'X' }),'{}'], 'VALIDATION_FAILED');
+const fPass = await register(g, await byCode(g,'FATHER_PASSPORT'), 'father-passport');
+await expectErr("050: a parent's OWN passport never takes the Student-passport fields", 'exec', 'select record_parent_doc_extraction($1,$2,$3::jsonb,$4::jsonb,null)',
+  [(await ext(fPass)).id,'extracted',JSON.stringify({ father_name_on_student_passport:'RAMESH NAIK' }),'{}'], 'VALIDATION_FAILED');
+const span = await record((await ext(sPan)).id, 'extracted', { pan_name:'PRAGS R NAIK', pan_number:'cdepn3456m' }, high(['pan_name','pan_number']));
+ok('050: Student PAN read', span.status==='extracted' && span.extracted_fields.pan_number==='CDEPN3456M');
+ok('050: Student and parent rows stay separate', (await db.query("select count(*)::int n from student_parent_doc_extractions where student_id=$1 and person_role<>'student' and extracted_fields::text like '%PRAGS%'",[g])).rows[0].n===0);
+
+// ---- Verify: field names only in Activity; nothing written to students / saved details / affidavits.
+const crmBefore = JSON.stringify({ s:(await db.query('select * from students where id=$1',[g])).rows, p:(await db.query('select * from student_name_diversion_profiles where student_id=$1',[g])).rows,
+  a:(await db.query('select * from student_generated_affidavits where student_id=$1',[g])).rows });
+const v = await verify(g, sp.id, { ...SP, mother_name_on_student_passport:'SUNITA R NAIK' });
+ok('050: verify a Student Passport (back-page correction kept)', v.status==='verified' && v.is_active_verified && v.verified_fields.mother_name_on_student_passport==='SUNITA R NAIK');
+ok('050: parent_ocr.corrected names only the corrected field', JSON.stringify((await db.query("select details->'fields' f from activity_logs where action='parent_ocr.corrected' and entity_id=$1",[sp.id])).rows.map(r => r.f))
+  ==='[["mother_name_on_student_passport"]]');
+ok('050: verification never writes students, Saved Person Details or generated affidavits', crmBefore === JSON.stringify({ s:(await db.query('select * from students where id=$1',[g])).rows,
+  p:(await db.query('select * from student_name_diversion_profiles where student_id=$1',[g])).rows, a:(await db.query('select * from student_generated_affidavits where student_id=$1',[g])).rows }));
+const logs = (await db.query("select details::text d from activity_logs where action like 'parent_ocr.%' and details->>'person_role'='student'")).rows;
+const SECRETS = ['456789012345','4567 8901 2345','CDEPN3456M','cdepn3456m','Z7654321','z 7654321','PRAGS','Prags','RAMESH','SUNITA','Altinho','PANAJI'];
+ok('050: Student activity holds field names only — zero raw IDs, names or addresses', logs.length>=5 && logs.every(l => SECRETS.every(s => !l.d.includes(s)) && !/\d{8,}/.test(l.d)));
+
+for (const id of [pre, preRu, g]) await as('exec','select delete_student_permanently($1)',[id]);
+ok('050: permanent deletion cascades the Student extractions', (await db.query('select count(*)::int n from student_parent_doc_extractions where student_id=any($1)',[[pre, preRu, g]])).rows[0].n===0);
+}

@@ -701,7 +701,9 @@ export function CompactChecklist({ items, parent = null, grid = false }: { items
   const view: ViewOpts = { showTag: false };
   const all = items.filter(item => item.parent_item_id === parent).sort(taskOrder);
   // 049: the Mother / Father identity documents render together under person sub-labels (found by tag, never by code).
-  const parentDocs = all.filter(item => !item.is_folder && item.status !== "not_applicable" && parentSlotOf(item));
+  // 050: the Student's own Passport / Aadhaar / PAN stay in place in Document Collection (their DocumentSlot carries the OCR line).
+  const parentDocs = all.filter(item => !item.is_folder && item.status !== "not_applicable" && parentSlotOf(item)
+    && item.parent_identity_role !== "student");
   const sorted = all.filter(item => !parentDocs.includes(item));
   const rows = grid ? pairDocumentSlots(sorted) : sorted;
   const wide = grid ? FULL_ROW : null;

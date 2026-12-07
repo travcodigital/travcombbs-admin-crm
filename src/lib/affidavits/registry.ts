@@ -136,7 +136,7 @@ export type AffidavitStudentContext = {
 };
 
 /** 049: per parent, the Saved Person Details keys filled from a parent identity document. */
-export type ParentOcrContext = Partial<Record<"mother" | "father", Partial<Record<PersonDetailKey, { value: string; source: "ocr_verified" | "ocr_extracted" }>>>>;
+export type ParentOcrContext = Partial<Record<"student" | "mother" | "father", Partial<Record<PersonDetailKey, { value: string; source: "ocr_verified" | "ocr_extracted" }>>>>;
 /** ocr_verified / ocr_extracted (049) → saved (044) → crm. */
 export type AffidavitSource = "ocr_verified" | "ocr_extracted" | "saved" | "crm";
 type Suggestion = { value: string; source: AffidavitSource } | null;
@@ -205,9 +205,8 @@ function text(value: string | null | undefined): string | null {
 const crm = (value: string | null | undefined): Suggestion => { const v = text(value); return v ? { value: v, source: "crm" } : null; };
 const fixed = (value: string | null): Suggestion => (value ? { value, source: "crm" } : null);
 
-/** 049: a parent's value read from their own identity document (verified first; never for the student). */
+/** 049 + 050: a person's value read from their identity documents (verified first). */
 function ocrValue(ctx: AffidavitStudentContext, role: PersonRole, key: PersonDetailKey): Suggestion {
-  if (role === "student") return null;
   const hit = ctx.parentOcr?.[role]?.[key];
   const value = text(hit?.value);
   return value && hit ? { value, source: hit.source } : null;

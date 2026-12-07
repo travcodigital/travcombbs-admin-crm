@@ -40,7 +40,7 @@ export type Item = ChecklistFields & { payment_category: PaymentCategoryKey | nu
   payment_auto_na: boolean;
   /** 049: parent identity slot (uploads here are read by parent OCR for the Affidavit Generator). */
   parent_identity_role?: ParentIdentityRole | null; parent_identity_doc?: ParentIdentityDoc | null };
-export type ParentIdentityRole = "mother" | "father";
+export type ParentIdentityRole = "student" | "mother" | "father";
 export type ParentIdentityDoc = "aadhaar" | "pan" | "passport";
 export type LinkedTravelDoc = "flight_ticket" | "visa";
 /**

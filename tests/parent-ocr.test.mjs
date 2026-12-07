@@ -12,6 +12,9 @@ import {
   checkParentReview, parentFieldCue, parentInlineId, parentOcrChip, parentReviewDraft, parentSlot, parentVerifiedPayload,
 } from "../src/lib/parent-ocr-model.ts";
 import {
+  STUDENT_PASSPORT_PARENT_FIELDS, identityDocFields, identityReviewLabel, ocrPersonDetailKeys, parentDocTitle,
+} from "../src/lib/parent-ocr-model.ts";
+import {
   AFFIDAVIT_TEMPLATES, PERSON_DETAIL_KEYS, personProfilesFrom, personValue, resolveAffidavitFields, validateAffidavitValues,
 } from "../src/lib/affidavits/registry.ts";
 
@@ -30,7 +33,7 @@ const STUDENT = { id: S1, full_name: "Prags Naik", gender: "female", date_of_bir
 let seq = 0;
 /** One stored extraction row (as the database returns it). */
 function row(role, doc, fields, opts = {}) {
-  const keys = PARENT_DOC_FIELDS[doc];
+  const keys = identityDocFields(doc, role);
   const extracted = Object.fromEntries(keys.map((k) => [k, fields[k] ?? null]));
   const confidence = Object.fromEntries(keys.map((k) => [k, opts.confidence?.[k] ?? (extracted[k] ? "high" : "missing")]));
   const verified = opts.verified ? Object.fromEntries(keys.map((k) => [k, opts.verified[k] ?? null])) : null;
@@ -270,12 +273,12 @@ test("an unreviewed replacement never overrides (or fills in around) verified va
 });
 
 test("missing documents are handled gracefully and other students' rows are ignored", () => {
-  assert.deepEqual(parentOcrValues([], S1), { mother: {}, father: {} });
+  assert.deepEqual(parentOcrValues([], S1), { student: {}, mother: {}, father: {} });
   const other = row("father", "aadhaar", { aadhaar_name: "Someone Else" }, { student: S2 });
-  assert.deepEqual(parentOcrValues([other], S1), { mother: {}, father: {} });
+  assert.deepEqual(parentOcrValues([other], S1), { student: {}, mother: {}, father: {} });
   const r = resolveParentDetails({ extractions: [other], studentId: S1, keys: PERSON_DETAIL_KEYS });
   assert.ok(Object.values(r.father.details).every((d) => d.source === "empty"));
-  assert.equal(currentParentSlots([]).length, 6);
+  assert.equal(currentParentSlots([]).length, 9, "050: Student + Mother + Father × Aadhaar / PAN / Passport");
   assert.ok(currentParentSlots([]).every((s) => !s.latest && !s.verified && !s.needsReview));
 });
 
@@ -423,4 +426,133 @@ test("the server reader and its routes never log document values", () => {
     const at = engine.indexOf(`operation: "${op}"`);
     assert.ok(at > 0 && engine.slice(at, at + 400).includes("redactDbErrors: true"), `${op} redacts database errors`);
   }
+});
+
+// ------------------------------------------------------------------------------------------------ 050 Student identity OCR
+const STUDENT_AADHAAR = aadhaar("45678901234");
+const SQL050 = fs.readFileSync(new URL("../supabase/migrations/050_student_identity_ocr.sql", import.meta.url), "utf8");
+const STUDENT_DOCS = [
+  row("student", "aadhaar", { aadhaar_name: "Prags Ramesh Naik", aadhaar_number: STUDENT_AADHAAR, dob: "2008-04-12", address: "Panaji, Goa" }),
+  row("student", "pan", { pan_name: "PRAGS R NAIK", pan_number: "CDEPN3456M" }),
+  row("student", "passport", { passport_holder_name: "PRAGS NAIK", passport_number: "Z7654321", nationality: "INDIAN", dob: "2008-04-12",
+    passport_issue_date: "2022-01-10", passport_expiry_date: "2032-01-09", passport_authority: "PANAJI", passport_address: "H No 12, Altinho, Panaji, Goa",
+    father_name_on_student_passport: "RAMESH NAIK", mother_name_on_student_passport: "SUNITA NAIK" }),
+];
+
+test("050: Student field lists match fn_identity_ocr_keys; the three tagged codes are the existing Document Collection items", () => {
+  assert.deepEqual([...identityDocFields("passport", "student")], [...PARENT_DOC_FIELDS.passport, ...STUDENT_PASSPORT_PARENT_FIELDS]);
+  assert.deepEqual([...identityDocFields("passport", "father")], [...PARENT_DOC_FIELDS.passport], "parents' passports keep the 049 fields");
+  assert.deepEqual([...identityDocFields("aadhaar", "student")], [...PARENT_DOC_FIELDS.aadhaar]);
+  const extra = /array\['father_name_on_student_passport','mother_name_on_student_passport'\]/;
+  assert.match(SQL050.slice(SQL050.indexOf("function public.fn_identity_ocr_keys")), extra);
+  const tags = [...SQL050.matchAll(/\('([A-Z_]+)','(?:[^']|'')+','(aadhaar|pan|passport)',\d+\)/g)].map((m) => `${m[1]}=${m[2]}`);
+  assert.deepEqual(tags, ["STUDENT_PASSPORT=passport", "AADHAAR_CARD=aadhaar", "PAN_CARD=pan"]);
+  for (const m of ["031_georgia_workflow_rebuild.sql", "032_georgia_eqe_fix_and_russia_workflow.sql"]) {
+    const seed = fs.readFileSync(new URL(`../supabase/migrations/${m}`, import.meta.url), "utf8");
+    for (const t of tags) assert.ok(seed.includes(`('${t.split("=")[0]}',1,'DOCUMENT_COLLECTION'`), `${t} seeded in ${m}`);
+  }
+  assert.doesNotMatch(SQL050, /insert into public\.student_dms_items/i, "050 never adds items to existing students");
+  assert.match(SQL050, /disable trigger touch[\s\S]+enable trigger touch/, "tags are backfilled without touching updated_at");
+});
+
+test("050: Student Passport front page + printed last page; barcode-only / single-page scans → clean nulls, never flagged", () => {
+  const front = { passport_holder_name: { value: "PRAGS NAIK", confidence: 0.98 }, passport_number: { value: "Z7654321", confidence: 0.99 },
+    nationality: { value: "INDIAN", confidence: 0.99 }, dob: { value: "2008-04-12", confidence: 0.97 }, passport_issue_date: { value: "2022-01-10", confidence: 0.97 },
+    passport_expiry_date: { value: "2032-01-09", confidence: 0.97 }, passport_authority: { value: "PANAJI", confidence: 0.95 } };
+  const both = normaliseParentRead("passport", { ...front, passport_address: { value: "H No 12, Altinho, Panaji", confidence: 0.93 },
+    father_name_on_student_passport: { value: "RAMESH NAIK", confidence: 0.96 }, mother_name_on_student_passport: { value: "SUNITA NAIK", confidence: 0.95 } }, TODAY, "student");
+  assert.equal(both.fields.father_name_on_student_passport, "RAMESH NAIK");
+  assert.equal(both.fields.mother_name_on_student_passport, "SUNITA NAIK");
+  assert.equal(both.fields.passport_address, "H No 12, Altinho, Panaji");
+  assert.equal(reviewOf("passport", both, false, "student").status, "extracted");
+  const barcodeOnly = normaliseParentRead("passport", { ...front, passport_address: { value: null, confidence: 0 },
+    father_name_on_student_passport: { value: null, confidence: 0 }, mother_name_on_student_passport: { value: "", confidence: 0 } }, TODAY, "student");
+  for (const k of ["passport_address", ...STUDENT_PASSPORT_PARENT_FIELDS]) {
+    assert.equal(barcodeOnly.fields[k], null, k);
+    assert.equal(barcodeOnly.confidence[k], "missing", k);
+  }
+  assert.deepEqual(reviewOf("passport", barcodeOnly, false, "student"), { low_confidence_fields: [], missing_fields: [], status: "extracted" },
+    "a missing last page never flags the read");
+  const guessed = normaliseParentRead("passport", { ...front, father_name_on_student_passport: { value: "R4MESH", confidence: 0.99 } }, TODAY, "student");
+  assert.equal(guessed.fields.father_name_on_student_passport, null, "a misread name is dropped, not guessed");
+  assert.equal(normaliseParentRead("passport", { father_name_on_student_passport: { value: "X Y", confidence: 1 } }, TODAY, "father").fields.father_name_on_student_passport,
+    undefined, "a parent's own passport never yields the Student-passport fields");
+});
+
+test("050: Student Aadhaar / PAN reuse 049's checks (Verhoeff, masked numbers, individual PAN)", () => {
+  const a = normaliseParentRead("aadhaar", { aadhaar_name: { value: "Prags Ramesh Naik", confidence: 0.95 }, aadhaar_number: { value: "XXXX XXXX 1234", confidence: 0.99 } }, TODAY, "student");
+  assert.equal(a.fields.aadhaar_number, null);
+  assert.equal(normaliseParentRead("aadhaar", { aadhaar_number: { value: STUDENT_AADHAAR, confidence: 0.99 } }, TODAY, "student").fields.aadhaar_number, STUDENT_AADHAAR);
+  assert.equal(normaliseParentRead("pan", { pan_number: { value: "cdepn3456m", confidence: 0.99 } }, TODAY, "student").confidence.pan_number, "high");
+});
+
+test("050: Student documents fill the Student's details; distinct names stay apart for Name Divergence", () => {
+  const v = parentOcrValues([...SIX, ...STUDENT_DOCS], S1);
+  assert.deepEqual(v.student.passport_name, { value: "PRAGS NAIK", source: "ocr_extracted" });
+  assert.equal(v.student.aadhaar_name.value, "Prags Ramesh Naik");
+  assert.equal(v.student.pan_name.value, "PRAGS R NAIK");
+  assert.equal(v.student.aadhaar_number.value, STUDENT_AADHAAR);
+  assert.equal(v.student.pan_number.value, "CDEPN3456M");
+  assert.equal(v.student.passport_number.value, "Z7654321");
+  assert.equal(v.student.passport_address.value, "H No 12, Altinho, Panaji, Goa");
+  assert.equal(v.student.bank_statement_name, undefined, "bank statement names are never read");
+  assert.equal(v.student.marksheet_name, undefined);
+  assert.ok(ocrPersonDetailKeys("student").includes("passport_address") && !ocrPersonDetailKeys("father").includes("passport_address"));
+  const studentText = JSON.stringify(v.student);
+  for (const parentValue of ["Ramesh Krishna", "RAMESH K NAIK", FATHER_AADHAAR, MOTHER_AADHAAR, "ABCPN1234K", "N1234567", "M7654321"]) assert.ok(!studentText.includes(parentValue), parentValue);
+  const profiles = personProfilesFrom([{ person_role: "student", bank_statement_name: "PRAGS NAIK BANK" }]);
+  const ctx = { student: STUDENT, university: null, today: TODAY, profiles, parentOcr: v, selection: "Student" };
+  const nd = Object.fromEntries(resolveAffidavitFields(T["name-diversion"], ctx).map((f) => [f.key, f]));
+  assert.equal(nd.name_passport.value, "PRAGS NAIK");
+  assert.equal(nd.name_aadhaar.value, "Prags Ramesh Naik");
+  assert.equal(nd.name_pan.value, "PRAGS R NAIK");
+  assert.equal(nd.name_bank_statement.value, "PRAGS NAIK BANK");
+  assert.equal(nd.name_passport.source, "ocr_extracted");
+});
+
+test("050: names on the Student Passport fill each parent's 'Name as per Student's Passport' — never their Aadhaar / PAN / own passport name", () => {
+  const v = parentOcrValues([...SIX, ...STUDENT_DOCS], S1);
+  assert.deepEqual(v.father.passport_name, { value: "RAMESH NAIK", source: "ocr_extracted" });
+  assert.deepEqual(v.mother.passport_name, { value: "SUNITA NAIK", source: "ocr_extracted" });
+  assert.equal(v.father.aadhaar_name.value, "Ramesh Krishna Naik");
+  assert.equal(v.father.pan_name.value, "RAMESH K NAIK");
+  const resolved = resolveParentDetails({ extractions: [...SIX, ...STUDENT_DOCS], studentId: S1, keys: PERSON_DETAIL_KEYS });
+  assert.equal(resolved.father.own.passport_holder_name.value, "RAMESH KRISHNA NAIK", "the father's own passport name is untouched");
+  assert.equal(resolved.father.details.passport_name.document, "passport");
+  assert.equal(resolved.father.details.passport_name.extractionId, STUDENT_DOCS[2].id, "sourced from the Student Passport row");
+  // Same tiers: a saved value wins over an UNREVIEWED low-confidence read; a verified read wins over the saved value.
+  const unsure = row("student", "passport", { father_name_on_student_passport: "RAMESH NAIK" }, { confidence: { father_name_on_student_passport: "medium" } });
+  const saved = personProfilesFrom([{ person_role: "father", passport_name: "RAMESH N" }]);
+  assert.equal(resolveParentDetails({ extractions: [unsure], studentId: S1, keys: PERSON_DETAIL_KEYS, profiles: saved }).father.details.passport_name.source, "manual");
+  const verified = row("student", "passport", {}, { verified: { father_name_on_student_passport: "RAMESH K. NAIK" } });
+  assert.deepEqual(resolveParentDetails({ extractions: [verified], studentId: S1, keys: PERSON_DETAIL_KEYS, profiles: saved }).father.details.passport_name.value, "RAMESH K. NAIK");
+  assert.equal(resolveParentDetails({ extractions: [verified], studentId: S1, keys: PERSON_DETAIL_KEYS }).mother.details.passport_name.source, "empty",
+    "the father's name never fills the mother");
+  const fs1 = Object.fromEntries(resolveAffidavitFields(T["name-diversion"], { student: STUDENT, university: null, today: TODAY,
+    parentOcr: parentOcrValues([verified], S1), selection: "Father" }).map((f) => [f.key, f]));
+  assert.equal(fs1.name_passport.value, "RAMESH K. NAIK");
+});
+
+test("050: review drawer + labels for the Student", () => {
+  assert.equal(parentDocTitle("student", "passport"), "Student Passport");
+  assert.equal(parentDocTitle("student", "pan"), "Student’s PAN Card");
+  assert.equal(identityReviewLabel("student", "passport_holder_name"), "Name as per Passport");
+  assert.equal(identityReviewLabel("student", "passport_address"), "Residential Address as per Passport");
+  assert.equal(identityReviewLabel("student", "father_name_on_student_passport"), "Father’s Name as per Student’s Passport");
+  assert.equal(identityReviewLabel("father", "passport_holder_name"), "Passport Holder Name");
+  const latest = STUDENT_DOCS[2];
+  const draft = parentReviewDraft("passport", latest, "student");
+  assert.equal(draft.mother_name_on_student_passport, "SUNITA NAIK");
+  const payload = parentVerifiedPayload("passport", { ...draft, father_name_on_student_passport: "" }, "student");
+  assert.equal(payload.father_name_on_student_passport, null);
+  assert.equal(Object.keys(payload).length, 10);
+  assert.equal(checkParentReview("passport", { ...draft, mother_name_on_student_passport: "<x>" }, TODAY, "student").errors.mother_name_on_student_passport,
+    "Remove { } < > characters.");
+  assert.equal(parentInlineId(parentSlot(STUDENT_DOCS, "student", "aadhaar"), "aadhaar"), maskSensitiveId(STUDENT_AADHAAR, "aadhaar"));
+  assert.deepEqual(parentOcrChip({ latest: null, verified: null }, true).retry, "Read details", "files uploaded before 050 are read in one click");
+});
+
+test("050: Document Collection keeps Student documents out of the parents' group", () => {
+  const src = fs.readFileSync(new URL("../src/components/dms/workspace.tsx", import.meta.url), "utf8");
+  assert.match(src, /parent_identity_role !== "student"/);
 });

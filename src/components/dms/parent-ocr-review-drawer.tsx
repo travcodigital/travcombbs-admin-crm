@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 049 · Parent identity OCR in the Student Profile: the status chip on each Mother / Father Aadhaar · PAN · Passport slot
+ * 049 + 050 · Identity OCR in the Student Profile: the status chip on each Student / Mother / Father Aadhaar · PAN · Passport slot
  * of Stage 1 → Document Collection, and the review drawer (compare with the original, correct, Save & Verify).
  * State comes only from `data.parentIdentity` (cockpit loader, live via Realtime on student_parent_doc_extractions);
  * nothing here recomputes or caches extraction state. Identity numbers are masked unless staff reveal them on purpose,
@@ -20,16 +20,16 @@ import { useCockpit } from "@/components/cockpit/context";
 import { emitParentOcrChange } from "@/lib/crm-sync-bus";
 import type { DmsFile, Item } from "@/lib/dms";
 import {
-  PARENT_DATE_FIELDS, PARENT_DOC_FIELDS, PARENT_DOC_LABEL, PARENT_LONG_FIELDS, PARENT_REVIEW_LABEL, PARENT_ROLE_LABEL, SENSITIVE_FIELD_TYPE,
-  checkParentReview, maskSensitiveId, parentDocTitle, parentFieldCue, parentInlineId, parentOcrChip, parentReviewDraft, parentSlot,
-  parentVerifiedPayload, type ParentDocExtraction, type ParentDocType, type ParentOcrChip, type ParentRole, type SensitiveIdType,
+  PARENT_DATE_FIELDS, PARENT_DOC_LABEL, PARENT_LONG_FIELDS, PARENT_ROLE_LABEL, SENSITIVE_FIELD_TYPE,
+  checkParentReview, identityDocFields, identityReviewLabel, maskSensitiveId, parentDocTitle, parentFieldCue, parentInlineId, parentOcrChip, parentReviewDraft, parentSlot,
+  parentVerifiedPayload, type ParentDocExtraction, type ParentDocType, type ParentOcrChip, type IdentityRole, type SensitiveIdType,
 } from "@/lib/parent-ocr-model";
 import { cn, formatDateIN, formatDateTime } from "@/lib/utils";
 import { openStoredFile } from "./file-actions";
 
-export type ParentSlotKey = { role: ParentRole; doc: ParentDocType };
+export type ParentSlotKey = { role: IdentityRole; doc: ParentDocType };
 
-/** The 049 tag of a checklist item (null = not a parent identity slot). */
+/** The 049/050 tag of a checklist item (null = not an identity document slot). */
 export function parentSlotOf(item: Pick<Item, "parent_identity_role" | "parent_identity_doc">): ParentSlotKey | null {
   return item.parent_identity_role && item.parent_identity_doc ? { role: item.parent_identity_role, doc: item.parent_identity_doc } : null;
 }
@@ -122,7 +122,9 @@ export function ParentOcrReviewDrawer({ slot, onClose }: { slot: ParentSlotKey |
   const chip = parentOcrChip(rows);
   return <SlideOverDrawer open={Boolean(slot)} onClose={onClose} width="form"
     title={active ? <span className="flex flex-wrap items-center gap-2">{PARENT_ROLE_LABEL[active.role]} · {PARENT_DOC_LABEL[active.doc]}<ParentOcrChipView chip={chip} /></span> : ""}
-    description={active ? (active.doc === "passport" ? "The parent’s own passport — separate from the name as printed on the student’s passport." : "Check every value against the original, correct it, then Save & Verify.") : undefined}>
+    description={active ? (active.doc !== "passport" ? "Check every value against the original, correct it, then Save & Verify."
+      : active.role === "student" ? "Front data page, plus the printed last page (address and parents’ names) when it is included — leave those blank if it is not."
+        : "The parent’s own passport — separate from the name as printed on the student’s passport.") : undefined}>
     {active && <ReviewBody key={`${rows.latest?.id ?? "none"}:${rows.latest?.updated_at ?? ""}`} slot={active} latest={rows.latest} verified={rows.verified} onDone={onClose} />}
   </SlideOverDrawer>;
 }
@@ -130,15 +132,16 @@ export function ParentOcrReviewDrawer({ slot, onClose }: { slot: ParentSlotKey |
 function ReviewBody({ slot, latest, verified, onDone }: { slot: ParentSlotKey; latest: ParentDocExtraction | null; verified: ParentDocExtraction | null; onDone: () => void }) {
   const { data, staffName } = useCockpit();
   const doc = slot.doc;
-  const keys = PARENT_DOC_FIELDS[doc] as readonly string[];
-  const [draft, setDraft] = useState(() => parentReviewDraft(doc, latest));
+  const role = slot.role;
+  const keys = identityDocFields(doc, role) as readonly string[];
+  const [draft, setDraft] = useState(() => parentReviewDraft(doc, latest, role));
   const [attempted, setAttempted] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const file = latest ? data.dmsFiles.find(f => f.id === latest.dms_file_id) ?? null : null;
   const compare = verified && latest && verified.id !== latest.id ? verified : null;
-  const check = checkParentReview(doc, draft, data.today);
-  const initial = parentReviewDraft(doc, latest);
+  const check = checkParentReview(doc, draft, data.today, role);
+  const initial = parentReviewDraft(doc, latest, role);
   const unchanged = keys.every(k => (draft[k] ?? "").trim() === (initial[k] ?? "").trim());
   const alreadyVerified = latest?.status === "verified";
 
@@ -149,7 +152,7 @@ function ReviewBody({ slot, latest, verified, onDone }: { slot: ParentSlotKey; l
     setServerError(null);
     if (!check.valid || latest.status === "pending") return;
     start(async () => {
-      const res = await saveVerifiedParentOcr(data.student.id, latest.id, parentVerifiedPayload(doc, draft));
+      const res = await saveVerifiedParentOcr(data.student.id, latest.id, parentVerifiedPayload(doc, draft, role));
       if (!res.ok) { setServerError(res.error.message); toast.error(res.error.message); return; }
       emitParentOcrChange(data.student.id, { refreshed: true });
       toast.success(`${parentDocTitle(slot.role, doc)} verified`, { description: "Affidavits now pre-fill from these details · logged to Activity (field names only)" });
@@ -171,7 +174,7 @@ function ReviewBody({ slot, latest, verified, onDone }: { slot: ParentSlotKey; l
         const before = compare?.verified_fields?.[k] ?? null;
         const sensitive = SENSITIVE_FIELD_TYPE[k];
         const differs = before !== null && before !== (draft[k] ?? "").trim();
-        return <Field key={k} label={PARENT_REVIEW_LABEL[k as keyof typeof PARENT_REVIEW_LABEL]} htmlFor={id} error={error}
+        return <Field key={k} label={identityReviewLabel(role, k)} htmlFor={id} error={error}
           className={PARENT_LONG_FIELDS.has(k) || k.endsWith("_name") ? "sm:col-span-2" : undefined}
           aside={cue ? <span className="text-[11px] font-medium text-amber-700">{cue}</span> : null}
           hint={compare ? <span className={cn(differs ? "text-amber-800" : "text-ink-4")}>
@@ -179,7 +182,7 @@ function ReviewBody({ slot, latest, verified, onDone }: { slot: ParentSlotKey; l
             {before !== null && !differs ? " · same" : ""}
           </span> : undefined}>
           {PARENT_DATE_FIELDS.has(k) ? (
-            <IndianDateInput id={id} value={draft[k] ?? ""} invalid={!!error} aria-label={PARENT_REVIEW_LABEL[k as keyof typeof PARENT_REVIEW_LABEL]}
+            <IndianDateInput id={id} value={draft[k] ?? ""} invalid={!!error} aria-label={identityReviewLabel(role, k)}
               disabled={latest.status === "pending"} onChange={v => setDraft(d => ({ ...d, [k]: v }))} />
           ) : PARENT_LONG_FIELDS.has(k) ? (
             <Textarea id={id} rows={2} maxLength={400} className="min-h-16" value={draft[k] ?? ""} disabled={latest.status === "pending"} aria-invalid={error ? true : undefined}
