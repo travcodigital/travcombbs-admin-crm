@@ -27,7 +27,7 @@ import { DROP_ACTIVE, useFileDrop, type FileDropHandlers } from "@/components/ui
 import { dmsFileDownloadName } from "@/lib/dms-download-name";
 import { emitCrmChange, hasCrmListener } from "@/lib/crm-sync-bus";
 import { DOCUMENT_TABLES } from "@/lib/realtime-sync";
-import { PARENT_DOC_LABEL, PARENT_DOC_TYPES, PARENT_ROLE_LABEL, PARENT_ROLES } from "@/lib/parent-ocr-model";
+import { IDENTITY_DOC_TYPES, PARENT_DOC_LABEL, PARENT_ROLE_LABEL, PARENT_ROLES } from "@/lib/parent-ocr-model";
 import { ParentOcrStatusLine, parentSlotOf } from "./parent-ocr-review-drawer";
 
 // ---------------------------------------------------------------- shared look (matches Overview)
@@ -701,7 +701,8 @@ export function CompactChecklist({ items, parent = null, grid = false }: { items
   const view: ViewOpts = { showTag: false };
   const all = items.filter(item => item.parent_item_id === parent).sort(taskOrder);
   // 049: the Mother / Father identity documents render together under person sub-labels (found by tag, never by code).
-  // 050: the Student's own Passport / Aadhaar / PAN stay in place in Document Collection (their DocumentSlot carries the OCR line).
+  // 050 + 051: the Student's own Passport / Aadhaar / PAN and Class 12th Marksheet stay in place in Document Collection (their
+  // DocumentSlot carries the OCR line).
   const parentDocs = all.filter(item => !item.is_folder && item.status !== "not_applicable" && parentSlotOf(item)
     && item.parent_identity_role !== "student");
   const sorted = all.filter(item => !parentDocs.includes(item));
@@ -749,7 +750,7 @@ function ParentIdentityGroup({ items, className }: { items: Item[]; className?: 
     <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
       {PARENT_ROLES.map(role => {
         const mine = items.filter(item => item.parent_identity_role === role)
-          .sort((a, b) => PARENT_DOC_TYPES.indexOf(a.parent_identity_doc!) - PARENT_DOC_TYPES.indexOf(b.parent_identity_doc!));
+          .sort((a, b) => IDENTITY_DOC_TYPES.indexOf(a.parent_identity_doc!) - IDENTITY_DOC_TYPES.indexOf(b.parent_identity_doc!));
         if (!mine.length) return null;
         return <section key={role} aria-label={`${PARENT_ROLE_LABEL[role]}’s identity documents`} className="min-w-0 space-y-1.5">
           <h4 className="px-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-4">{PARENT_ROLE_LABEL[role]}</h4>

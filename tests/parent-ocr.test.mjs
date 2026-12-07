@@ -168,7 +168,7 @@ test("each parent document fills only its own fields; Mother and Father never cr
   for (const motherValue of ["Sunita", "SUNITA", MOTHER_AADHAAR, "BCDPN2345L", "M7654321", "MUMBAI"]) assert.ok(!fatherText.includes(motherValue), motherValue);
 });
 
-test("own passport name never becomes 'Name as per Student's Passport'; bank statement / marksheet names are never filled", () => {
+test("own passport name never becomes 'Name as per Student's Passport'; parents' bank statement / marksheet names are never filled", () => {
   const v = parentOcrValues(SIX, S1);
   for (const role of ["mother", "father"]) {
     assert.equal(v[role].passport_name, undefined);
@@ -278,7 +278,7 @@ test("missing documents are handled gracefully and other students' rows are igno
   assert.deepEqual(parentOcrValues([other], S1), { student: {}, mother: {}, father: {} });
   const r = resolveParentDetails({ extractions: [other], studentId: S1, keys: PERSON_DETAIL_KEYS });
   assert.ok(Object.values(r.father.details).every((d) => d.source === "empty"));
-  assert.equal(currentParentSlots([]).length, 9, "050: Student + Mother + Father × Aadhaar / PAN / Passport");
+  assert.equal(currentParentSlots([]).length, 10, "050 + 051: Student × Aadhaar / PAN / Passport / Marksheet + Mother / Father × Aadhaar / PAN / Passport");
   assert.ok(currentParentSlots([]).every((s) => !s.latest && !s.verified && !s.needsReview));
 });
 
@@ -555,4 +555,103 @@ test("050: review drawer + labels for the Student", () => {
 test("050: Document Collection keeps Student documents out of the parents' group", () => {
   const src = fs.readFileSync(new URL("../src/components/dms/workspace.tsx", import.meta.url), "utf8");
   assert.match(src, /parent_identity_role !== "student"/);
+});
+
+// ------------------------------------------------------------------------------------------------ 051 · Student Class 12th Marksheet
+const SQL051 = fs.readFileSync(new URL("../supabase/migrations/051_student_marksheet_ocr.sql", import.meta.url), "utf8");
+const MARKSHEET = row("student", "marksheet", { marksheet_name: "NAIK PRAGS R." });
+
+test("051: marksheet field list matches fn_identity_ocr_keys; Student only; the tagged item is the existing CLASS_12_MARKSHEET", async () => {
+  const { IDENTITY_DOC_TYPES, identityDocTypesFor } = await import("../src/lib/parent-ocr-model.ts");
+  assert.deepEqual([...identityDocFields("marksheet", "student")], ["marksheet_name"]);
+  assert.deepEqual([...PARENT_DOC_EXPECTED.marksheet], ["marksheet_name"]);
+  assert.deepEqual([...identityDocFields("marksheet", "father")], [], "a parent's marksheet yields nothing");
+  assert.ok(identityDocTypesFor("student").includes("marksheet") && !identityDocTypesFor("mother").includes("marksheet"));
+  assert.deepEqual([...IDENTITY_DOC_TYPES], ["aadhaar", "pan", "passport", "marksheet"]);
+  const keys = SQL051.slice(SQL051.indexOf("function public.fn_identity_ocr_keys"));
+  assert.match(keys, /when p_doc='marksheet' then case when p_role='student' then array\['marksheet_name'\] end/);
+  assert.match(SQL051, /t\.code='CLASS_12_MARKSHEET'/);
+  assert.match(SQL051, /t\.title='Class 12th Marksheet'/);
+  assert.doesNotMatch(SQL051, /code='CLASS_10_MARKSHEET'|code='CLASS_12_LEAVING_CERTIFICATE'/, "Class 10th / Leaving Certificate are never tagged");
+  for (const m of ["031_georgia_workflow_rebuild.sql", "032_georgia_eqe_fix_and_russia_workflow.sql"]) {
+    const seed = fs.readFileSync(new URL(`../supabase/migrations/${m}`, import.meta.url), "utf8");
+    assert.ok(seed.includes("('CLASS_12_MARKSHEET',1,'DOCUMENT_COLLECTION'"), `CLASS_12_MARKSHEET seeded in ${m}`);
+  }
+  assert.doesNotMatch(SQL051, /insert into public\.(dms_item_templates|student_dms_items)/i, "051 adds no checklist item");
+  assert.match(SQL051, /disable trigger touch[\s\S]+enable trigger touch/, "tags are backfilled without touching updated_at");
+  assert.match(SQL051, /document_type <> 'marksheet' or person_role = 'student'/, "parents never accept a marksheet");
+  assert.doesNotMatch(SQL051, /add column/i, "044 already holds marksheet_name");
+});
+
+test("051: marksheet OCR keeps the exact printed spelling; unreadable / misread names are dropped, never guessed", () => {
+  const read = normaliseParentRead("marksheet", { marksheet_name: { value: "  NAIK   PRAGS R. ", confidence: 0.97 } }, TODAY, "student");
+  assert.deepEqual(read, { fields: { marksheet_name: "NAIK PRAGS R." }, confidence: { marksheet_name: "high" } }, "only whitespace collapsed");
+  assert.equal(reviewOf("marksheet", read, false, "student").status, "extracted");
+  assert.equal(reviewOf("marksheet", read, true, "student").status, "needs_review", "a replaced verified marksheet is always reviewed");
+  const medium = normaliseParentRead("marksheet", { marksheet_name: { value: "Prags Naik", confidence: 0.8 } }, TODAY, "student");
+  assert.equal(medium.confidence.marksheet_name, "medium");
+  assert.deepEqual(reviewOf("marksheet", medium, false, "student"), { low_confidence_fields: ["marksheet_name"], missing_fields: [], status: "needs_review" });
+  for (const bad of ["PR4GS NAIK", "<Prags>", "", null]) {
+    assert.equal(normaliseParentRead("marksheet", { marksheet_name: { value: bad, confidence: 0.99 } }, TODAY, "student").fields.marksheet_name, null, String(bad));
+  }
+  assert.equal(normaliseParentRead("marksheet", { marksheet_name: { value: "Prags Naik", confidence: 0.4 } }, TODAY, "student").fields.marksheet_name, null);
+  const missing = normaliseParentRead("marksheet", {}, TODAY, "student");
+  assert.deepEqual(reviewOf("marksheet", missing, false, "student").missing_fields, ["marksheet_name"]);
+  assert.deepEqual(normaliseParentRead("marksheet", { marksheet_name: { value: "X Y", confidence: 1 } }, TODAY, "father").fields, {}, "no parent marksheet");
+});
+
+test("051: Passport / Aadhaar / PAN / Marksheet spellings all stay apart; the marksheet fills only the student's marksheet_name", () => {
+  const rows = [...SIX, ...STUDENT_DOCS, MARKSHEET];
+  const v = parentOcrValues(rows, S1);
+  assert.deepEqual(v.student.marksheet_name, { value: "NAIK PRAGS R.", source: "ocr_extracted" });
+  assert.equal(v.student.passport_name.value, "PRAGS NAIK");
+  assert.equal(v.student.aadhaar_name.value, "Prags Ramesh Naik");
+  assert.equal(v.student.pan_name.value, "PRAGS R NAIK");
+  assert.equal(v.mother.marksheet_name, undefined);
+  assert.equal(v.father.marksheet_name, undefined);
+  for (const role of ["student", "mother", "father"]) {
+    for (const [key, val] of Object.entries(v[role])) if (key !== "marksheet_name") assert.notEqual(val.value, "NAIK PRAGS R.", `${role}.${key}`);
+  }
+  assert.ok(ocrPersonDetailKeys("student").includes("marksheet_name") && !ocrPersonDetailKeys("father").includes("marksheet_name"));
+  const ctx = { student: STUDENT, university: null, today: TODAY, parentOcr: v, selection: "Student" };
+  const nd = Object.fromEntries(resolveAffidavitFields(T["name-diversion"], ctx).map((f) => [f.key, f]));
+  assert.deepEqual([nd.name_passport.value, nd.name_aadhaar.value, nd.name_pan.value, nd.name_marksheet.value],
+    ["PRAGS NAIK", "Prags Ramesh Naik", "PRAGS R NAIK", "NAIK PRAGS R."]);
+  assert.equal(nd.name_marksheet.source, "ocr_extracted");
+});
+
+test("051: marksheet_name priority — verified → unreviewed high-confidence (no verified row) → saved → blank; never CRM / other documents", () => {
+  const saved = personProfilesFrom([{ person_role: "student", marksheet_name: "PRAGS NAIK (SAVED)" }]);
+  const resolve = (extractions, profiles) => resolveParentDetails({ extractions, studentId: S1, keys: PERSON_DETAIL_KEYS, profiles, student: STUDENT }).student.details.marksheet_name;
+  const verified = row("student", "marksheet", { marksheet_name: "NAIK PRAGS R." }, { verified: { marksheet_name: "NAIK PRAGS R" } });
+  assert.deepEqual(resolve([verified], saved), { value: "NAIK PRAGS R", source: "ocr_verified", document: "marksheet", extractionId: verified.id });
+  assert.equal(resolve([MARKSHEET], saved).source, "ocr_extracted");
+  const unsure = row("student", "marksheet", { marksheet_name: "Prags Naik" }, { confidence: { marksheet_name: "medium" }, status: "needs_review" });
+  assert.deepEqual(resolve([unsure], saved), { value: "PRAGS NAIK (SAVED)", source: "manual", document: null, extractionId: null });
+  // Blank: the CRM full name, passport, Aadhaar and PAN names never fill it.
+  assert.deepEqual(resolve([...STUDENT_DOCS], null), { value: null, source: "empty", document: null, extractionId: null });
+  // Replacement protection: an unreviewed new read never overrides the verified name.
+  const old = row("student", "marksheet", {}, { verified: { marksheet_name: "NAIK PRAGS R" }, latest: false });
+  const fresh = row("student", "marksheet", { marksheet_name: "PRAGS RAMESH NAIK" }, { status: "needs_review" });
+  assert.equal(resolve([old, fresh], saved).value, "NAIK PRAGS R");
+  assert.equal(parentOcrValues([old, fresh], S1).student.marksheet_name.value, "NAIK PRAGS R");
+  const chip = parentOcrChip(parentSlot([old, fresh], "student", "marksheet"));
+  assert.deepEqual([chip.state, chip.review, chip.replaced], ["needs_review", "Review changes", true]);
+});
+
+test("051: review drawer + chip + Settings labels for Student · Marksheet (no identity number to mask)", () => {
+  assert.equal(parentDocTitle("student", "marksheet"), "Student’s Marksheet");
+  assert.equal(identityReviewLabel("student", "marksheet_name"), "Name as per Marksheet");
+  assert.equal(parentInlineId(parentSlot([MARKSHEET], "student", "marksheet"), "marksheet"), "");
+  assert.deepEqual(parentReviewDraft("marksheet", MARKSHEET, "student"), { marksheet_name: "NAIK PRAGS R." });
+  assert.deepEqual(parentVerifiedPayload("marksheet", { marksheet_name: "  " }, "student"), { marksheet_name: null });
+  assert.equal(checkParentReview("marksheet", { marksheet_name: "" }, TODAY, "student").empty, true);
+  assert.equal(checkParentReview("marksheet", { marksheet_name: "x".repeat(121) }, TODAY, "student").errors.marksheet_name, "At most 120 characters.");
+  assert.equal(parentOcrChip({ latest: null, verified: null }, true).retry, "Read details", "marksheets uploaded before 051 are read in one click");
+  assert.equal(parentOcrChip({ latest: row("student", "marksheet", {}, { status: "pending" }), verified: null }).label, "Extracting…");
+  assert.equal(parentOcrChip({ latest: row("student", "marksheet", {}, { status: "failed" }), verified: null }).retry, "Retry OCR");
+  assert.equal(currentParentSlots([]).length, 10, "Student × 4 (incl. marksheet) + Mother / Father × 3");
+  assert.ok(PERSON_DETAIL_KEYS.includes("marksheet_name"));
+  const drawer = fs.readFileSync(new URL("../src/components/dms/parent-ocr-review-drawer.tsx", import.meta.url), "utf8");
+  assert.match(drawer, /active\.doc === "marksheet"/, "the drawer explains the marksheet read");
 });

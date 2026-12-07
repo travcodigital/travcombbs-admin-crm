@@ -4252,3 +4252,171 @@ ok('050: Student activity holds field names only — zero raw IDs, names or addr
 for (const id of [pre, preRu, g]) await as('exec','select delete_student_permanently($1)',[id]);
 ok('050: permanent deletion cascades the Student extractions', (await db.query('select count(*)::int n from student_parent_doc_extractions where student_id=any($1)',[[pre, preRu, g]])).rows[0].n===0);
 }
+
+// ---------------------------------------------------------------- 051 Student Marksheet OCR (Class 12th Marksheet → marksheet_name)
+{
+const sql051 = readSql(laterMigrations.find(name => name.startsWith('051')));
+const uniId = async code => (await as('exec','select id from universities where code=$1',[code]))[0].id;
+const enroll = async (name, code='SEU') => (await as('exec',
+  "insert into students(first_name,university_id,date_of_birth,state) values($1,$2,(current_date - interval '20 years')::date,'Goa') returning id",[name,await uniId(code)]))[0].id;
+const activate = sid => as('exec',"select record_admission_payment($1,'full',0,(select amount from student_fees where student_id=$1 and code='ADMISSION_FEE' and retired_at is null),now()-interval '3 hours','upi')",[sid]);
+const byCode = async (sid, code) => (await db.query('select i.* from student_dms_items i join dms_item_templates t on t.id=i.template_item_id where i.student_id=$1 and t.code=$2 and not i.is_archived',[sid,code])).rows[0];
+const register = async (sid, item, name, replace=null) => {
+  const path = `dms/${sid}/stage-${item.stage_number}/${item.tab_category}/${item.id}/${crypto.randomUUID()}-${name}.pdf`;
+  await as('exec',"insert into storage.objects(bucket_id,name) values('student-documents',$1)",[path]);
+  return (await as('exec',"select register_dms_file($1,$2,$3,'application/pdf',321,$4) id",[item.id, path, name+'.pdf', replace]))[0].id;
+};
+const completeStep = async (sid, code) => {
+  const root = await byCode(sid, code);
+  const docs = (await db.query("select * from student_dms_items where parent_item_id=$1 and not is_archived and not is_optional and not is_folder and status not in ('completed','not_applicable') order by sort_order",[root.id])).rows;
+  for (const it of docs) await register(sid, it, code.toLowerCase()+'-'+it.sort_order);
+};
+const stepOf = async (sid, code) => (await as('exec','select * from student_dms_steps where student_id=$1 and step_code=$2',[sid,code]))[0];
+const fileOf = async (sid, code) => (await db.query('select id from student_dms_files where dms_item_id=$1 and is_current',[(await byCode(sid,code)).id])).rows[0].id;
+const ext = async fileId => (await db.query('select * from student_parent_doc_extractions where dms_file_id=$1',[fileId])).rows[0];
+const record = (id, outcome, fields={}, confidence={}, error=null) =>
+  as('exec','select record_parent_doc_extraction($1,$2,$3::jsonb,$4::jsonb,$5) r',[id,outcome,JSON.stringify(fields),JSON.stringify(confidence),error]).then(r => r[0].r);
+const verify = (sid, id, fields) => as('exec','select verify_parent_doc_extraction($1,$2,$3::jsonb) r',[sid,id,JSON.stringify(fields)]).then(r => r[0].r);
+const begin = (sid, file, role, doc) => as('exec','select begin_parent_doc_extraction($1,$2,$3,$4) r',[sid,file,role,doc]).then(r => r[0].r);
+const visaCount = async sid => (await as('exec','select count(*)::int n from v_student_visa_requirements where student_id=$1',[sid]))[0].n;
+
+// ---- Before 051: Georgia + Russia students with a complete Document Collection (Class 12th Marksheet uploaded).
+const pre = await enroll('Marksheet OCR Pre 051');
+await activate(pre); await completeStep(pre, 'DOCUMENT_COLLECTION');
+const preRu = await enroll('Marksheet OCR Russia Pre 051', 'CSMU');
+await activate(preRu); await completeStep(preRu, 'DOCUMENT_COLLECTION');
+ok('051 fixture: Document Collection complete before the migration', (await stepOf(pre,'DOCUMENT_COLLECTION')).status==='completed'
+  && (await stepOf(preRu,'DOCUMENT_COLLECTION')).status==='completed');
+const state051 = async () => JSON.stringify({
+  items:(await db.query('select id,status,is_optional,is_archived,updated_at,title,sort_order,special_kind,apostille_status from student_dms_items order by id')).rows,
+  files:(await db.query('select id,dms_item_id,is_current,version_number from student_dms_files order by id')).rows,
+  steps:(await db.query('select * from student_dms_steps order by student_id, display_number')).rows,
+  timeline:(await db.query('select * from student_timeline_steps order by id')).rows,
+  tlEvents:(await db.query('select * from student_timeline_events order by id')).rows,
+  tlRem:(await db.query('select * from student_timeline_reminders order by id')).rows,
+  visa:(await db.query('select * from v_student_visa_requirements order by student_id, readiness_order')).rows,
+  students:(await db.query('select * from students order by id')).rows,
+  profiles:(await db.query('select * from student_name_diversion_profiles order by id')).rows,
+  affidavits:(await db.query('select * from student_generated_affidavits order by id')).rows,
+  extractions:(await db.query('select * from student_parent_doc_extractions order by id')).rows });
+const before051 = await state051();
+const visaBefore = [await visaCount(pre), await visaCount(preRu)];
+const tplCount = async () => (await db.query("select layout, count(*)::int n from dms_item_templates where code in ('CLASS_10_MARKSHEET','CLASS_12_MARKSHEET','CLASS_12_LEAVING_CERTIFICATE') group by 1 order by 1")).rows;
+const tplBefore = JSON.stringify(await tplCount());
+
+await db.exec(sql051);
+console.log('applied 051');
+const tags051 = async () => JSON.stringify((await db.query('select id,parent_identity_role,parent_identity_doc from student_dms_items where parent_identity_role is not null order by id')).rows);
+const firstTags = await tags051();
+await db.exec(sql051);
+ok('051 is idempotent (second run changes no tag)', firstTags === await tags051());
+ok('051: zero existing CRM state touched — item statuses / is_optional / updated_at, files, steps, 048 timeline, 047 visa readiness, students, saved details, affidavits, extractions',
+  before051 === await state051());
+ok('051: visa readiness counters unchanged (Georgia 9, Russia 3)', JSON.stringify(visaBefore)==='[9,3]' && (await visaCount(pre))===9 && (await visaCount(preRu))===3);
+ok('051: no extraction is invented for marksheets uploaded before 051', (await db.query("select count(*)::int n from student_parent_doc_extractions where document_type='marksheet'")).rows[0].n===0);
+ok('051: no checklist template added or duplicated', tplBefore === JSON.stringify(await tplCount()));
+
+// ---- Slot: the EXISTING Class 12th Marksheet only (never Class 10th, never the Leaving Certificate), required as before.
+const tpl = (await db.query(`select t.layout, t.code, t.title, t.is_optional, t.special_kind,
+  (select p.code from dms_item_templates p where p.id=t.parent_template_id) parent from dms_item_templates t where t.parent_identity_doc='marksheet' order by t.layout`)).rows;
+for (const layout of ['georgia_v2','russia_v1']) {
+  const rows = tpl.filter(r => r.layout===layout);
+  ok(`051: ${layout} tags exactly CLASS_12_MARKSHEET under DOCUMENT_COLLECTION (required, unchanged)`, rows.length===1 && rows[0].code==='CLASS_12_MARKSHEET'
+    && rows[0].parent==='DOCUMENT_COLLECTION' && rows[0].is_optional===false && rows[0].special_kind==='marksheet');
+}
+ok('051: legacy is tagged by its frozen title', JSON.stringify(tpl.filter(r => r.layout==='legacy').map(r => r.title))==='["Class 12th Marksheet"]');
+ok('051: Class 10th Marksheet and the Leaving Certificate stay untagged', (await db.query(
+  "select count(*)::int n from dms_item_templates where code in ('CLASS_10_MARKSHEET','CLASS_12_LEAVING_CERTIFICATE') and parent_identity_doc is not null")).rows[0].n===0);
+for (const sid of [pre, preRu]) {
+  const tagged = (await db.query(`select t.code, i.parent_identity_role role, i.is_optional, i.status from student_dms_items i
+    join dms_item_templates t on t.id=i.template_item_id where i.student_id=$1 and i.parent_identity_doc='marksheet'`,[sid])).rows;
+  ok('051: the existing Class 12th Marksheet item is tagged in place (student, required, still completed)', tagged.length===1
+    && tagged[0].code==='CLASS_12_MARKSHEET' && tagged[0].role==='student' && !tagged[0].is_optional && tagged[0].status==='completed');
+  ok('051: the 050 Student + 049 parent tags are unchanged (3 + 6)', (await db.query(`select count(*) filter (where parent_identity_role='student' and parent_identity_doc<>'marksheet')::int s,
+    count(*) filter (where parent_identity_role<>'student')::int p from student_dms_items where student_id=$1`,[sid])).rows.every(r => r.s===3 && r.p===6));
+}
+
+// ---- A marksheet is the Student's only: parents never accept it (items, templates, extractions, RPC).
+try { await db.query("update student_dms_items set parent_identity_role='mother' where student_id=$1 and parent_identity_doc='marksheet'",[pre]); ok('051: parent marksheet item', false); }
+catch (e) { ok('051: a Mother / Father marksheet item is refused (check)', /parent_identity_check/.test(e.message)); }
+try { await db.query("update dms_item_templates set parent_identity_role='father' where parent_identity_doc='marksheet' and layout='georgia_v2'"); ok('051: parent marksheet template', false); }
+catch (e) { ok('051: a Mother / Father marksheet template is refused (check)', /parent_identity_check/.test(e.message)); }
+const preMark = await fileOf(pre,'CLASS_12_MARKSHEET');
+try { await db.query("insert into student_parent_doc_extractions(student_id,person_role,document_type,dms_file_id) values($1,'father','marksheet',$2)",[pre,preMark]); ok('051: parent marksheet extraction', false); }
+catch (e) { ok('051: a Mother / Father marksheet extraction is refused (check)', /doc_check/.test(e.message)); }
+await expectErr('051: begin refuses a parent marksheet', 'exec', 'select begin_parent_doc_extraction($1,$2,$3,$4)',[pre,preMark,'father','marksheet'], 'VALIDATION_FAILED');
+await expectErr('051: begin refuses a marksheet file read as a passport', 'exec', 'select begin_parent_doc_extraction($1,$2,$3,$4)',[pre,preMark,'student','passport'], 'PARENT_DOC_MISMATCH');
+ok('051: key sets — Student marksheet = {marksheet_name}; a parent marksheet has none',
+  JSON.stringify((await db.query("select fn_identity_ocr_keys('student','marksheet') a, fn_identity_ocr_keys('student','marksheet',true) e, fn_identity_ocr_keys('mother','marksheet') m")).rows[0])
+  === '{"a":["marksheet_name"],"e":["marksheet_name"],"m":null}');
+
+// ---- Files uploaded before 051: "Read details" reads the existing file (no re-upload).
+const read0 = await begin(pre, preMark, 'student', 'marksheet');
+ok('051: a marksheet uploaded before 051 can be read in one call', read0.status==='pending' && read0.person_role==='student' && read0.document_type==='marksheet' && read0.is_latest);
+
+// ---- New students: provisioning snapshots ten tags; the marksheet upload stages a read; nothing blocks Stage 1 / 048.
+const g = await enroll('Marksheet OCR 051');
+await activate(g);
+ok('051: a new student gets 10 tagged items (4 student incl. the marksheet + 6 parent)', (await db.query(`select count(*) filter (where parent_identity_role='student')::int s,
+  count(*)::int n from student_dms_items where student_id=$1 and parent_identity_role is not null`,[g])).rows.every(r => r.s===4 && r.n===10));
+await completeStep(g, 'DOCUMENT_COLLECTION');
+ok('051: Document Collection completes exactly as before', (await stepOf(g,'DOCUMENT_COLLECTION')).status==='completed');
+ok('051: the 048 Document Collection deadline completes',
+  (await as('exec',"select status from v_student_timeline_steps where student_id=$1 and rule_code='DOCUMENT_COLLECTION'",[g]))[0].status.startsWith('completed'));
+ok('051: visa readiness count unchanged for a new Georgia student (9)', (await visaCount(g))===9);
+const mark1 = await fileOf(g,'CLASS_12_MARKSHEET');
+const m1 = await ext(mark1);
+ok('051: the marksheet upload stages one pending Student marksheet extraction', m1?.status==='pending' && m1.person_role==='student' && m1.document_type==='marksheet');
+ok('051: the Class 10th Marksheet upload stages nothing', !(await ext(await fileOf(g,'CLASS_10_MARKSHEET'))));
+
+// ---- Reads: exact spelling kept (only whitespace collapsed); unknown keys refused; medium → review; low → dropped.
+await expectErr('051: an Aadhaar field on a marksheet read is refused', 'exec', 'select record_parent_doc_extraction($1,$2,$3::jsonb,$4::jsonb,null)',
+  [m1.id,'extracted',JSON.stringify({ aadhaar_name:'PRAGS NAIK' }),'{}'], 'VALIDATION_FAILED');
+await expectErr('051: a parent name key on a marksheet read is refused', 'exec', 'select record_parent_doc_extraction($1,$2,$3::jsonb,$4::jsonb,null)',
+  [m1.id,'extracted',JSON.stringify({ father_name_on_student_passport:'RAMESH NAIK' }),'{}'], 'VALIDATION_FAILED');
+const r1 = await record(m1.id, 'extracted', { marksheet_name:'NAIK  PRAGS R.' }, { marksheet_name:'high' });
+ok('051: marksheet read → extracted, spelling / initials kept (whitespace collapsed)', r1.status==='extracted' && r1.extracted_fields.marksheet_name==='NAIK PRAGS R.'
+  && JSON.stringify(Object.keys(r1.extracted_fields))==='["marksheet_name"]');
+
+// ---- Verify; activity holds field names only; nothing written to students / saved details / affidavits.
+const crmBefore = JSON.stringify({ s:(await db.query('select * from students where id=$1',[g])).rows, p:(await db.query('select * from student_name_diversion_profiles where student_id=$1',[g])).rows,
+  a:(await db.query('select * from student_generated_affidavits where student_id=$1',[g])).rows });
+const v1 = await verify(g, r1.id, { marksheet_name:'NAIK PRAGS R.' });
+ok('051: verify the marksheet', v1.status==='verified' && v1.is_active_verified && v1.verified_fields.marksheet_name==='NAIK PRAGS R.');
+ok('051: verification never writes students, Saved Person Details or generated affidavits', crmBefore === JSON.stringify({ s:(await db.query('select * from students where id=$1',[g])).rows,
+  p:(await db.query('select * from student_name_diversion_profiles where student_id=$1',[g])).rows, a:(await db.query('select * from student_generated_affidavits where student_id=$1',[g])).rows }));
+
+// ---- Replacement: a new upload is read as needs_review; the verified name stays in force until staff approve.
+const mark2 = await register(g, await byCode(g,'CLASS_12_MARKSHEET'), 'marksheet-v2', mark1);
+const m2 = await ext(mark2);
+ok('051: a replacement marksheet stages a new latest read; the verified row stays active', m2.status==='pending' && m2.is_latest
+  && (await ext(mark1)).is_active_verified && !(await ext(mark1)).is_latest);
+const r2 = await record(m2.id, 'extracted', { marksheet_name:'PRAGS RAMESH NAIK' }, { marksheet_name:'high' });
+ok('051: a clean read of a replaced verified marksheet still needs review', r2.status==='needs_review');
+ok('051: the previously verified marksheet name stays in force until approved', (await db.query(
+  "select verified_fields->>'marksheet_name' n from student_parent_doc_extractions where student_id=$1 and document_type='marksheet' and is_active_verified",[g])).rows.map(r => r.n).join()==='NAIK PRAGS R.');
+await expectErr('051: the superseded marksheet read cannot be verified', 'exec', 'select verify_parent_doc_extraction($1,$2,$3::jsonb)',[g,r1.id,JSON.stringify({ marksheet_name:'X Y' })], 'STALE_VERSION');
+const v2 = await verify(g, r2.id, { marksheet_name:'PRAGS R NAIK' });
+ok('051: approving the replacement retires the earlier verified name', v2.is_active_verified && !(await ext(mark1)).is_active_verified
+  && (await db.query("select count(*)::int n from student_parent_doc_extractions where student_id=$1 and document_type='marksheet' and is_active_verified",[g])).rows[0].n===1);
+ok('051: parent_ocr.corrected names only marksheet_name', JSON.stringify((await db.query("select details->'fields' f from activity_logs where action='parent_ocr.corrected' and entity_id=$1",[r2.id])).rows.map(r => r.f))
+  ==='[["marksheet_name"]]');
+const v2log = (await db.query("select details from activity_logs where action='parent_ocr.verified' and entity_id=$1",[r2.id])).rows[0].details;
+ok('051: parent_ocr.verified records the replacement', v2log.replaced_verified===true && v2log.document_type==='marksheet' && v2log.person_role==='student');
+
+// ---- Low confidence → dropped, failed read stores no value.
+const r0 = await record(read0.id, 'extracted', { marksheet_name:'PRAGS NAIK' }, { marksheet_name:'low' });
+ok('051: a low-confidence marksheet name is never passed through', r0.status==='needs_review' && r0.extracted_fields.marksheet_name===null
+  && JSON.stringify(r0.low_confidence_fields)==='["marksheet_name"]');
+const mark3 = await register(preRu, await byCode(preRu,'CLASS_12_MARKSHEET'), 'marksheet-ru-v2', await fileOf(preRu,'CLASS_12_MARKSHEET'));
+const r3 = await record((await ext(mark3)).id, 'failed', {}, {}, 'OCR_UNREADABLE');
+ok('051: a failed marksheet read keeps no value and flags the name as missing', r3.status==='failed' && r3.extracted_fields.marksheet_name===null
+  && JSON.stringify(r3.missing_fields)==='["marksheet_name"]');
+
+const logs = (await db.query("select details::text d from activity_logs where action like 'parent_ocr.%' and details->>'document_type'='marksheet'")).rows;
+const SECRETS = ['PRAGS','Prags','NAIK','RAMESH'];
+ok('051: marksheet activity holds field names only — zero names', logs.length>=6 && logs.every(l => SECRETS.every(s => !l.d.includes(s))));
+
+for (const id of [pre, preRu, g]) await as('exec','select delete_student_permanently($1)',[id]);
+ok('051: permanent deletion cascades the marksheet extractions', (await db.query('select count(*)::int n from student_parent_doc_extractions where student_id=any($1)',[[pre, preRu, g]])).rows[0].n===0);
+}

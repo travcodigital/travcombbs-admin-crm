@@ -12,7 +12,8 @@ import { runParentDocOcr } from "@/lib/parent-ocr";
  * `revalidatePath` made each one wait for a full student-page render, which is what left uploads spinning. The
  * client refreshes the page itself after the file is saved.
  *
- * 049 + 050: an upload / replacement of an identity document (Student / Mother / Father × Aadhaar / PAN / Passport) gets a
+ * 049 + 050 + 051: an upload / replacement of an identity document (Student / Mother / Father × Aadhaar / PAN / Passport, and the
+ * Student's Class 12th Marksheet) gets a
  * 'pending' extraction in the same transaction (database trigger); the OCR read then runs after the response (`after`,
  * same user session), so the upload itself never waits for OCR. `parentOcr` tells the uploader a read has started.
  */

@@ -41,7 +41,8 @@ export type Item = ChecklistFields & { payment_category: PaymentCategoryKey | nu
   /** 049: parent identity slot (uploads here are read by parent OCR for the Affidavit Generator). */
   parent_identity_role?: ParentIdentityRole | null; parent_identity_doc?: ParentIdentityDoc | null };
 export type ParentIdentityRole = "student" | "mother" | "father";
-export type ParentIdentityDoc = "aadhaar" | "pan" | "passport";
+/** 051: `marksheet` = the Student's Class 12th Marksheet (Student only; DB check). */
+export type ParentIdentityDoc = "aadhaar" | "pan" | "passport" | "marksheet";
 export type LinkedTravelDoc = "flight_ticket" | "visa";
 /**
  * 047: one row of v_student_document_links — a checklist item satisfied by a payment record (Payment Proof, TT Copy,

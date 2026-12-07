@@ -1,7 +1,8 @@
 "use client";
 
 /**
- * 049 + 050 · Identity OCR in the Student Profile: the status chip on each Student / Mother / Father Aadhaar · PAN · Passport slot
+ * 049 + 050 + 051 · Identity OCR in the Student Profile: the status chip on each Student / Mother / Father Aadhaar · PAN · Passport slot
+ * (and the Student's Class 12th Marksheet)
  * of Stage 1 → Document Collection, and the review drawer (compare with the original, correct, Save & Verify).
  * State comes only from `data.parentIdentity` (cockpit loader, live via Realtime on student_parent_doc_extractions);
  * nothing here recomputes or caches extraction state. Identity numbers are masked unless staff reveal them on purpose,
@@ -22,12 +23,12 @@ import type { DmsFile, Item } from "@/lib/dms";
 import {
   PARENT_DATE_FIELDS, PARENT_DOC_LABEL, PARENT_LONG_FIELDS, PARENT_ROLE_LABEL, SENSITIVE_FIELD_TYPE,
   checkParentReview, identityDocFields, identityReviewLabel, maskSensitiveId, parentDocTitle, parentFieldCue, parentInlineId, parentOcrChip, parentReviewDraft, parentSlot,
-  parentVerifiedPayload, type ParentDocExtraction, type ParentDocType, type ParentOcrChip, type IdentityRole, type SensitiveIdType,
+  parentVerifiedPayload, type ParentDocExtraction, type IdentityDocType, type ParentOcrChip, type IdentityRole, type SensitiveIdType,
 } from "@/lib/parent-ocr-model";
 import { cn, formatDateIN, formatDateTime } from "@/lib/utils";
 import { openStoredFile } from "./file-actions";
 
-export type ParentSlotKey = { role: IdentityRole; doc: ParentDocType };
+export type ParentSlotKey = { role: IdentityRole; doc: IdentityDocType };
 
 /** The 049/050 tag of a checklist item (null = not an identity document slot). */
 export function parentSlotOf(item: Pick<Item, "parent_identity_role" | "parent_identity_doc">): ParentSlotKey | null {
@@ -122,7 +123,8 @@ export function ParentOcrReviewDrawer({ slot, onClose }: { slot: ParentSlotKey |
   const chip = parentOcrChip(rows);
   return <SlideOverDrawer open={Boolean(slot)} onClose={onClose} width="form"
     title={active ? <span className="flex flex-wrap items-center gap-2">{PARENT_ROLE_LABEL[active.role]} · {PARENT_DOC_LABEL[active.doc]}<ParentOcrChipView chip={chip} /></span> : ""}
-    description={active ? (active.doc !== "passport" ? "Check every value against the original, correct it, then Save & Verify."
+    description={active ? (active.doc === "marksheet" ? "The student’s name exactly as printed on the marksheet — keep its spelling, initials and spacing. Never a parent’s name."
+      : active.doc !== "passport" ? "Check every value against the original, correct it, then Save & Verify."
       : active.role === "student" ? "Front data page, plus the printed last page (address and parents’ names) when it is included — leave those blank if it is not."
         : "The parent’s own passport — separate from the name as printed on the student’s passport.") : undefined}>
     {active && <ReviewBody key={`${rows.latest?.id ?? "none"}:${rows.latest?.updated_at ?? ""}`} slot={active} latest={rows.latest} verified={rows.verified} onDone={onClose} />}

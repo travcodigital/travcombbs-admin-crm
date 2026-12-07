@@ -237,6 +237,33 @@ test("Name Divergence: identical names, or a PAN name without its number, are ca
   assert.equal(ND.fields.filter((f) => NAME_DIVERGENCE_NAME_KEYS.includes(f.key)).length, 5);
 });
 
+test("051 · Name Divergence · Student: the marksheet name comes from the Class 12th Marksheet (verified OCR → unreviewed → saved → blank, never a CRM name)", () => {
+  // Every document keeps its own spelling: passport (saved) · Aadhaar (saved) · PAN · marksheet (OCR) · bank statement (saved).
+  const parentOcr = { student: { marksheet_name: { value: "NAIK PRAGS R.", source: "ocr_verified" }, pan_name: { value: "PRAGS R NAIK", source: "ocr_extracted" } } };
+  const sent = { ...MANUAL.GE, subject_role: "Student", pan_number: "CDEPN3456M" };
+  const fields = Object.fromEntries(resolveAffidavitFields(ND, { ...GEORGIA, parentOcr, selection: "Student" }).map((f) => [f.key, f]));
+  assert.deepEqual([fields.name_marksheet.value, fields.name_marksheet.source], ["NAIK PRAGS R.", "ocr_verified"]);
+  assert.equal(fields.name_marksheet.label, "Student’s Name as per Marksheet");
+  const { text } = render(ND, merged(ND, { ...GEORGIA, parentOcr }, sent));
+  const t = clean(text);
+  assert.ok(t.includes("NAIK PRAGS R.") && t.includes("Mark Sheet"), t);
+  assert.ok(t.includes("a)PRAGS RAMESH NAIKb)PRAGYA NAIK andc)PRAGS R NAIKd)NAIK PRAGS R.e)PRAGS R NAIK"), t);
+  // Inline edit applies to this affidavit only.
+  const edited = render(ND, merged(ND, { ...GEORGIA, parentOcr }, { ...sent, name_marksheet: "PRAGS NAIK (HSC)" }));
+  assert.ok(clean(edited.text).includes("PRAGS NAIK (HSC)") && !clean(edited.text).includes("NAIK PRAGS R."));
+  // No marksheet read and nothing saved → blank (the clause is dropped); the CRM full name is never used.
+  const none = Object.fromEntries(resolveAffidavitFields(ND, { ...RUSSIA, selection: "Student" }).map((f) => [f.key, f]));
+  assert.equal(none.name_marksheet.value, "");
+  assert.equal(none.name_marksheet.source, "manual");
+  // Saved value is the manual tier when no scan exists.
+  const saved = Object.fromEntries(resolveAffidavitFields(ND, { ...GEORGIA, profiles: personProfilesFrom([...GEORGIA_PROFILES.slice(1),
+    { ...GEORGIA_PROFILES[0], marksheet_name: "PRAGS NAIK" }]), selection: "Student" }).map((f) => [f.key, f]));
+  assert.deepEqual([saved.name_marksheet.value, saved.name_marksheet.source], ["PRAGS NAIK", "saved"]);
+  // A Father subject never takes the student's marksheet read.
+  const father = Object.fromEntries(resolveAffidavitFields(ND, { ...GEORGIA, parentOcr, selection: "Father" }).map((f) => [f.key, f]));
+  assert.equal(father.name_marksheet.value, "RAMESH NAIK", "the father's own saved value");
+});
+
 // ------------------------------------------------------------------------------------------------ Undertaking · NOC · POA · LOA
 test("Undertaking: student's details, parents' Aadhaar names, NEET year in clauses 1/2/4 and the NMC percentile for the category", () => {
   const { text } = render(UT, merged(UT, GEORGIA, MANUAL.GE));

@@ -4,15 +4,15 @@ import { revalidatePath } from "next/cache";
 import { requireStaff } from "@/lib/auth";
 import { runParentDocOcr } from "@/lib/parent-ocr";
 import { verifyParentDocExtraction } from "@/lib/workflow-engine";
-import type { IdentityRole, ParentDocType } from "@/lib/parent-ocr-model";
+import type { IdentityDocType, IdentityRole } from "@/lib/parent-ocr-model";
 
 /**
- * 049 + 050: (re)reads one identity document (Student / Mother / Father) (the canonical DMS file already uploaded to Stage 1 → Document
+ * 049 + 050 + 051: (re)reads one identity document (Student / Mother / Father; the Student's marksheet too) (the canonical DMS file already uploaded to Stage 1 → Document
  * Collection) and stores the result for review. A failed read is stored as well, with a warning, so the details can be
  * entered by hand. Uploads start this automatically; use it for Retry and files uploaded before 049.
  * Client: call emitParentOcrChange(studentId) after it resolves.
  */
-export async function triggerParentDocOcr(studentId: string, dmsFileId: string, personRole: IdentityRole, documentType: ParentDocType) {
+export async function triggerParentDocOcr(studentId: string, dmsFileId: string, personRole: IdentityRole, documentType: IdentityDocType) {
   await requireStaff();
   const result = await runParentDocOcr({ studentId, dmsFileId, personRole, documentType });
   if (result.ok) revalidatePath("/students", "layout");

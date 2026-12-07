@@ -1,7 +1,8 @@
 import "server-only";
 
 /**
- * 049 + 050: reads an identity document (Student / Mother / Father × Aadhaar / PAN / own Passport) uploaded to Stage 1 →
+ * 049 + 050 + 051: reads an identity document (Student / Mother / Father × Aadhaar / PAN / own Passport, and the Student's Class
+ * 12th Marksheet → the candidate's name only) uploaded to Stage 1 →
  * Document Collection, with the SAME OCR provider and access pattern as the ticket / visa / NEET readers:
  *   begin_parent_doc_extraction (user session) → download the canonical DMS file from the private bucket with the
  *   user's session (storage RLS) → Gemini strict JSON (src/lib/ocr.ts generateJson, 30 s) → normalise + sanity-check
@@ -16,7 +17,7 @@ import {
   beginParentDocExtraction, recordParentDocExtraction, type BeginParentDocExtractionInput, type EngineResult,
 } from "@/lib/workflow-engine";
 import {
-  PARENT_DOC_LABEL, identityDocFields, normaliseParentRead, type IdentityRole, type ParentDocExtraction, type ParentDocType, type ParentOcrRead,
+  PARENT_DOC_LABEL, identityDocFields, normaliseParentRead, type IdentityDocType, type IdentityRole, type ParentDocExtraction, type ParentOcrRead,
 } from "@/lib/parent-ocr-model";
 import { dayKey } from "@/lib/utils";
 
@@ -33,7 +34,7 @@ const valued = (description: string) => ({
   additionalProperties: false,
 });
 
-const FIELD_HELP: Record<ParentDocType, Record<string, string>> & { student_passport: Record<string, string> } = {
+const FIELD_HELP: Record<IdentityDocType, Record<string, string>> & { student_passport: Record<string, string> } = {
   aadhaar: {
     aadhaar_name: "The card holder's full name in English exactly as printed on the Aadhaar card (not a relative's name, not the C/O / S/O / W/O line).",
     aadhaar_number: "The 12-digit Aadhaar number as printed (digits only). Null if it is masked (XXXX XXXX 1234) or if only a 16-digit VID is printed.",
@@ -54,6 +55,13 @@ const FIELD_HELP: Record<ParentDocType, Record<string, string>> & { student_pass
     passport_authority: "Place of Issue / Issuing Authority exactly as printed (e.g. PANAJI).",
     passport_address: "The holder's residential address as printed on the address (last) page, ONLY if that page is included. Otherwise null. Never a parent's or spouse's name.",
   },
+  // 051: the STUDENT's Class 12th marksheet / statement of marks — the candidate's name ONLY.
+  marksheet: {
+    marksheet_name: "The CANDIDATE's (student's) name exactly as printed in the 'Name of the Candidate' / 'Candidate's Name' / 'Name' field " +
+      "— same spelling, word order, initials, full stops and spacing as printed (e.g. 'NAIK PRAGS R.' stays 'NAIK PRAGS R.'). NEVER the Father's, " +
+      "Mother's or Guardian's name printed on the marksheet, never a school, board, signatory or examiner name. Null if the candidate's name is " +
+      "cut off, illegible or ambiguous.",
+  },
   // 050: the STUDENT's passport — front (bio / MRZ) page + the printed last page when it is included.
   student_passport: {
     passport_holder_name: "The passport holder's (student's) full name from the front data page: Given Name(s) followed by Surname, exactly as printed.",
@@ -65,15 +73,19 @@ const FIELD_HELP: Record<ParentDocType, Record<string, string>> & { student_pass
       "Null for a single-page scan or a barcode-only last page. Never taken from any other line.",
   },
 };
-const helpFor = (doc: ParentDocType, role: IdentityRole | undefined, key: string) =>
+const helpFor = (doc: IdentityDocType, role: IdentityRole | undefined, key: string) =>
   (role === "student" && doc === "passport" ? FIELD_HELP.student_passport[key] : undefined) ?? FIELD_HELP[doc][key];
 
-function schemaFor(doc: ParentDocType, role?: IdentityRole) {
+const docName = (doc: IdentityDocType) => (doc === "marksheet" ? "Class 12th (Higher Secondary) Marksheet" : PARENT_DOC_LABEL[doc]);
+
+function schemaFor(doc: IdentityDocType, role?: IdentityRole) {
   const keys = identityDocFields(doc, role) as readonly string[];
   return {
     type: "object",
     properties: {
-      is_expected_document: { type: "boolean", description: `true only if this file is an Indian ${PARENT_DOC_LABEL[doc]}.` },
+      is_expected_document: { type: "boolean", description: doc === "marksheet"
+        ? "true only if this file is an Indian school / board marksheet or statement of marks (Class 12th / HSC preferred; Class 10th / SSC also counts)."
+        : `true only if this file is an Indian ${PARENT_DOC_LABEL[doc]}.` },
       ...Object.fromEntries(keys.map((k) => [k, valued(helpFor(doc, role, k))])),
     },
     required: ["is_expected_document", ...keys],
@@ -81,8 +93,13 @@ function schemaFor(doc: ParentDocType, role?: IdentityRole) {
   };
 }
 
-const promptFor = (doc: ParentDocType, role?: IdentityRole) =>
-  `You read an Indian ${PARENT_DOC_LABEL[doc]} for a student admissions office. Extract only the fields of the schema, for the CARD / ` +
+const promptFor = (doc: IdentityDocType, role?: IdentityRole) => doc === "marksheet"
+  ? `You read an Indian ${docName(doc)} for a student admissions office. Extract ONLY the candidate's (student's) own name, character for ` +
+    "character exactly as printed: keep its spelling, word order, initials, full stops and spacing — it is compared with the same person's " +
+    "name on other documents, so never normalise, reorder, expand initials or correct it. Marksheets also print the Father's / Mother's / " +
+    "Guardian's name, the school and the board: never return any of those. If the candidate's name is missing, cut off, illegible or " +
+    "ambiguous, return null with confidence 0. Never guess, infer, complete, transliterate or invent a name. Give an honest confidence between 0 and 1."
+  : `You read an Indian ${PARENT_DOC_LABEL[doc]} for a student admissions office. Extract only the fields of the schema, for the CARD / ` +
   "PASSPORT HOLDER only. Use only what is visibly printed on this document. If a value is missing, cut off, illegible, masked or " +
   "ambiguous, return null with confidence 0. Never guess, infer, complete, transliterate or invent values, and never copy a value " +
   "from another person printed on the document (father, mother, spouse, guardian)" +
@@ -93,11 +110,11 @@ const promptFor = (doc: ParentDocType, role?: IdentityRole) =>
   ". Convert dates to YYYY-MM-DD. Give each value an honest confidence between 0 and 1.";
 
 /** Reads one identity document. Rejects with OcrError (and a generic code) when nothing usable is read. */
-export async function extractParentDocument(doc: ParentDocType, bytes: ArrayBuffer, mimeType: string, today = dayKey(new Date()),
+export async function extractParentDocument(doc: IdentityDocType, bytes: ArrayBuffer, mimeType: string, today = dayKey(new Date()),
   role?: IdentityRole): Promise<ParentOcrRead> {
   const { raw } = await generateJson(bytes, mimeType, promptFor(doc, role), schemaFor(doc, role));
   if ((raw as { is_expected_document?: unknown } | null)?.is_expected_document === false) {
-    throw new ParentOcrError(`This file does not look like a ${PARENT_DOC_LABEL[doc]}. Check the upload, or enter the details manually.`, "WRONG_DOCUMENT");
+    throw new ParentOcrError(`This file does not look like a ${docName(doc)}. Check the upload, or enter the details manually.`, "WRONG_DOCUMENT");
   }
   const read = normaliseParentRead(doc, raw, today, role);
   if (!Object.values(read.fields).some(Boolean) && !Object.values(read.confidence).some((c) => c === "low")) {

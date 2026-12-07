@@ -1,7 +1,7 @@
 import { runParentDocOcr } from "@/lib/parent-ocr";
 
 /**
- * POST /api/ocr/parent-identity — { studentId, dmsFileId, personRole: 'student' | 'mother' | 'father', documentType: 'aadhaar' | 'pan' | 'passport' }
+ * POST /api/ocr/parent-identity — { studentId, dmsFileId, personRole: 'student' | 'mother' | 'father', documentType: 'aadhaar' | 'pan' | 'passport' | 'marksheet' (Student only) }
  *
  * 049 + 050: (re)reads one identity document (Student / Mother / Father) already uploaded to Stage 1 → Document Collection (the canonical
  * student_dms_files row; no second upload). Same OCR provider, session and storage access as /api/ocr/extract.

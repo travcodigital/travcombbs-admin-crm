@@ -5,12 +5,13 @@
  * scripts/tokenize-affidavit-templates.mjs — no template is cloned from another. Every entry maps that template's
  * `{placeholder}`s (every yellow fill-in of the original) to a review field.
  *
- * Pre-fill priority for every person-related value (044 + 049):
- *   1. Mother / Father only (049): the parent's identity document read by OCR — admin-verified values first, then
- *      unreviewed high-confidence values (src/lib/parent-ocr-model.ts `parentOcrValues`, passed in as `parentOcr`).
- *      Aadhaar fills only the Aadhaar name / number, PAN only the PAN name / number, the parent's OWN passport only
- *      their passport number / dates / authority / nationality (+ date of birth). "Name as per Student's Passport",
- *      bank statement and marksheet names never come from OCR.
+ * Pre-fill priority for every person-related value (044 + 049 + 050 + 051):
+ *   1. the person's identity document read by OCR — admin-verified values first, then unreviewed high-confidence values
+ *      (src/lib/parent-ocr-model.ts `parentOcrValues`, passed in as `parentOcr`). Aadhaar fills only the Aadhaar name /
+ *      number, PAN only the PAN name / number, a parent's OWN passport only their passport number / dates / authority /
+ *      nationality (+ date of birth); the Student Passport fills the student's passport details and each parent's
+ *      "Name as per Student's Passport"; the Student's Class 12th Marksheet (051) fills ONLY the student's marksheet name.
+ *      Bank statement names never come from OCR.
  *   2. the value saved in Saved Person Details (student_name_diversion_profiles, per student × student/mother/father)
  *   3. the student's CRM column (students.*) — see CRM_FALLBACK below
  *   4. nothing → manual entry in the review step.
@@ -65,7 +66,7 @@ export const PERSON_DETAILS: readonly PersonDetail[] = [
   { key: "pan_name", section: "names", type: "text", maxLength: 120, label: (r) => `${own(r)} Name as per PAN Card` },
   { key: "bank_statement_name", section: "names", type: "text", maxLength: 120, label: (r) => `${own(r)} Name as per Bank Statement` },
   { key: "marksheet_name", section: "names", type: "text", maxLength: 120,
-    label: (r) => (r === "student" ? "Student’s Name as per Marksheets" : `${own(r)} Name as per Student’s Marksheets`) },
+    label: (r) => (r === "student" ? "Student’s Name as per Marksheet" : `${own(r)} Name as per Student’s Marksheet`) },
   { key: "aadhaar_number", section: "identity", type: "text", maxLength: 14, label: (r) => `${own(r)} Aadhaar Number`, placeholder: "12 digits" },
   { key: "pan_number", section: "identity", type: "text", maxLength: 10, label: (r) => `${own(r)} PAN Number`, placeholder: "ABCDE1234F" },
   { key: "nationality", section: "identity", type: "text", maxLength: 60, label: (r) => `${own(r)} Nationality`, placeholder: "e.g. Indian" },
@@ -125,7 +126,7 @@ export type AffidavitStudentContext = {
   university: { name: string; short_name: string | null; city: string | null; country_code: string | null; country_name: string | null } | null;
   /** 044 saved details (absent = none saved). */
   profiles?: PersonProfiles;
-  /** 049: tier 1–2 values read from the parents' Aadhaar / PAN / own passport (absent = none). */
+  /** 049–051: tier 1–2 values read from the identity documents (Aadhaar / PAN / passports / Student marksheet; absent = none). */
   parentOcr?: ParentOcrContext;
   /** student_neet_records.category, used only when it is exactly one of the NEET categories below. */
   neetCategory?: string | null;
@@ -374,9 +375,9 @@ const NAME_DIVERSION: AffidavitTemplate = {
       { required: false, roleLabels: ndLabels((w) => `${w}’s Name as per PAN Card`), help: "Leave blank to omit the PAN clause." }),
     field("pan_number", "PAN Card No.", "parent", chosen((c, r) => savedValue(c, r, "pan_number"), "student"),
       { required: false, maxLength: 10, format: "upper", roleLabels: ndLabels((w) => `${w}’s PAN Card No.`) }),
-    field("name_marksheet", "Name as per Marksheets", "parent", chosen((c, r) => savedValue(c, r, "marksheet_name"), "student"),
-      { required: false, roleLabels: ndLabels((w, r) => (r === "student" ? "Student’s Name as per Marksheets" : `${w}’s Name as per Student’s Marksheets`)),
-        help: "SSC / HSC mark sheets. Leave blank to omit the clause." }),
+    field("name_marksheet", "Name as per Marksheet", "parent", chosen((c, r) => savedValue(c, r, "marksheet_name"), "student"),
+      { required: false, roleLabels: ndLabels((w, r) => (r === "student" ? "Student’s Name as per Marksheet" : `${w}’s Name as per Student’s Marksheet`)),
+        help: "SSC / HSC mark sheets (the Student’s is read from the Class 12th Marksheet). Leave blank to omit the clause." }),
     field("name_bank_statement", "Name as per Bank Statement", "parent", chosen((c, r) => savedValue(c, r, "bank_statement_name"), "student"),
       { required: false, roleLabels: ndLabels((w) => `${w}’s Name as per Bank Statement`), help: "Leave blank to omit the clause." }),
     notaryDate, notaryPlace,
