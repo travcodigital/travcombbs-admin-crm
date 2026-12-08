@@ -84,7 +84,7 @@ export function IndianDateInput({ id, value, defaultValue, onChange, min, max, n
         onChange={(e) => type(e.target.value)} onKeyDown={onKey}
         className={cn(inputClass, "figure pr-9 tabular-nums", inputClassName)} {...aria} />
       <button type="button" disabled={disabled} onClick={() => setOpen((o) => !o)} aria-label="Open calendar" aria-expanded={open}
-        className="absolute right-1 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-md text-ink-3 transition-colors hover:bg-subtle hover:text-ink disabled:opacity-50">
+        className="absolute right-0.5 top-1/2 grid size-8 -translate-y-1/2 sm:right-1 sm:size-7 place-items-center rounded-md text-ink-3 transition-colors hover:bg-subtle hover:text-ink disabled:opacity-50">
         <CalendarDays className="size-4" />
       </button>
       {name ? <input type="hidden" name={name} value={iso} /> : null}
@@ -111,7 +111,7 @@ function CalendarPopover({ anchor, value, min, max, onPick, onClear, onClose }: 
       const r = anchor.current?.getBoundingClientRect();
       if (!r) return;
       const h = panel.current?.offsetHeight ?? 330;
-      const w = panel.current?.offsetWidth ?? 288;
+      const w = panel.current?.offsetWidth ?? Math.min(288, window.innerWidth - 16);
       const below = r.bottom + 6 + h <= window.innerHeight - 8;
       setPos({
         top: below ? r.bottom + 6 : Math.max(8, r.top - 6 - h),
@@ -149,21 +149,21 @@ function CalendarPopover({ anchor, value, min, max, onPick, onClear, onClose }: 
   const maxY = max ? Number(max.slice(0, 4)) : Number(today.slice(0, 4)) + 10;
   const years = Array.from({ length: Math.max(1, maxY - minY + 1) }, (_, i) => maxY - i);
   const outside = (d: string) => Boolean((min && d < min) || (max && d > max));
-  const sel = "h-7 rounded-md border border-line bg-surface px-1.5 text-[12.5px] font-medium text-ink outline-none focus:border-accent";
+  const sel = "h-8 sm:h-7 rounded-md border border-line bg-surface px-1.5 text-[12.5px] font-medium text-ink outline-none focus:border-accent";
 
   return createPortal(
     <div ref={panel} role="dialog" aria-label="Choose date" data-portal-panel=""
       style={{ position: "fixed", top: pos?.top ?? -9999, left: pos?.left ?? -9999 }}
-      className="z-[80] w-72 rounded-xl border border-line bg-surface p-3 shadow-overlay animate-pop-in">
+      className="z-[80] w-72 max-w-[calc(100vw-1rem)] rounded-xl border border-line bg-surface p-3 shadow-overlay animate-pop-in">
       <div className="mb-2 flex items-center gap-1.5">
-        <button type="button" onClick={() => shift(-1)} aria-label="Previous month" className="grid size-7 place-items-center rounded-md text-ink-3 hover:bg-subtle hover:text-ink"><ChevronLeft className="size-4" /></button>
+        <button type="button" onClick={() => shift(-1)} aria-label="Previous month" className="grid size-8 shrink-0 place-items-center sm:size-7 rounded-md text-ink-3 hover:bg-subtle hover:text-ink"><ChevronLeft className="size-4" /></button>
         <select aria-label="Month" value={view.m} onChange={(e) => setView((v) => ({ ...v, m: Number(e.target.value) }))} className={cn(sel, "min-w-0 flex-1")}>
           {MONTHS.map((m, i) => <option key={m} value={i}>{m}</option>)}
         </select>
         <select aria-label="Year" value={view.y} onChange={(e) => setView((v) => ({ ...v, y: Number(e.target.value) }))} className={sel}>
           {(years.includes(view.y) ? years : [view.y, ...years]).map((y) => <option key={y} value={y}>{y}</option>)}
         </select>
-        <button type="button" onClick={() => shift(1)} aria-label="Next month" className="grid size-7 place-items-center rounded-md text-ink-3 hover:bg-subtle hover:text-ink"><ChevronRight className="size-4" /></button>
+        <button type="button" onClick={() => shift(1)} aria-label="Next month" className="grid size-8 shrink-0 place-items-center sm:size-7 rounded-md text-ink-3 hover:bg-subtle hover:text-ink"><ChevronRight className="size-4" /></button>
       </div>
       <div className="grid grid-cols-7 gap-0.5 text-center">
         {WEEKDAYS.map((w) => <span key={w} className="py-1 text-[11px] font-semibold text-ink-4">{w}</span>)}
@@ -173,7 +173,7 @@ function CalendarPopover({ anchor, value, min, max, onPick, onClear, onClose }: 
           const on = key === value;
           return (
             <button key={key} type="button" disabled={outside(key)} onClick={() => onPick(key)} aria-pressed={on} aria-label={isoToIndian(key) ?? key}
-              className={cn("figure h-8 rounded-md text-[12.5px] tabular-nums transition-colors disabled:cursor-not-allowed disabled:text-ink-4/50",
+              className={cn("figure h-9 rounded-md text-[12.5px] sm:h-8 tabular-nums transition-colors disabled:cursor-not-allowed disabled:text-ink-4/50",
                 on ? "bg-blue-600 font-semibold text-white" : key === today ? "font-semibold text-blue-700 ring-1 ring-inset ring-blue-200 hover:bg-blue-50" : "text-ink-2 hover:bg-subtle")}>
               {d}
             </button>
@@ -181,8 +181,8 @@ function CalendarPopover({ anchor, value, min, max, onPick, onClear, onClose }: 
         })}
       </div>
       <div className="mt-2 flex items-center justify-between border-t border-line-soft pt-2">
-        <button type="button" onClick={onClear} className="rounded-md px-2 py-1 text-[12px] font-medium text-ink-3 hover:bg-subtle hover:text-ink">Clear</button>
-        <button type="button" disabled={outside(today)} onClick={() => onPick(today)} className="rounded-md px-2 py-1 text-[12px] font-medium text-blue-600 hover:bg-blue-50 disabled:opacity-40">Today</button>
+        <button type="button" onClick={onClear} className="rounded-md px-2 py-1.5 text-[12px] font-medium text-ink-3 hover:bg-subtle hover:text-ink sm:py-1">Clear</button>
+        <button type="button" disabled={outside(today)} onClick={() => onPick(today)} className="rounded-md px-2 py-1.5 text-[12px] font-medium text-blue-600 hover:bg-blue-50 disabled:opacity-40 sm:py-1">Today</button>
       </div>
     </div>,
     document.body,

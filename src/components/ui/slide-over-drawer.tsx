@@ -112,18 +112,19 @@ export function SlideOverDrawer({
         aria-describedby={description ? descId : undefined}
         tabIndex={-1}
         className={cn(
-          "absolute inset-y-0 flex w-full flex-col bg-surface shadow-overlay outline-none transition-transform duration-150 ease-[var(--ease-snappy)]",
-          side === "right" ? "right-0 border-l border-line" : "left-0 border-r border-line",
-          width === "sm" && "max-w-sm",
-          width === "md" && "max-w-md",
-          width === "kpi" && "max-w-[520px]",
-          width === "form" && "max-w-[560px]",
-          width === "lg" && "max-w-2xl",
-          width === "xl" && "max-w-4xl",
+          "absolute top-0 flex h-dvh w-full max-w-full flex-col bg-surface shadow-overlay outline-none transition-transform duration-150 ease-[var(--ease-snappy)]",
+          side === "right" ? "right-0 sm:border-l sm:border-line" : "left-0 sm:border-r sm:border-line",
+          // Full viewport width on phones; the named widths apply from sm.
+          width === "sm" && "sm:max-w-sm",
+          width === "md" && "sm:max-w-md",
+          width === "kpi" && "sm:max-w-[520px]",
+          width === "form" && "sm:max-w-[560px]",
+          width === "lg" && "sm:max-w-2xl",
+          width === "xl" && "sm:max-w-4xl",
           open ? "translate-x-0" : side === "right" ? "translate-x-full" : "-translate-x-full",
         )}
       >
-        <header className="flex items-start gap-3 border-b border-line px-5 py-4">
+        <header className="flex shrink-0 items-start gap-3 border-b border-line px-4 py-3.5 pt-[max(0.875rem,env(safe-area-inset-top))] sm:px-5 sm:py-4">
           <div className="min-w-0 flex-1">
             <h2 id={titleId} className="break-words text-[15px] font-semibold text-ink">
               {title}
@@ -138,15 +139,15 @@ export function SlideOverDrawer({
             type="button"
             onClick={onClose}
             aria-label="Close panel"
-            className="-mr-1.5 grid size-8 place-items-center rounded-lg text-ink-3 transition-colors hover:bg-subtle hover:text-ink"
+            className="-mr-1.5 -mt-1 grid size-10 shrink-0 place-items-center rounded-lg text-ink-3 transition-colors hover:bg-subtle hover:text-ink sm:mt-0 sm:size-8"
           >
             <X className="size-4" />
           </button>
         </header>
         {stickyContent}
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">{children}</div>
         {footer ? (
-          <footer className="flex items-center justify-end gap-2 border-t border-line bg-canvas/60 px-5 py-3">
+          <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-line bg-canvas/60 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-3">
             {footer}
           </footer>
         ) : null}

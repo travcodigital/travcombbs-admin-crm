@@ -1,5 +1,7 @@
 import {
   ArrowLeftRight,
+  FileText,
+  SlidersHorizontal,
   PlaneTakeoff,
   ScrollText,
   GraduationCap,
@@ -77,9 +79,33 @@ export function isDashboardTab(v: unknown): v is DashboardTab {
 }
 
 
-export function isActiveItem(item: NavItem, pathname: string) {
-  return pathname === item.href || pathname.startsWith(`${item.href}/`);
+export function isActiveItem(item: NavItem, pathname: string, search?: URLSearchParams | null) {
+  const [path, query] = item.href.split("?");
+  // Query-addressed sub-pages (`/settings?tab=forex`) are active only on their own tab ("general" = no tab).
+  if (query !== undefined) {
+    const want = new URLSearchParams(query).get("tab");
+    return pathname === path && settingsTab(search?.get("tab")) === want;
+  }
+  return pathname === path || pathname.startsWith(`${path}/`);
 }
+
+const SETTINGS_TAB_ICONS: Record<SettingsTab, LucideIcon> = { general: SlidersHorizontal, documents: FileText, forex: ArrowLeftRight, refunds: Undo2 };
+
+/**
+ * Mobile / tablet navigation drawer (< lg): the full hierarchy, always expanded — Command Center first, every section
+ * with its sub-pages, and the Settings tabs as Settings sub-pages. Built from NAV_GROUPS so the two never drift.
+ */
+export const MOBILE_NAV_GROUPS: NavGroup[] = NAV_GROUPS.map((group, index) => ({
+  label: group.label,
+  items: [
+    ...(index === 0 ? [EXTRA_PAGES[0]] : []),
+    ...group.items.map((item) =>
+      item.href === "/settings"
+        ? { ...item, children: SETTINGS_TABS.map((t) => ({ href: `/settings?tab=${t.value}`, label: t.label, icon: SETTINGS_TAB_ICONS[t.value] })) }
+        : item,
+    ),
+  ],
+}));
 
 /** Every navigable page (parents, then their sub-pages) — for the command palette. */
 export const flatNavItems = (items: NavItem[]): NavItem[] => items.flatMap((item) => [item, ...(item.children ?? [])]);

@@ -159,7 +159,7 @@ export function StudentSheet({ students, today }: { students: StudentOverviewRow
                       )}
                     </Td>
                     <Td className="pl-0 pr-3">
-                      <ChevronRight className="size-4 text-ink-4 opacity-0 transition-opacity group-hover:opacity-100" />
+                      <ChevronRight className="size-4 text-ink-4 opacity-0 transition-opacity group-hover:opacity-100 touch:opacity-100" />
                     </Td>
                   </Tr>
                 );

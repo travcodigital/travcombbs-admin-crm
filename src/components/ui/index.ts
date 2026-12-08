@@ -12,5 +12,5 @@ export { SlaAgingBadge, slaTone } from "./sla-aging-badge";
 export { Skeleton } from "./skeleton";
 export { SlideOverDrawer } from "./slide-over-drawer";
 export { CountPill, StatusBadge, type BadgeTone } from "./status-badge";
-export { Table, TableWrap, TBody, Td, Th, THead, Tr } from "./table";
+export { DesktopOnly, MobileOnly, Table, TableScroll, TableWrap, TBody, Td, Th, THead, Tr } from "./table";
 export { Tooltip } from "./tooltip";

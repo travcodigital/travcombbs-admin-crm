@@ -8,7 +8,10 @@ import { pushOverlay } from "./overlay-stack";
 
 const noop = () => () => {};
 
-/** Centered dialog: Esc / overlay closes, focus moves in and is restored, body scroll locked. */
+/**
+ * Centered dialog (sm+) / bottom sheet (< 640px): Esc / overlay closes, focus moves in and is restored, body scroll
+ * locked. The header (close always visible) and footer never scroll; only the body does, capped to the viewport.
+ */
 export function Modal({
   open,
   onClose,
@@ -66,7 +69,7 @@ export function Modal({
 
   if (!mounted || !open) return null;
   return createPortal(
-    <div className="fixed inset-0 z-[60] grid place-items-center p-4">
+    <div className="fixed inset-0 z-[60] flex items-end justify-center pt-[max(1rem,env(safe-area-inset-top))] sm:items-center sm:p-4">
       <div className="absolute inset-0 bg-slate-950/30 backdrop-blur-[3px] animate-fade-in" onClick={onClose} />
       <div
         ref={ref}
@@ -75,7 +78,7 @@ export function Modal({
         aria-labelledby={titleId}
         tabIndex={-1}
         className={cn(
-          "relative flex max-h-[calc(100dvh-2rem)] w-full flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-card shadow-overlay outline-none animate-pop-in",
+          "relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-xl border border-line max-sm:rounded-b-none max-sm:border-b-0 sm:max-h-[calc(100dvh-2rem)] bg-surface shadow-card shadow-overlay outline-none animate-pop-in",
           size === "sm" && "max-w-md",
           size === "md" && "max-w-lg",
           size === "lg" && "max-w-4xl",
@@ -83,19 +86,19 @@ export function Modal({
           className,
         )}
       >
-        <header className="flex items-start gap-3 border-b border-line-soft px-5 py-4">
+        <header className="flex shrink-0 items-start gap-3 border-b border-line-soft px-4 py-3.5 sm:px-5 sm:py-4">
           <div className="min-w-0 flex-1">
             <h2 id={titleId} className="truncate text-[15px] font-semibold text-ink">
               {title}
             </h2>
             {description ? <p className="mt-0.5 text-[12.5px] text-ink-3">{description}</p> : null}
           </div>
-          <button data-close type="button" onClick={onClose} aria-label="Close" className="-mr-1.5 grid size-8 place-items-center rounded-lg text-ink-3 hover:bg-subtle hover:text-ink">
+          <button data-close type="button" onClick={onClose} aria-label="Close" className="-mr-1.5 -mt-1 grid size-10 shrink-0 place-items-center rounded-lg text-ink-3 hover:bg-subtle hover:text-ink sm:mt-0 sm:size-8">
             <X className="size-4" />
           </button>
         </header>
-        <div className={cn("min-h-0 flex-1 overflow-y-auto px-5 py-4", bodyClassName)}>{children}</div>
-        {footer ? <footer className="flex items-center justify-end gap-2 border-t border-line-soft px-5 py-3">{footer}</footer> : null}
+        <div className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5", bodyClassName)}>{children}</div>
+        {footer ? <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-line-soft px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-3">{footer}</footer> : null}
       </div>
     </div>,
     document.body,

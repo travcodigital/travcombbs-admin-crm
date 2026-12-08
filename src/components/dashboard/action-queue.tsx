@@ -114,7 +114,7 @@ export function ActionQueue({ items, generatedAt, scopeLabel, onClearScope, coho
                         <span className="tabular-nums text-[11px] text-ink-4" title={`${i.sinceLabel} ${formatDate(i.since)}`}>{i.sinceLabel} · {since}</span>
                       ) : null}
                     </span>
-                    <ChevronRight className="mt-1 size-3.5 shrink-0 text-ink-4 opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />
+                    <ChevronRight className="mt-1 size-3.5 shrink-0 text-ink-4 opacity-0 transition-opacity group-hover:opacity-100 touch:opacity-100" aria-hidden />
                   </Link>
                 </li>
               );

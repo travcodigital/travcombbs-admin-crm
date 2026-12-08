@@ -58,7 +58,7 @@ function CopyButton({ text }: { text: string }) {
   return (
     <button type="button" aria-label="Copy answer" title="Copy"
       onClick={() => { void navigator.clipboard?.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1400); }).catch(() => {}); }}
-      className="grid size-6 place-items-center rounded-md text-slate-400 opacity-0 transition-all hover:bg-slate-100 hover:text-slate-700 focus-visible:opacity-100 group-hover/msg:opacity-100">
+      className="grid size-6 place-items-center rounded-md text-slate-400 opacity-0 transition-all hover:bg-slate-100 hover:text-slate-700 focus-visible:opacity-100 group-hover/msg:opacity-100 touch:opacity-100">
       {done ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
     </button>
   );

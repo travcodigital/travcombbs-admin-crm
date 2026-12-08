@@ -39,3 +39,25 @@ export function Tr({ className, interactive, ...props }: ComponentProps<"tr"> & 
 export function Td({ className, ...props }: ComponentProps<"td">) {
   return <td className={cn("h-[52px] px-4 align-middle text-ink-2", className)} {...props} />;
 }
+
+/**
+ * Controlled horizontal scroll for genuinely tabular grids: bleeds to the screen edge on phones (so a wide table uses
+ * the full width), sits flush from sm, and shows edge shadows only where more columns are hidden. Desktop-identical
+ * when the table fits.
+ */
+export function TableScroll({ className, ...props }: ComponentProps<"div">) {
+  return <div className={cn("scroll-shadow-x -mx-3 w-[calc(100%+1.5rem)] px-3 sm:mx-0 sm:w-full sm:px-0", className)} {...props} />;
+}
+
+/**
+ * Desktop table + mobile stacked cards: render the same rows twice and let CSS pick one —
+ * `<DesktopOnly><Table>…</Table></DesktopOnly><MobileOnly>{rows.map(… <Card/>)}</MobileOnly>`. `from` = first width
+ * that shows the table (default md / 768px).
+ */
+export function DesktopOnly({ from = "md", className, ...props }: ComponentProps<"div"> & { from?: "sm" | "md" | "lg" }) {
+  return <div className={cn("hidden", from === "sm" && "sm:block", from === "md" && "md:block", from === "lg" && "lg:block", className)} {...props} />;
+}
+
+export function MobileOnly({ until = "md", className, ...props }: ComponentProps<"div"> & { until?: "sm" | "md" | "lg" }) {
+  return <div className={cn(until === "sm" && "sm:hidden", until === "md" && "md:hidden", until === "lg" && "lg:hidden", className)} {...props} />;
+}

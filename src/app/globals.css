@@ -94,8 +94,48 @@
   }
 }
 
+/* ── Responsive foundation (phones / tablets only; desktop ≥ lg is untouched) ───────────────────────────────────── */
+
+/* Landscape phones with viewport-fit=cover: keep content clear of the notch. env() is 0 everywhere else. */
+body {
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+
+/*
+ * iOS Safari zooms into any focused field under 16px. The UI runs at a 90% root (14.4px), so even `text-base` is too
+ * small: on touch phones only, fields render at 16px. Unlayered on purpose — it must beat the text-[13px] utilities.
+ */
+@media (pointer: coarse) and (max-width: 639.98px) {
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="hidden"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+@layer utilities {
+  /*
+   * Controlled horizontal scroll for genuinely tabular grids: edge shadows appear only on the side that has more
+   * content (pure CSS, `background-attachment: local`). Put it on the scroller; give rows a transparent background.
+   */
+  .scroll-shadow-x {
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+    background:
+      linear-gradient(to right, var(--color-surface) 30%, transparent) left center / 24px 100% no-repeat local,
+      linear-gradient(to left, var(--color-surface) 30%, transparent) right center / 24px 100% no-repeat local,
+      radial-gradient(farthest-side at 0 50%, rgb(15 23 42 / 0.12), transparent) left center / 10px 100% no-repeat scroll,
+      radial-gradient(farthest-side at 100% 50%, rgb(15 23 42 / 0.12), transparent) right center / 10px 100% no-repeat scroll;
+  }
+}
+
 /* Sidebar collapse state lives on <html data-rail="collapsed"> (applied pre-paint). */
 @custom-variant rail-collapsed (&:where([data-rail="collapsed"], [data-rail="collapsed"] *));
+
+/* Touch devices (no hover): reveal controls that desktop shows on hover — `opacity-0 group-hover:opacity-100 touch:opacity-100`. */
+@custom-variant touch (@media (hover: none));
 
 @layer utilities {
   /* Brand gradient: use `bg-gradient-to-r from-blue-600 to-indigo-600` (standard utilities) in components. */

@@ -1,13 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { useEffect, useEffectEvent, useRef, type RefObject } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
 import { ChevronLeft, LogOut, X } from "lucide-react";
 import { signOut } from "@/app/actions/auth";
 import type { AppRole } from "@/types/database";
 import { cn, initials, ROLE_LABELS } from "@/lib/utils";
 import { BrandMark } from "./brand";
-import { NAV_GROUPS, isActiveItem, type NavItem } from "./nav";
+import { MOBILE_NAV_GROUPS, NAV_GROUPS, isActiveItem, type NavItem } from "./nav";
+import { pushOverlay } from "@/components/ui/overlay-stack";
 import { useShell } from "./shell-context";
 import { useVecoShortcut } from "@/components/veco/veco-drawer";
 import { VecoOrb } from "@/components/veco/veco-orb";
@@ -20,8 +22,9 @@ const FADE = cn("overflow-hidden whitespace-nowrap transition-[opacity,max-width
 
 function NavLink({ item, collapsible, onNavigate }: { item: NavItem; collapsible: boolean; onNavigate?: () => void }) {
   const pathname = usePathname();
+  const search = useSearchParams();
   const { counts } = useShell();
-  const active = isActiveItem(item, pathname);
+  const active = isActiveItem(item, pathname, search);
   const count = item.count ? counts[item.count] : 0;
   const Icon = item.icon;
   const c = (cls: string) => (collapsible ? cls : "");
@@ -32,10 +35,11 @@ function NavLink({ item, collapsible, onNavigate }: { item: NavItem; collapsible
       <Link
         href={item.href}
         onClick={onNavigate}
-        aria-current={active && !item.children?.some((child) => isActiveItem(child, pathname)) ? "page" : undefined}
+        aria-current={active && !item.children?.some((child) => isActiveItem(child, pathname, search)) ? "page" : undefined}
         aria-label={item.label}
         className={cn(
           "relative flex h-10 items-center gap-3 rounded-lg px-3 text-[13.5px] font-medium transition-all duration-200",
+          !collapsible && "h-11",
           active ? "bg-[#1F253D] text-white" : "text-slate-300 hover:bg-white/[0.06] hover:text-white",
           c("rail-collapsed:mx-auto rail-collapsed:size-11 rail-collapsed:justify-center rail-collapsed:gap-0 rail-collapsed:rounded-xl rail-collapsed:px-0"),
           active && c("rail-collapsed:bg-gradient-to-br rail-collapsed:from-blue-600 rail-collapsed:to-indigo-600 rail-collapsed:shadow-lg rail-collapsed:shadow-indigo-500/30"),
@@ -69,7 +73,8 @@ function NavLink({ item, collapsible, onNavigate }: { item: NavItem; collapsible
         </span>
       ) : null}
       </div>
-      {item.children?.length && active ? (
+      {/* Desktop rail: sub-pages under the open section. Mobile drawer: the whole hierarchy, always expanded. */}
+      {item.children?.length && (active || !collapsible) ? (
         <ul className={cn("mt-1 space-y-0.5 pl-[22px]", c("rail-collapsed:mt-1.5 rail-collapsed:pl-0"))}>
           {item.children.map((child) => (
             <SubNavLink key={child.href} item={child} collapsible={collapsible} onNavigate={onNavigate} />
@@ -83,7 +88,7 @@ function NavLink({ item, collapsible, onNavigate }: { item: NavItem; collapsible
 /** Nested sub-page under an open section: a hairline tree rail when expanded, a compact icon when collapsed. */
 function SubNavLink({ item, collapsible, onNavigate }: { item: NavItem; collapsible: boolean; onNavigate?: () => void }) {
   const pathname = usePathname();
-  const active = isActiveItem(item, pathname);
+  const active = isActiveItem(item, pathname, useSearchParams());
   const Icon = item.icon;
   const c = (cls: string) => (collapsible ? cls : "");
   return (
@@ -96,6 +101,7 @@ function SubNavLink({ item, collapsible, onNavigate }: { item: NavItem; collapsi
         aria-label={item.label}
         className={cn(
           "relative ml-3 flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] font-medium transition-colors duration-200",
+          !collapsible && "h-10",
           active ? "bg-white/[0.07] text-white" : "text-slate-400 hover:bg-white/[0.05] hover:text-white",
           c("rail-collapsed:mx-auto rail-collapsed:size-9 rail-collapsed:justify-center rail-collapsed:gap-0 rail-collapsed:rounded-lg rail-collapsed:px-0"),
           active && c("rail-collapsed:bg-white/[0.12] rail-collapsed:ring-1 rail-collapsed:ring-indigo-400/40"),
@@ -103,7 +109,7 @@ function SubNavLink({ item, collapsible, onNavigate }: { item: NavItem; collapsi
       >
         {active ? <span aria-hidden className={cn("absolute -left-3 top-1/2 h-4 w-px -translate-y-1/2 bg-indigo-400", c("rail-collapsed:hidden"))} /> : null}
         <Icon className={cn("size-[15px] shrink-0", active ? "text-indigo-300" : "text-slate-500 group-hover/sub:text-white")} strokeWidth={1.9} />
-        <span className={cn("min-w-0 flex-1 max-w-[150px] opacity-100", FADE, c("rail-collapsed:max-w-0 rail-collapsed:flex-none rail-collapsed:opacity-0"))}>{item.label}</span>
+        <span className={cn("min-w-0 flex-1 max-w-[150px] opacity-100", FADE, !collapsible && "max-w-none", c("rail-collapsed:max-w-0 rail-collapsed:flex-none rail-collapsed:opacity-0"))}>{item.label}</span>
       </Link>
       {collapsible ? (
         <span
@@ -177,15 +183,15 @@ function SidebarBody({ profile, collapsible, onNavigate }: { profile: SidebarPro
           </div>
         </Link>
         {!collapsible ? (
-          <button type="button" onClick={() => setMobileNavOpen(false)} aria-label="Close navigation" className="grid size-8 place-items-center rounded-lg bg-white/[0.06] text-slate-300 hover:bg-white/[0.12] hover:text-white">
+          <button type="button" data-nav-close onClick={() => setMobileNavOpen(false)} aria-label="Close navigation" className="grid size-10 shrink-0 place-items-center rounded-lg bg-white/[0.06] text-slate-300 hover:bg-white/[0.12] hover:text-white">
             <X className="size-4" />
           </button>
         ) : null}
       </div>
 
       {/* Navigation */}
-      <nav aria-label="Primary" className={cn("min-h-0 flex-1 space-y-5 overflow-y-auto px-3 py-2 [scrollbar-color:#2a3150_transparent]", c("rail-collapsed:overflow-visible"))}>
-        {NAV_GROUPS.map((group) => {
+      <nav aria-label="Primary" className={cn("min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-3 py-2 [scrollbar-color:#2a3150_transparent]", c("rail-collapsed:overflow-visible"))}>
+        {(collapsible ? NAV_GROUPS : MOBILE_NAV_GROUPS).map((group) => {
           const items = group.items;
           if (!items.length) return null;
           return (
@@ -211,7 +217,7 @@ function SidebarBody({ profile, collapsible, onNavigate }: { profile: SidebarPro
           <span className="grid size-9 shrink-0 place-items-center rounded-full bg-gradient-to-br from-blue-600 to-indigo-600 text-[11.5px] font-bold text-white ring-2 ring-white/10" title={name}>
             {initials(name)}
           </span>
-          <div className={cn("min-w-0 max-w-[150px] flex-1 opacity-100", FADE, c("rail-collapsed:max-w-0 rail-collapsed:flex-none rail-collapsed:opacity-0"))}>
+          <div className={cn("min-w-0 max-w-[150px] flex-1 opacity-100", FADE, c("rail-collapsed:max-w-0 rail-collapsed:flex-none rail-collapsed:opacity-0"), !collapsible && "max-w-none")}>
             <p className="truncate text-[13px] font-semibold text-white" title={name}>
               {name}
             </p>
@@ -220,7 +226,7 @@ function SidebarBody({ profile, collapsible, onNavigate }: { profile: SidebarPro
             </p>
           </div>
           <form action={signOut}>
-            <button type="submit" aria-label="Sign out" title="Sign out" className="grid size-9 place-items-center rounded-lg bg-white/[0.08] text-white transition-colors duration-150 hover:bg-white/[0.15]">
+            <button type="submit" aria-label="Sign out" title="Sign out" className={cn("grid size-9 place-items-center rounded-lg bg-white/[0.08] text-white transition-colors duration-150 hover:bg-white/[0.15]", !collapsible && "size-10")}>
               <LogOut className="size-4" />
             </button>
           </form>
@@ -241,8 +247,53 @@ function SidebarBody({ profile, collapsible, onNavigate }: { profile: SidebarPro
   );
 }
 
+/**
+ * Mobile / tablet (< lg) navigation drawer lifecycle: registers on the overlay stack (only the topmost overlay handles
+ * Esc), locks body scroll, moves focus in and restores it, and closes on navigation or when the viewport reaches lg.
+ */
+function useMobileNavLifecycle(open: boolean, close: () => void, panel: RefObject<HTMLElement | null>) {
+  const pathname = usePathname();
+  const search = useSearchParams().toString();
+  const requestClose = useEffectEvent(close);
+
+  // Any route change (link tap, back button, palette) closes the drawer.
+  useEffect(() => {
+    requestClose();
+  }, [pathname, search]);
+
+  useEffect(() => {
+    if (!open) return;
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const layer = pushOverlay();
+    const { overflow } = document.body.style;
+    document.body.style.overflow = "hidden";
+    const t = setTimeout(() => panel.current?.querySelector<HTMLElement>("[data-nav-close]")?.focus(), 10);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && layer.isTop()) {
+        e.stopPropagation();
+        requestClose();
+      }
+    };
+    // Rotating / resizing to desktop shows the permanent rail: never leave a hidden drawer holding the scroll lock.
+    const desktop = window.matchMedia("(min-width: 1024px)");
+    const onDesktop = () => desktop.matches && requestClose();
+    document.addEventListener("keydown", onKey);
+    desktop.addEventListener("change", onDesktop);
+    return () => {
+      clearTimeout(t);
+      layer.pop();
+      document.removeEventListener("keydown", onKey);
+      desktop.removeEventListener("change", onDesktop);
+      document.body.style.overflow = overflow;
+      previouslyFocused?.focus?.();
+    };
+  }, [open, panel]);
+}
+
 export function Sidebar({ profile }: { profile: SidebarProfile }) {
   const { mobileNavOpen, setMobileNavOpen } = useShell();
+  const panel = useRef<HTMLElement>(null);
+  useMobileNavLifecycle(mobileNavOpen, () => setMobileNavOpen(false), panel);
   return (
     <>
       {/* Width spacer keeps the content offset; the rail itself is viewport-fixed (top-3 / bottom-3). */}
@@ -255,9 +306,20 @@ export function Sidebar({ profile }: { profile: SidebarProfile }) {
       >
         <SidebarBody profile={profile} collapsible />
       </aside>
-      <div className={cn("fixed inset-0 z-50 lg:hidden", !mobileNavOpen && "pointer-events-none")} inert={!mobileNavOpen} aria-hidden={!mobileNavOpen}>
+      {/* Mobile / tablet drawer: 100dvh, safe-area aware, never wider than the viewport. */}
+      <div className={cn("fixed inset-x-0 top-0 z-50 h-dvh lg:hidden", !mobileNavOpen && "pointer-events-none")} inert={!mobileNavOpen} aria-hidden={!mobileNavOpen}>
         <div className={cn("absolute inset-0 bg-slate-950/40 backdrop-blur-[3px] transition-opacity duration-200", mobileNavOpen ? "opacity-100" : "opacity-0")} onClick={() => setMobileNavOpen(false)} />
-        <aside className={cn("absolute inset-y-3 left-3 w-[264px] rounded-2xl border border-white/[0.08] bg-[#131726] shadow-2xl transition-transform", EASE, mobileNavOpen ? "translate-x-0" : "-translate-x-[110%]")}>
+        <aside
+          ref={panel}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation"
+          className={cn(
+            "absolute bottom-[max(0.5rem,env(safe-area-inset-bottom))] left-[max(0.5rem,env(safe-area-inset-left))] top-[max(0.5rem,env(safe-area-inset-top))] w-[288px] max-w-[calc(100vw-1rem)] overflow-hidden rounded-2xl border border-white/[0.08] bg-[#131726] shadow-2xl transition-transform will-change-transform",
+            EASE,
+            mobileNavOpen ? "translate-x-0" : "-translate-x-[110%]",
+          )}
+        >
           <SidebarBody profile={profile} collapsible={false} onNavigate={() => setMobileNavOpen(false)} />
         </aside>
       </div>

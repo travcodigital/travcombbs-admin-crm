@@ -56,7 +56,7 @@ export default function LoginPage({ searchParams }: { searchParams: SearchParams
   const configured = hasSupabaseEnv();
 
   return (
-    <main className="grid min-h-dvh bg-canvas lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
+    <main className="grid min-h-dvh overflow-x-clip bg-canvas lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
       {/* Brand panel */}
       <aside className="relative hidden overflow-hidden bg-[#0B1220] lg:flex lg:flex-col lg:justify-between lg:p-12">
         <MeridianPanelMotif />
@@ -92,7 +92,7 @@ export default function LoginPage({ searchParams }: { searchParams: SearchParams
       </aside>
 
       {/* Sign-in */}
-      <section className="flex flex-col px-4 py-8 sm:px-10">
+      <section className="flex min-w-0 flex-col px-4 py-8 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-10">
         <header className="flex items-center gap-2.5 lg:hidden">
           <BrandMark />
           <p className="text-[15px] font-bold tracking-[-0.01em] text-ink">Travco Ops</p>

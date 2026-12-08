@@ -3,7 +3,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
-/** Minimal anchored popover: click toggles, outside click / Esc closes. */
+/**
+ * Minimal anchored popover: click toggles, outside click / Esc closes. Below 640px it docks as a bottom sheet (with a
+ * tap-to-close backdrop) so wide panels never run off a 320–375px screen; from sm it is the anchored panel.
+ */
 export function Popover({
   trigger,
   children,
@@ -37,12 +40,14 @@ export function Popover({
   return (
     <div ref={ref} className="relative">
       {trigger({ open, toggle: () => setOpen((o) => !o) })}
+      {open ? <div aria-hidden onMouseDown={() => setOpen(false)} className="fixed inset-0 z-40 bg-slate-950/20 animate-fade-in sm:hidden" /> : null}
       {open ? (
         <div
           className={cn(
             "absolute top-full z-40 mt-1.5 min-w-56 rounded-xl border border-line bg-surface shadow-card p-1 shadow-overlay animate-pop-in",
             align === "end" ? "right-0" : "left-0",
             className,
+            "max-sm:fixed max-sm:inset-x-2 max-sm:bottom-[max(0.5rem,env(safe-area-inset-bottom))] max-sm:top-auto max-sm:z-[45] max-sm:mt-0 max-sm:w-auto max-sm:min-w-0 max-sm:max-h-[80dvh] max-sm:overflow-y-auto max-sm:overscroll-contain",
           )}
         >
           {children(() => setOpen(false))}

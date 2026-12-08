@@ -14,7 +14,8 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export const viewport: Viewport = { themeColor: "#0B1220", colorScheme: "light" };
+// viewport-fit=cover lets the shell's env(safe-area-inset-*) padding keep controls clear of notches / home indicators.
+export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover", themeColor: "#0B1220", colorScheme: "light" };
 
 // Apply the persisted sidebar state before first paint (no layout flash).
 const railScript = `try{if(localStorage.getItem("travco.rail")==="collapsed")document.documentElement.dataset.rail="collapsed"}catch(e){}`;
