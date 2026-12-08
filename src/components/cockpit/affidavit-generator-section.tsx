@@ -27,15 +27,15 @@ export function AffidavitGeneratorSection() {
       <BentoHeader icon={<FileSignature />} tone="bg-indigo-100 text-indigo-600" title="Affidavit Generator" className="items-center"
         action={<Button size="sm" onClick={() => open({ kind: "pick" })}><Sparkles /> Generate Affidavit</Button>} />
 
-      <div className="px-5 py-4">
-        <div className="mb-2 flex items-baseline gap-2">
+      <div className="px-4 py-4 sm:px-5">
+        <div className="mb-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-4">Saved Person Details</h3>
           <span className="text-[11.5px] text-ink-4">Saved once · pre-fills every affidavit · never changes the CRM profile</span>
         </div>
         <PersonDetails />
       </div>
 
-      <div className="border-t border-slate-100 px-5 pb-4 pt-3.5">
+      <div className="border-t border-slate-100 px-4 pb-4 pt-3.5 sm:px-5">
         <div className="mb-2 flex items-center gap-2">
           <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-4">Generated Affidavits</h3>
           {history.length ? <span className="tabular rounded-full bg-slate-100 px-1.5 text-[11px] font-semibold text-ink-3">{history.length}</span> : null}
@@ -68,10 +68,10 @@ export function AffidavitGeneratorSection() {
 function HistoryRow({ entry, by, onPreview, onRegenerate }: { entry: AffidavitHistoryEntry; by: string; onPreview: () => void; onRegenerate: () => void }) {
   const ready = entry.pdf_status === "ready";
   return (
-    <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3.5 py-2.5 transition-colors hover:bg-slate-50/60">
-      <div className="min-w-0 flex-1 basis-64">
+    <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-3 sm:px-3.5 sm:py-2.5 transition-colors hover:bg-slate-50/60">
+      <div className="min-w-0 flex-1 basis-56">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="truncate text-[13px] font-semibold text-ink">{templateLabel(entry.template_slug, entry.affidavit_name)}</span>
+          <span className="min-w-0 break-words text-[13px] font-semibold text-ink sm:truncate">{templateLabel(entry.template_slug, entry.affidavit_name)}</span>
           <span className="tabular rounded-full bg-indigo-50 px-1.5 py-px text-[11px] font-semibold text-indigo-700">v{entry.version}</span>
           <span className="rounded bg-slate-100 px-1 py-px text-[10.5px] font-semibold tracking-[0.04em] text-ink-2">DOCX</span>
           <span title={ready ? "PDF available" : entry.pdf_status === "failed" ? "PDF conversion failed" : "PDF not produced (converter not configured)"}
@@ -81,7 +81,7 @@ function HistoryRow({ entry, by, onPreview, onRegenerate }: { entry: AffidavitHi
           <time dateTime={entry.created_at} className="tabular">{formatDateTime(entry.created_at)} IST</time> · {by}
         </p>
       </div>
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5 max-sm:w-full max-sm:[&>*]:h-9">
         <Button size="xs" variant="ghost" onClick={onPreview}><Eye /> Preview</Button>
         <a href={entry.endpoints.docx.download} className={buttonClasses("secondary", "xs")}><Download /> DOCX</a>
         <PdfDownloadButton entry={entry} size="xs" />

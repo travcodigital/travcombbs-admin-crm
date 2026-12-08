@@ -12,7 +12,7 @@ import { NextStepArt } from "./hero-illustration";
 import { normalizePassportStatus, PASSPORT_STATUSES, PASSPORT_TONE } from "@/lib/schemas/student";
 
 const CARD = "rounded-2xl bg-white shadow-[0_6px_28px_rgba(15,23,42,0.05)] ring-1 ring-slate-900/[0.04]";
-const BLOCK = "grid grid-cols-2 gap-x-5 gap-y-3 rounded-2xl bg-slate-50/75 p-3.5 ring-1 ring-slate-900/[0.04] sm:grid-cols-4";
+const BLOCK = "grid grid-cols-2 gap-x-3 gap-y-3 rounded-2xl bg-slate-50/75 p-3 sm:gap-x-5 sm:p-3.5 ring-1 ring-slate-900/[0.04] sm:grid-cols-4";
 const LABEL = "text-[11px] font-semibold uppercase tracking-wider text-slate-400";
 
 function Field({ label, children, className }: { label: string; children?: ReactNode; className?: string }) {
@@ -79,12 +79,12 @@ export function OverviewTab() {
   return (
     <div className="grid grid-cols-1 items-stretch gap-3.5 lg:grid-cols-12">
       {/* Left · Student Details master card */}
-      <section className={cn(CARD, "flex min-w-0 flex-col gap-3 p-4 lg:col-span-8")}>
+      <section className={cn(CARD, "flex min-w-0 flex-col gap-3 p-3 sm:p-4 lg:col-span-8")}>
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <h2 className="text-[15px] font-semibold text-slate-900">Student Details</h2>
           </div>
-          <button type="button" onClick={actions.openEdit} className="inline-flex h-8 items-center gap-1.5 rounded-full bg-slate-50 px-3 text-[12.5px] font-medium text-ink-2 ring-1 ring-slate-900/[0.06] transition-colors hover:bg-slate-100 [&_svg]:size-3.5"><PencilLine /> Edit Details</button>
+          <button type="button" onClick={actions.openEdit} className="inline-flex h-9 items-center sm:h-8 gap-1.5 rounded-full bg-slate-50 px-3 text-[12.5px] font-medium text-ink-2 ring-1 ring-slate-900/[0.06] transition-colors hover:bg-slate-100 [&_svg]:size-3.5"><PencilLine /> Edit Details</button>
         </header>
 
         <dl className={BLOCK}>
@@ -159,8 +159,8 @@ export function OverviewTab() {
           </div>
         </section>
 
-        <div className="grid flex-1 grid-cols-2 gap-3">
-          <section className="flex h-full min-w-0 flex-col justify-between gap-2.5 rounded-2xl bg-[#ECFDF5] p-4 shadow-[0_4px_24px_rgba(15,23,42,0.05)] ring-1 ring-emerald-100">
+        <div className="grid flex-1 grid-cols-1 gap-3 min-[360px]:grid-cols-2">
+          <section className="flex h-full min-w-0 flex-col justify-between gap-2.5 rounded-2xl bg-[#ECFDF5] p-3 sm:p-4 shadow-[0_4px_24px_rgba(15,23,42,0.05)] ring-1 ring-emerald-100">
             <span className="grid size-9 place-items-center rounded-xl bg-emerald-100 text-emerald-600 [&_svg]:size-[18px]"><ShieldCheck /></span>
             <div className="min-w-0">
               <div className="tabular text-[22px] font-bold leading-7 tracking-[-0.02em] text-ink">{visaDocs.done}<span className="text-ink-4">/{visaDocs.count}</span></div>
@@ -173,7 +173,7 @@ export function OverviewTab() {
             </button>
           </section>
 
-          <section className="flex h-full min-w-0 flex-col justify-between gap-2.5 rounded-2xl bg-[#FFFBEB] p-4 shadow-[0_4px_24px_rgba(15,23,42,0.05)] ring-1 ring-amber-100">
+          <section className="flex h-full min-w-0 flex-col justify-between gap-2.5 rounded-2xl bg-[#FFFBEB] p-3 sm:p-4 shadow-[0_4px_24px_rgba(15,23,42,0.05)] ring-1 ring-amber-100">
             <span className="grid size-9 place-items-center rounded-xl bg-amber-100 text-amber-600 [&_svg]:size-[18px]"><Wallet /></span>
             <div className="min-w-0">
               <p className="text-[10.5px] font-semibold uppercase tracking-[0.07em] text-amber-700">Next payment</p>
@@ -185,7 +185,7 @@ export function OverviewTab() {
               ) : <p className="mt-0.5 inline-flex items-center gap-1 text-[13px] font-semibold leading-5 text-emerald-700"><CircleCheckBig className="size-3.5" /> All Settled</p>}
             </div>
             <button type="button" onClick={() => actions.goTab("payments")} aria-label="Open Payments"
-              className="grid size-6 place-items-center rounded-full bg-amber-100 text-amber-600 transition-transform duration-150 hover:translate-x-0.5 [&_svg]:size-3.5"><ArrowRight /></button>
+              className="grid size-9 place-items-center rounded-full bg-amber-100 text-amber-600 transition-transform sm:size-6 duration-150 hover:translate-x-0.5 [&_svg]:size-3.5"><ArrowRight /></button>
           </section>
         </div>
       </div>

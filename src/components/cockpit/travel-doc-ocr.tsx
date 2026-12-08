@@ -351,7 +351,7 @@ export function TravelDocAttention({ doc, className }: { doc: TravelDoc; classNa
   return (
     <div role="status" className={cn("flex flex-wrap items-start gap-2.5 bg-amber-50/70 px-4 py-2.5", className)}>
       <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" />
-      <p className="min-w-48 flex-1 text-[12.5px] leading-5 text-amber-900">
+      <p className="min-w-0 flex-1 basis-48 text-[12.5px] leading-5 text-amber-900">
         <span className="font-semibold">The file is saved, but its details were not read automatically.</span>{" "}
         {doc.record.ocr_error ?? "The scan was interrupted before it finished."} Check the document and fill in the details.
       </p>
@@ -394,7 +394,7 @@ export function DocActionBar({ doc, title, viewLabel, editLabel, emptyNote, trai
 }) {
   const { record, meta } = doc;
   return (
-    <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-6 py-4">
+    <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 sm:px-6 py-4">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-[15px] font-semibold text-slate-900">{title}</h2>
@@ -445,9 +445,9 @@ export function TravelDocOcrCard<T extends TravelDocType>({ docType, initial }: 
       className={cn("overflow-hidden rounded-2xl bg-white shadow-[0_4px_20px_rgba(15,23,42,0.04)] ring-1 ring-slate-900/[0.05] transition-shadow", doc.dragging && "ring-2 ring-blue-500/60")}>
       <DocActionBar doc={doc} title={docType === "visa" ? "Visa Record" : "Flight Itinerary"} viewLabel={doc.copy.view}
         editLabel={docType === "visa" ? "Edit Details" : "Edit Flight"} emptyNote="" />
-      {doc.scan ? <div className="border-b border-slate-100 px-6 py-3">{doc.progress}</div> : null}
-      <TravelDocAttention doc={doc} className="border-b border-amber-100 px-6" />
-      {docType === "flight_ticket" ? <div className="px-6 py-5"><FlightBoardingPass t={record as FlightTicket} /></div> : <VisaSummary v={record as VisaRecord} today={doc.today} />}
+      {doc.scan ? <div className="border-b border-slate-100 px-4 sm:px-6 py-3">{doc.progress}</div> : null}
+      <TravelDocAttention doc={doc} className="border-b border-amber-100 px-4 sm:px-6" />
+      {docType === "flight_ticket" ? <div className="px-4 sm:px-6 py-5"><FlightBoardingPass t={record as FlightTicket} /></div> : <VisaSummary v={record as VisaRecord} today={doc.today} />}
       {doc.dialogs}
     </section>
   );
@@ -524,7 +524,7 @@ function Endpoint({ code, city, when, terminal, align = "left", compact = false 
   return (
     <div className={cn("min-w-0", align === "right" && "text-right")}>
       <p className="truncate text-xs font-medium text-slate-500" title={city ?? undefined}>{city ?? "—"}</p>
-      <p className={cn("figure mt-1 font-bold tracking-tight text-slate-900", compact ? "text-2xl leading-8" : "text-3xl leading-9")}>{code ?? "———"}</p>
+      <p className={cn("figure mt-1 font-bold tracking-tight text-slate-900", compact ? "text-xl leading-7 sm:text-2xl sm:leading-8" : "text-2xl leading-8 sm:text-3xl sm:leading-9")}>{code ?? "———"}</p>
       <p className="tabular mt-1.5 text-sm font-semibold text-slate-800">
         {dt ? <>{dt.time ?? "--:--"}<span className="ml-1.5 text-xs font-normal text-slate-500">{dt.date}</span></> : <span className="text-xs font-normal text-slate-400">Date &amp; time not set</span>}
       </p>
@@ -540,7 +540,7 @@ function Endpoint({ code, city, when, terminal, align = "left", compact = false 
 /** Centered flight path: line + plane with a Direct / duration pill underneath. */
 function RouteLine({ label }: { label: string | null }) {
   return (
-    <div className="flex w-24 flex-col items-center gap-2 sm:w-44">
+    <div className="flex w-16 flex-col items-center gap-2 min-[400px]:w-24 sm:w-44">
       <div aria-hidden className="flex w-full items-center gap-1.5">
         <span className="size-1.5 shrink-0 rounded-full bg-slate-300" />
         <span className="flex-1 border-t border-dashed border-slate-300" />
@@ -564,7 +564,7 @@ function MetaTile({ label, children }: { label: string; children: ReactNode }) {
 
 function PassengerRow({ t }: { t: FlightTicket }) {
   return (
-    <dl className="mt-4 grid grid-cols-3 gap-3">
+    <dl className="mt-4 grid grid-cols-1 gap-2 min-[480px]:grid-cols-3 sm:gap-3">
       <MetaTile label="Passenger">{t.passenger_name}</MetaTile>
       <MetaTile label="Ticket No.">{t.ticket_number ? <span className="font-mono tracking-wide">{t.ticket_number}</span> : null}</MetaTile>
       <MetaTile label="Baggage">{t.baggage_allowance}</MetaTile>
@@ -593,7 +593,7 @@ export function FlightBoardingPass({ t }: { t: FlightTicket }) {
         </p>
         {pnrChip(t.pnr)}
       </div>
-      <div className="mt-4 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4 rounded-2xl border border-slate-200/70 bg-slate-50/70 p-5">
+      <div className="mt-4 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 rounded-2xl border border-slate-200/70 bg-slate-50/70 p-3 sm:gap-4 sm:p-5">
         <Endpoint code={t.departure_airport_code} city={t.departure_city} when={t.departure_datetime} terminal={t.terminal} />
         <RouteLine label={t.layover_summary ?? "Direct"} />
         <Endpoint align="right" code={t.arrival_airport_code} city={t.arrival_city} when={t.arrival_datetime} />
@@ -634,7 +634,7 @@ function MultiLegPass({ t, legs }: { t: FlightTicket; legs: FlightSegment[] }) {
                 <span className="figure truncate text-[12.5px] font-semibold text-ink-2">{leg.flight_number ?? <span className="font-sans font-normal text-ink-4">Flight no. not set</span>}</span>
                 {leg.airline && leg.airline !== airline ? <span className="truncate text-[11.5px] text-ink-3">· {leg.airline}</span> : null}
               </p>
-              <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4">
+              <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 sm:gap-4">
                 <Endpoint compact code={leg.departure_airport_code} city={leg.departure_city} when={leg.departure_datetime} terminal={leg.departure_terminal} />
                 <RouteLine label={leg.flight_duration} />
                 <Endpoint compact align="right" code={leg.arrival_airport_code} city={leg.arrival_city} when={leg.arrival_datetime} terminal={leg.arrival_terminal} />
@@ -679,9 +679,9 @@ function VisaSummary({ v, today }: { v: VisaRecord; today: string }) {
   const validity = visaValidity(v, today);
   return (
     <div>
-      <div className="flex flex-wrap items-center justify-between gap-4 px-6 pb-4 pt-5">
+      <div className="flex flex-wrap items-center justify-between gap-4 px-4 sm:px-6 pb-4 pt-5">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-          <p className="min-w-0 truncate text-2xl font-bold tracking-tight text-slate-900">{v.destination_country ?? <span className="text-slate-400">Destination not set</span>}</p>
+          <p className="min-w-0 truncate text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">{v.destination_country ?? <span className="text-slate-400">Destination not set</span>}</p>
           {v.visa_type ? <span className="rounded-md border border-indigo-200/70 bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-700">{v.visa_type}</span> : null}
           {validity ? <StatusBadge tone={validity.tone} label={validity.label} /> : null}
         </div>
@@ -691,14 +691,14 @@ function VisaSummary({ v, today }: { v: VisaRecord; today: string }) {
           </span>
         ) : null}
       </div>
-      <dl className="mx-6 grid grid-cols-[1fr_auto_1fr_auto_1fr] items-center gap-4 rounded-2xl border border-slate-200/70 bg-slate-50/70 px-5 py-4">
+      <dl className="mx-4 grid grid-cols-1 gap-3 rounded-2xl border border-slate-200/70 bg-slate-50/70 px-4 py-4 sm:mx-6 sm:grid-cols-[1fr_auto_1fr_auto_1fr] sm:items-center sm:gap-4 sm:px-5">
         <ValidityDate label="Issue Date" value={v.issue_date} />
-        <ChevronRight aria-hidden className="size-4 text-slate-300" />
+        <ChevronRight aria-hidden className="size-4 text-slate-300 max-sm:hidden" />
         <ValidityDate label="Start Date (Valid From)" value={v.start_date} emphasis />
-        <ChevronRight aria-hidden className="size-4 text-slate-300" />
+        <ChevronRight aria-hidden className="size-4 text-slate-300 max-sm:hidden" />
         <ValidityDate label="Expiry Date" value={v.expiry_date} />
       </dl>
-      <dl className="mt-4 grid grid-cols-2 gap-4 border-t border-slate-100 bg-slate-50/40 px-6 py-4 sm:grid-cols-5">
+      <dl className="mt-4 grid grid-cols-2 gap-4 border-t border-slate-100 bg-slate-50/40 px-4 sm:px-6 py-4 sm:grid-cols-5">
         <VisaField label="Holder">{v.holder_name}</VisaField>
         <VisaField label="Passport No.">{v.passport_number ? <CopyableChip value={v.passport_number} label="Passport number" className="h-6 rounded-full" /> : null}</VisaField>
         <VisaField label="Entries">{v.entries}</VisaField>

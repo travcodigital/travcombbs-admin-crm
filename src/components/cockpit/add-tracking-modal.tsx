@@ -134,7 +134,7 @@ function AddTrackingForm({ studentId, documents, liveProviders, onClose, onCreat
     <form onSubmit={submit} className="flex min-h-0 flex-col">
       <div className="grid min-h-0 gap-0 md:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
         {/* Documents */}
-        <section className="min-w-0 border-b border-line-soft bg-canvas/50 px-5 py-4 md:border-b-0 md:border-r">
+        <section className="min-w-0 border-b border-line-soft bg-canvas/50 px-4 py-4 sm:px-5 md:border-b-0 md:border-r">
           <div className="mb-2.5 flex items-center gap-2">
             <h3 className="text-[12.5px] font-semibold text-ink">Documents in this parcel</h3>
             <span className={cn("rounded-full px-1.5 text-[11px] font-medium tabular-nums", count ? "bg-accent-tint text-accent-hover" : "bg-subtle text-ink-3")}>{count} selected</span>
@@ -188,20 +188,20 @@ function AddTrackingForm({ studentId, documents, liveProviders, onClose, onCreat
             </ul>
           ) : null}
 
-          <div className="mt-2.5 grid grid-cols-[minmax(0,1fr)_11.5rem_auto] gap-1.5">
-            <Input aria-label="Custom document name" placeholder="+ Add custom document" value={customName} maxLength={160}
+          <div className="mt-2.5 grid grid-cols-[minmax(0,1fr)_auto] gap-1.5 min-[480px]:grid-cols-[minmax(0,1fr)_11.5rem_auto]">
+            <Input aria-label="Custom document name" className="max-[479px]:col-span-2" placeholder="+ Add custom document" value={customName} maxLength={160}
               onChange={(e) => setCustomName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addCustom(); } }} />
             <Select aria-label="Custom document category" value={customCategory} onChange={(e) => setCustomCategory(e.target.value as TrackableCategory)}>
               {CUSTOM_CATEGORIES.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             </Select>
-            <Button type="button" variant="secondary" size="icon" className="size-9" onClick={addCustom} disabled={!customName.trim()} aria-label="Add custom document"><Plus /></Button>
+            <Button type="button" variant="secondary" size="icon" className="size-10 sm:size-9" onClick={addCustom} disabled={!customName.trim()} aria-label="Add custom document"><Plus /></Button>
           </div>
           {errors.documents ? <p className="mt-1.5 text-[12px] text-rose-600">{errors.documents}</p> : null}
         </section>
 
         {/* Courier */}
-        <section className="min-w-0 space-y-3 px-5 py-4">
-          <div className={cn("grid gap-3", slug === "other" && "grid-cols-2")}>
+        <section className="min-w-0 space-y-3 px-4 py-4 sm:px-5">
+          <div className={cn("grid gap-3", slug === "other" && "min-[400px]:grid-cols-2")}>
             <Field label="Courier partner" htmlFor={`${id}-courier`} required>
               <Select id={`${id}-courier`} value={slug} onChange={(e) => setSlug(e.target.value as CourierSlug)}>
                 {COURIER_OPTIONS.map((c) => <option key={c.slug} value={c.slug}>{c.label}</option>)}
@@ -221,7 +221,7 @@ function AddTrackingForm({ studentId, documents, liveProviders, onClose, onCreat
           <Field label="Dispatch date" htmlFor={`${id}-date`}>
             <IndianDateInput id={`${id}-date`} value={dispatchDate} onChange={setDispatchDate} max={dayKey(new Date())} />
           </Field>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 min-[400px]:grid-cols-2">
             <Field label="Origin" htmlFor={`${id}-from`}>
               <Input id={`${id}-from`} value={origin} maxLength={120} onChange={(e) => setOrigin(e.target.value)} placeholder="e.g. Panaji" />
             </Field>
@@ -235,11 +235,11 @@ function AddTrackingForm({ studentId, documents, liveProviders, onClose, onCreat
         </section>
       </div>
 
-      <footer className="sticky bottom-0 z-10 flex items-center gap-2 border-t border-line-soft bg-surface px-5 py-3">
-        {errors._ ? <p className="min-w-0 truncate text-[12px] text-rose-600" title={errors._}>{errors._}</p>
-          : <p className="min-w-0 truncate text-[12px] text-ink-3">{count ? `${count} document${count === 1 ? "" : "s"} in this parcel` : "No documents selected yet"}</p>}
-        <Button variant="secondary" className="ml-auto" onClick={onClose} disabled={pending}>Cancel</Button>
-        <Button type="submit" disabled={pending}>
+      <footer className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 border-t border-line-soft bg-surface px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:flex-nowrap sm:px-5 sm:pb-3">
+        {errors._ ? <p className="min-w-0 truncate text-[12px] text-rose-600 max-sm:basis-full" title={errors._}>{errors._}</p>
+          : <p className="min-w-0 truncate text-[12px] text-ink-3 max-sm:basis-full">{count ? `${count} document${count === 1 ? "" : "s"} in this parcel` : "No documents selected yet"}</p>}
+        <Button variant="secondary" className="ml-auto max-sm:ml-0 max-sm:flex-1" onClick={onClose} disabled={pending}>Cancel</Button>
+        <Button type="submit" className="max-sm:flex-[2]" disabled={pending}>
           {pending ? <LoaderCircle className="animate-spin" /> : <Check />}
           {pending ? (liveProviders.length ? "Saving & fetching status…" : "Saving…") : "Save Tracking"}
         </Button>

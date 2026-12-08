@@ -82,9 +82,9 @@ export function AffidavitGeneratorModal({ intent, onClose }: { intent: Affidavit
 /** Scrollable body + sticky footer inside the modal (the Modal body has no padding so the footer can stick). */
 function StepFrame({ children, footer }: { children: ReactNode; footer: ReactNode }) {
   return (
-    <div className="flex min-h-[min(34rem,calc(100dvh-9rem))] flex-col">
-      <div className="flex-1 px-5 py-4">{children}</div>
-      <div className="sticky bottom-0 flex flex-wrap items-center gap-2 border-t border-line-soft bg-surface px-5 py-3">{footer}</div>
+    <div className="flex min-h-[min(34rem,calc(92dvh-6rem))] flex-col sm:min-h-[min(34rem,calc(100dvh-9rem))]">
+      <div className="flex-1 px-4 py-4 sm:px-5">{children}</div>
+      <div className="sticky bottom-0 flex flex-wrap items-center gap-2 border-t border-line-soft bg-surface px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-3 max-sm:[&>button]:h-10 max-sm:[&>a]:h-10">{footer}</div>
     </div>
   );
 }
@@ -95,7 +95,7 @@ function PickStep({ onSelect, onCancel }: { onSelect: (slug: string) => void; on
     <StepFrame footer={<><span className="flex-1" /><Button variant="secondary" size="sm" onClick={onCancel}>Cancel</Button></>}>
       <ul className="grid gap-2 sm:grid-cols-2">
         {AFFIDAVIT_TEMPLATES.map((t) => (
-          <li key={t.slug} className="flex items-start gap-3 rounded-xl px-3.5 py-3 ring-1 ring-slate-200/80 transition-colors hover:bg-slate-50/70">
+          <li key={t.slug} className="flex items-start gap-3 rounded-xl px-3 py-3 ring-1 sm:px-3.5 ring-slate-200/80 transition-colors hover:bg-slate-50/70">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-1.5">
                 <h3 className="text-[13.5px] font-semibold text-ink">{t.label}</h3>
@@ -361,7 +361,7 @@ export function AffidavitPreview({ entry }: { entry: AffidavitHistoryEntry }) {
   if (entry.endpoints.pdf) {
     return (
       <iframe title={`${entry.affidavit_name} v${entry.version} (PDF)`} src={entry.endpoints.pdf.preview}
-        className="h-[min(70dvh,52rem)] w-full rounded-lg bg-slate-100 ring-1 ring-slate-200" />
+        className="h-[min(60dvh,52rem)] w-full rounded-lg bg-slate-100 sm:h-[min(70dvh,52rem)] ring-1 ring-slate-200" />
     );
   }
   return (
@@ -402,7 +402,7 @@ function DocxPreview({ url }: { url: string }) {
     return () => { live = false; };
   }, [url]);
   return (
-    <div className="relative h-[min(66dvh,50rem)] overflow-auto rounded-lg bg-slate-100 ring-1 ring-slate-200">
+    <div className="relative h-[min(58dvh,50rem)] overflow-auto overscroll-contain rounded-lg sm:h-[min(66dvh,50rem)] bg-slate-100 ring-1 ring-slate-200">
       {state === "loading" ? (
         <div className="absolute inset-0 grid place-items-center text-[12.5px] text-ink-3"><span className="flex items-center gap-2"><LoaderCircle className="size-4 animate-spin" /> Rendering preview…</span></div>
       ) : null}

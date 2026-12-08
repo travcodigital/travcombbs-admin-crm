@@ -74,11 +74,11 @@ export function VisaDurationField({ stepItemId, className }: { stepItemId: strin
       <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-white text-violet-600 ring-1 ring-slate-900/[0.05]"><CalendarClock className="size-3.5" /></span>
       <label htmlFor={`visa-duration-${stepItemId}`} className="text-[13px] font-semibold text-ink">Visa Duration</label>
       <Select id={`visa-duration-${stepItemId}`} value={current ?? ""} disabled={pending} onChange={(e) => save(e.target.value)}
-        aria-describedby={`visa-duration-hint-${stepItemId}`} className="h-8 w-[118px] py-0 text-[13px]">
+        aria-describedby={`visa-duration-hint-${stepItemId}`} className="h-10 w-[118px] py-0 text-[13px] sm:h-8">
         {current === null ? <option value="" disabled>Select…</option> : null}
         {VISA_PROCESSING_DAYS.map((d) => <option key={d} value={d}>{d} Days</option>)}
       </Select>
-      <p id={`visa-duration-hint-${stepItemId}`} aria-live="polite" className="min-w-0 flex-1 text-[12px] text-ink-3">
+      <p id={`visa-duration-hint-${stepItemId}`} aria-live="polite" className="min-w-0 flex-1 basis-full text-[12px] text-ink-3 min-[480px]:basis-0">
         {pending ? "Recalculating deadline…" : hint}
         {!pending && visa.setAt ? <span className="block text-[11.5px] text-ink-4">Set {istStamp(visa.setAt)}{staffName(visa.setBy) ? ` · ${staffName(visa.setBy)}` : ""}</span> : null}
       </p>

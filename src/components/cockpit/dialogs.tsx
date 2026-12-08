@@ -452,10 +452,10 @@ export function PaymentEntryDrawer({ fee, open, today, pendingSum, onClose, pick
               ["Verified", Number(fee.amount_paid)],
               ["Outstanding", outstanding],
             ].map(([label, value]) => (
-              <div key={label as string} className="bg-surface px-3 py-2.5">
+              <div key={label as string} className="min-w-0 bg-surface px-2.5 py-2.5 sm:px-3">
                 <dt className="micro-label">{label}</dt>
                 <dd>
-                  <CurrencyDisplay amount={value as number} currency={fee.currency} className="text-[15px] font-semibold text-ink" />
+                  <CurrencyDisplay amount={value as number} currency={fee.currency} className="text-[13px] font-semibold text-ink min-[400px]:text-[15px]" />
                 </dd>
               </div>
             ))}
@@ -582,7 +582,7 @@ export function InterviewManageModal({ interview, onClose }: { interview: Studen
                 ]}
               />
               {action === "rescheduled" ? (
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3 min-[400px]:grid-cols-2">
                   <Field label="New date" htmlFor="rs-date">
                     <IndianDateInput id="rs-date" min={data.today} value={date} onChange={setDate} />
                   </Field>

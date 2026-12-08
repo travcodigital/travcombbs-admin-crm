@@ -53,8 +53,8 @@ function FeeEditor({ summary, close }: { summary: CategorySummary; close: () => 
         Applicable fee · {categoryLabel(category)}
         <span className="ml-1.5 font-normal text-ink-3">this student only · default <CurrencyDisplay amount={summary.defaultAmount} currency={currency} className="text-ink-2" /></span>
       </p>
-      <div className="grid grid-cols-2 gap-2">
-        <label className="flex h-9 items-center gap-1.5 rounded-lg bg-white px-2.5 ring-1 ring-slate-900/[0.12] focus-within:ring-2 focus-within:ring-blue-500">
+      <div className="grid grid-cols-1 gap-2 min-[360px]:grid-cols-2">
+        <label className="flex h-10 sm:h-9 items-center gap-1.5 rounded-lg bg-white px-2.5 ring-1 ring-slate-900/[0.12] focus-within:ring-2 focus-within:ring-blue-500">
           <span className="text-[12px] font-semibold text-ink-3">{currency}</span>
           <input autoFocus inputMode="decimal" autoComplete="off" aria-label={`Applicable ${categoryLabel(category)} (${currency})`} value={value}
             onChange={(e) => { setValue(e.target.value); setError(null); }}
@@ -67,7 +67,7 @@ function FeeEditor({ summary, close }: { summary: CategorySummary; close: () => 
         </p>
       </div>
       <input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} placeholder="Reason (optional, kept in the audit log)" aria-label="Reason"
-        className="h-8 w-full rounded-lg bg-white px-2.5 text-[12px] text-ink ring-1 ring-slate-900/[0.1] outline-none placeholder:text-ink-4 focus:ring-2 focus:ring-blue-500" />
+        className="h-10 w-full rounded-lg bg-white px-2.5 text-[12px] text-ink ring-1 sm:h-8 ring-slate-900/[0.1] outline-none placeholder:text-ink-4 focus:ring-2 focus:ring-blue-500" />
       {(error ?? (value.trim() ? problem : null)) ? <p role="alert" className="text-[11.5px] leading-4 text-rose-600">{error ?? problem}</p> : null}
       <div className="flex items-center gap-1.5">
         {cents(summary.defaultAmount) !== cents(amount) && cents(summary.defaultAmount) >= cents(floor) ? (

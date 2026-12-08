@@ -25,8 +25,9 @@ export function Field({
 }) {
   return (
     <div className={cn("min-w-0 space-y-1.5", className)}>
-      <div className="flex items-center justify-between gap-2">
-        <label htmlFor={htmlFor} className="text-[12.5px] font-medium text-ink">
+      {/* Wraps only when label + aside cannot share a line (e.g. a provenance tag on a 320px screen). */}
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+        <label htmlFor={htmlFor} className="min-w-0 text-[12.5px] font-medium text-ink">
           {label}
           {required ? <span className="ml-0.5 text-crimson">*</span> : null}
         </label>

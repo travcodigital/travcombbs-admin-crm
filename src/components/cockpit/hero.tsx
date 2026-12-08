@@ -1,6 +1,7 @@
 "use client";
 
-import { useTransition } from "react";
+import { useRef, useTransition } from "react";
+import { useRevealActiveTab } from "@/hooks/use-reveal-active-tab";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Building2, ChevronDown, GraduationCap, MapPin, Link2, PauseCircle, PencilLine, PlayCircle, RefreshCw, Trash2, Undo2, UserCog } from "lucide-react";
@@ -15,7 +16,7 @@ import { isStepLayout, liveSteps, stageLabel } from "@/lib/dms";
 import { formatShortDateTime } from "@/lib/utils";
 import { COCKPIT_TABS, useCockpit, type CockpitTab } from "./context";
 
-const menuItemBase = "flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] [&_svg]:size-4";
+const menuItemBase = "flex h-11 sm:h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] [&_svg]:size-4";
 const pill = "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-colors duration-150";
 
 /** Solid blue pill CTA: Log Admission Fee until activated, then Open current stage. */
@@ -70,44 +71,46 @@ export function StudentHeader({ tab, counts }: { tab: CockpitTab; counts: Partia
     : numbered.length ? (nextStep ? `Step ${stageLabel(nextStep.number)} of ${numbered.length}` : "All steps complete")
     : stage ? `Stage ${stageLabel(stage.stage_number)} of ${data.admissionStages.length}` : "All stages complete";
   const route = [origin, o.country_name].filter(Boolean).join(" → ");
+  const strip = useRef<HTMLElement>(null);
+  useRevealActiveTab(strip, tab);
   const course = [o.course, o.intake].filter(Boolean).join(" · ");
 
   return (
     <header className="flex shrink-0 flex-col lg:max-h-[360px] lg:shrink lg:grow rounded-2xl bg-white shadow-[0_4px_24px_rgba(15,23,42,0.05)] ring-1 ring-slate-900/[0.04]">
-      <div className="relative flex flex-col overflow-hidden rounded-t-2xl border-b border-slate-200/80 bg-white px-7 pb-5 pt-4 antialiased lg:min-h-[190px] lg:flex-1">
+      <div className="relative flex flex-col overflow-hidden rounded-t-2xl border-b border-slate-200/80 bg-white px-4 pb-4 pt-3 antialiased sm:px-7 sm:pb-5 sm:pt-4 lg:min-h-[190px] lg:flex-1">
         {/* ultra-subtle monochrome line-art, right edge only */}
-        <svg aria-hidden viewBox="0 0 360 200" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" className="pointer-events-none absolute bottom-0 right-0 h-full max-h-[200px] w-auto text-slate-900 opacity-[0.12]">
+        <svg aria-hidden viewBox="0 0 360 200" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" className="pointer-events-none absolute bottom-0 right-0 h-full max-h-[200px] w-auto text-slate-900 opacity-[0.12] max-sm:opacity-[0.06]">
           <path d="M20 200V140h70v60M35 140V120h40v20M55 120V104M105 200V90h60v110M120 110h30M120 130h30M120 150h30M120 170h30M180 200V120h50v80" />
           <path d="M240 200C250 150 280 120 330 118M240 200C280 190 320 170 350 130M300 200V150" />
           <circle cx="300" cy="62" r="34" /><path d="M266 62h68M300 28c-16 18-16 50 0 68M300 28c16 18 16 50 0 68" />
         </svg>
 
-        <div className="relative mb-3 flex items-center justify-between">
-          <Link href="/students" className="text-[13px] font-medium text-slate-500 transition-colors hover:text-slate-800">← Back to List</Link>
+        <div className="relative mb-3 flex items-center justify-between gap-3">
+          <Link href="/students" className="inline-flex h-9 items-center text-[13px] font-medium text-slate-500 sm:h-auto transition-colors hover:text-slate-800">← Back to List</Link>
           <button type="button" onClick={() => start(() => router.refresh())} disabled={refreshing} aria-label="Refresh"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-[13px] font-medium text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 disabled:opacity-70">
+            className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-[13px] sm:h-auto sm:px-3.5 sm:py-2 font-medium text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 disabled:opacity-70">
             <RefreshCw className={cn("size-4", refreshing && "animate-spin")} /> Refresh
           </button>
         </div>
 
-        <div className="relative my-auto flex items-center gap-5">
-          <span aria-hidden className="flex size-[92px] shrink-0 items-center justify-center rounded-full border-2 border-slate-200/90 bg-white text-[28px] font-bold text-[#1D4ED8] shadow-xs">{initials(o.full_name)}</span>
+        <div className="relative my-auto flex items-start gap-3 sm:items-center sm:gap-5">
+          <span aria-hidden className="flex size-12 shrink-0 items-center justify-center rounded-full border-2 border-slate-200/90 bg-white text-[17px] min-[400px]:size-14 min-[400px]:text-[20px] sm:size-[92px] sm:text-[28px] font-bold text-[#1D4ED8] shadow-xs">{initials(o.full_name)}</span>
           <div className="min-w-0 flex-1">
-            <div className="flex min-w-0 flex-wrap items-center gap-3">
-              <h1 className="min-w-0 truncate text-[32px] font-bold leading-none tracking-[-0.02em] text-slate-900" title={o.full_name}>{o.full_name}</h1>
-              <CopyableChip value={o.student_code} label="Student ID" className="h-auto gap-2 rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-1.5 font-mono text-[13px] font-medium text-slate-600" />
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+              <h1 className="min-w-0 break-words text-[21px] font-bold leading-tight sm:truncate sm:text-[32px] sm:leading-none tracking-[-0.02em] text-slate-900" title={o.full_name}>{o.full_name}</h1>
+              <CopyableChip value={o.student_code} label="Student ID" className="h-auto max-w-full gap-2 rounded-lg border border-slate-200 bg-slate-50/60 px-2.5 py-1.5 font-mono text-[12.5px] sm:px-3 sm:text-[13px] font-medium text-slate-600" />
             </div>
-            <div className="mt-2.5 space-y-1.5 text-[14px] font-normal text-slate-600">
+            <div className="mt-2.5 space-y-1.5 text-[13px] font-normal text-slate-600 sm:text-[14px]">
               <p className="flex min-w-0 items-center gap-2">
                 <Building2 className="size-4 shrink-0 text-slate-400" />
-                <span className="min-w-0 truncate" title={o.university_name ?? undefined}>{o.university_name}</span>
+                <span className="min-w-0 max-sm:line-clamp-2 sm:truncate" title={o.university_name ?? undefined}>{o.university_name}</span>
               </p>
               <p className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
-                {course ? <span className="inline-flex items-center gap-2"><GraduationCap className="size-4 shrink-0 text-slate-400" />{course}</span> : null}
-                <span className="inline-flex items-center gap-2"><MapPin className="size-4 shrink-0 text-slate-400" />{route}</span>
+                {course ? <span className="inline-flex min-w-0 items-center gap-2"><GraduationCap className="size-4 shrink-0 text-slate-400" />{course}</span> : null}
+                <span className="inline-flex min-w-0 items-center gap-2"><MapPin className="size-4 shrink-0 text-slate-400" /><span className="min-w-0 break-words">{route}</span></span>
               </p>
             </div>
-            <div className="mt-3 flex flex-wrap items-center gap-2">
+            <div className="mt-3 flex flex-wrap items-center gap-1.5 max-sm:-ml-[calc(3rem+0.75rem)] min-[400px]:max-sm:-ml-[calc(3.5rem+0.75rem)] sm:gap-2">
               <StatusBadge status={s.status} size="xs" className={TAG} />
               {minor ? <StatusBadge tone="amber" size="xs" label="Minor (U18)" className={TAG} /> : null}
               <span className={cn(TAG, "inline-flex items-center", neet.label.startsWith("MD") ? "bg-purple-50 text-purple-700" : neet.className)}>{"⇄ "}{neet.label}</span>
@@ -120,13 +123,13 @@ export function StudentHeader({ tab, counts }: { tab: CockpitTab; counts: Partia
         </div>
       </div>
 
-      <div className="flex h-12 shrink-0 items-center justify-between gap-4 bg-white px-7">
-        <nav role="tablist" aria-label="Student views" className="flex h-full min-w-0 items-center gap-3.5 overflow-x-auto min-[1440px]:gap-6">
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 rounded-b-2xl bg-white pl-3 pr-2 sm:gap-4 sm:px-7">
+        <nav ref={strip} role="tablist" aria-label="Student views" className="flex h-full min-w-0 items-center gap-3.5 overflow-x-auto overscroll-x-contain [scrollbar-width:none] min-[1440px]:gap-6 [&::-webkit-scrollbar]:hidden">
           {COCKPIT_TABS.map((t) => {
             const active = t.value === tab;
             return (
               <button key={t.value} type="button" role="tab" aria-selected={active} onClick={() => actions.goTab(t.value)}
-                className={cn("flex h-full shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 text-[14px] font-medium transition-colors",
+                className={cn("flex h-full shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-0.5 text-[14px] font-medium transition-colors",
                   active ? "border-blue-600 text-blue-600" : "border-transparent text-slate-600 hover:text-slate-900")}>
                 {t.label}
                 {counts[t.value] ? <span className="tabular rounded-full bg-slate-100 px-1.5 text-[10.5px] leading-4 text-slate-500">{counts[t.value]}</span> : null}
@@ -134,18 +137,18 @@ export function StudentHeader({ tab, counts }: { tab: CockpitTab; counts: Partia
             );
           })}
         </nav>
-        <div aria-hidden className="mr-4 ml-auto h-5 w-px shrink-0 bg-slate-200" />
+        <div aria-hidden className="ml-auto h-5 w-px shrink-0 bg-slate-200 sm:mr-4" />
         <Popover
           align="end"
           trigger={({ open, toggle }) => (
             <button type="button" onClick={toggle} aria-expanded={open} aria-haspopup="menu"
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200/90 bg-white px-3.5 py-1.5 text-[13px] font-medium text-slate-700 hover:bg-slate-50">
+              className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg border border-slate-200/90 bg-white px-3 text-[13px] sm:h-auto sm:px-3.5 sm:py-1.5 font-medium text-slate-700 hover:bg-slate-50">
               Action <ChevronDown className={cn("size-3.5 transition-transform duration-150", open && "rotate-180")} />
             </button>
           )}
         >
           {(close) => (
-            <div role="menu" className="w-56">
+            <div role="menu" className="w-full sm:w-56">
               <button role="menuitem" type="button" className={menuItem} onClick={() => (close(), actions.openEdit())}><PencilLine /> Edit student</button>
               <button role="menuitem" type="button" className={menuItem} onClick={() => (close(), actions.openReassign())}><UserCog /> Reassign executive</button>
               <button role="menuitem" type="button" className={menuItem} onClick={() => (close(), actions.openPartner())}><Link2 /> Link partner ID</button>

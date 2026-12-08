@@ -165,7 +165,7 @@ export function UploadQueue({ itemId, className }: { itemId: string; className?:
         {task.status === "error" ? <AlertCircle size={15} className="shrink-0 text-rose-600" />
           : task.status === "done" ? <CheckCircle2 size={15} className="shrink-0 text-emerald-600" />
           : busy ? <Loader2 size={15} className="shrink-0 animate-spin text-blue-600" /> : <FileText size={15} />}
-        <div className="min-w-32 flex-1">
+        <div className="min-w-0 flex-1 basis-32">
           <p className="break-all font-medium text-ink">{task.name} <span className="font-normal text-ink-4">· {formatBytes(task.size)}</span></p>
           {task.status === "uploading" && <div className="mt-1 flex items-center gap-2">
             <div role="progressbar" aria-label={`Uploading ${task.name}`} aria-valuenow={task.progress} aria-valuemin={0} aria-valuemax={100} className="h-1 flex-1 overflow-hidden rounded-full bg-slate-100">
@@ -178,9 +178,9 @@ export function UploadQueue({ itemId, className }: { itemId: string; className?:
           {task.status === "error" && <p role="alert" className="text-[11.5px] text-rose-700">{task.error}</p>}
         </div>
         {task.status === "error" && task.retryable && <button type="button" onClick={() => retry(task.key)}
-          className="inline-flex h-7 items-center gap-1 rounded-full bg-white px-2.5 text-[12px] font-semibold text-rose-700 ring-1 ring-rose-200 hover:bg-rose-100 [&_svg]:size-3.5"><RotateCcw /> Retry</button>}
+          className="inline-flex h-9 items-center gap-1 rounded-full bg-white px-2.5 text-[12px] font-semibold text-rose-700 sm:h-7 ring-1 ring-rose-200 hover:bg-rose-100 [&_svg]:size-3.5"><RotateCcw /> Retry</button>}
         {(task.status === "error" || task.status === "done" || task.status === "uploading") && <button type="button" aria-label={task.status === "uploading" ? `Cancel ${task.name}` : `Dismiss ${task.name}`} onClick={() => dismiss(task.key)}
-          className="grid size-7 place-items-center rounded-full text-ink-3 hover:bg-slate-100 hover:text-ink"><X size={14} /></button>}
+          className="grid size-9 place-items-center rounded-full text-ink-3 hover:bg-slate-100 hover:text-ink sm:size-7"><X size={14} /></button>}
       </li>;
     })}
   </ul>;

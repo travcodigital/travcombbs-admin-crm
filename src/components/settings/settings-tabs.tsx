@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useLayoutEffect, useRef } from "react";
+import { useRef } from "react";
+import { useRevealActiveTab } from "@/hooks/use-reveal-active-tab";
 import { SETTINGS_TABS, type SettingsTab } from "@/components/shell/nav";
 import { cn } from "@/lib/utils";
 
@@ -11,22 +12,7 @@ import { cn } from "@/lib/utils";
  */
 export function SettingsTabs({ active }: { active: SettingsTab }) {
   const strip = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const nav = strip.current;
-    if (!nav) return;
-    // Re-checked on resize too (rotation, or a viewport that settles after first layout).
-    const reveal = () => {
-      const tab = nav.querySelector<HTMLElement>('[aria-current="page"]');
-      if (!tab || nav.scrollWidth <= nav.clientWidth) return;
-      const n = nav.getBoundingClientRect();
-      const t = tab.getBoundingClientRect();
-      if (t.left < n.left || t.right > n.right) nav.scrollLeft += t.left - n.left - (n.width - t.width) / 2;
-    };
-    reveal();
-    const observer = new ResizeObserver(reveal);
-    observer.observe(nav);
-    return () => observer.disconnect();
-  }, [active]);
+  useRevealActiveTab(strip, active);
 
   return (
     <nav ref={strip} aria-label="Settings sections"

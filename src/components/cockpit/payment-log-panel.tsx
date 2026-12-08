@@ -203,7 +203,7 @@ export function PaymentLogPanel({ categoryKey, payment, onClose }: {
             }]} />
           ) : null}
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="Paid at (IST)" htmlFor="pay-at" required hint="Actual date and time of the payment">
               <IndianDateTimeInput id="pay-at" value={paidAt} max={maxPaidAt} onChange={setPaidAt} />
             </Field>
@@ -214,7 +214,7 @@ export function PaymentLogPanel({ categoryKey, payment, onClose }: {
             </Field>
           </div>
           {showChannel ? (
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field label="Payment channel" htmlFor="pay-channel" hint={channelSummary(categoryChannels(category))}>
                 <Select id="pay-channel" value={channel} onChange={(e) => setChannel(e.target.value as PaymentChannel | "")}>
                   <option value="">Not specified</option>

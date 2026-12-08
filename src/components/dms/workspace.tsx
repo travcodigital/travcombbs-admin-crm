@@ -31,9 +31,9 @@ import { IDENTITY_DOC_TYPES, PARENT_DOC_LABEL, PARENT_ROLE_LABEL, PARENT_ROLES }
 import { ParentOcrStatusLine, parentSlotOf } from "./parent-ocr-review-drawer";
 
 // ---------------------------------------------------------------- shared look (matches Overview)
-const softBtn = "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full bg-slate-50 px-3 text-[12.5px] font-medium text-ink-2 ring-1 ring-slate-900/[0.05] transition-colors duration-150 hover:bg-slate-100 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:size-3.5";
-const linkBtn = "inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-full px-3 text-[12.5px] font-semibold text-blue-600 transition-colors duration-150 hover:bg-blue-50 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:size-3.5";
-const miniBtn = "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[12px] font-medium text-ink-2 transition-colors duration-150 hover:bg-slate-100 hover:text-ink";
+const softBtn = "inline-flex h-9 sm:h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full bg-slate-50 px-3 text-[12.5px] font-medium text-ink-2 ring-1 ring-slate-900/[0.05] transition-colors duration-150 hover:bg-slate-100 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:size-3.5";
+const linkBtn = "inline-flex h-9 sm:h-8 shrink-0 cursor-pointer items-center gap-1 rounded-full px-3 text-[12.5px] font-semibold text-blue-600 transition-colors duration-150 hover:bg-blue-50 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:size-3.5";
+const miniBtn = "inline-flex h-9 sm:h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[12px] font-medium text-ink-2 transition-colors duration-150 hover:bg-slate-100 hover:text-ink";
 
 type IconTone = "blue" | "emerald" | "amber" | "violet" | "slate";
 const ICON_TONES: Record<IconTone, string> = { blue: "bg-blue-50 text-blue-600", emerald: "bg-emerald-50 text-emerald-600", amber: "bg-amber-50 text-amber-600", violet: "bg-violet-50 text-violet-600", slate: "bg-slate-100 text-slate-500" };
@@ -56,9 +56,9 @@ function Tag({ children, className }: { children: ReactNode; className?: string 
 function Row({ icon, tone, title, meta, children, details, muted, drop }: { icon: ReactNode; tone: IconTone; title: ReactNode; meta?: ReactNode; children?: ReactNode; details?: ReactNode; muted?: boolean; step?: Item;
   /** Drop files anywhere on the row (useFileDrop); the row looks the same at rest. */ drop?: { handlers: FileDropHandlers; active: boolean } }) {
   return <li className={cn("list-none transition-colors duration-150", drop?.active && DROP_ACTIVE)} {...drop?.handlers}>
-    <div className="flex min-h-[60px] flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 transition-colors duration-150 hover:bg-slate-50/60">
+    <div className="flex min-h-[60px] flex-wrap items-center gap-x-3 gap-y-2 px-3 py-3 sm:px-4 transition-colors duration-150 hover:bg-slate-50/60">
       <RowIcon tone={tone}>{icon}</RowIcon>
-      <div className="min-w-40 flex-1">
+      <div className="min-w-0 flex-1 basis-40">
         <p className={cn("text-[13.5px] font-medium leading-5", muted ? "text-ink-3" : "text-ink")}>{title}</p>
         {meta ? <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] leading-[18px] text-ink-3">{meta}</div> : null}
       </div>
@@ -86,7 +86,7 @@ export function FileChip({ file, replace }: { file: DmsFile; replace?: (file: Fi
   }
   return <div {...(replace ? drop.handlers : {})} className={cn("flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-2 text-[12px] ring-1 ring-slate-900/[0.05] transition-colors duration-150", drop.active && DROP_ACTIVE)}>
     <FileText size={15} className="shrink-0 text-blue-500" />
-    <div className="min-w-32 flex-1 break-all">
+    <div className="min-w-0 flex-1 basis-32 break-all">
       <p className="font-medium text-ink">{file.file_name}</p>
       <p className="text-[11.5px] text-ink-3"><span className="figure">v{file.version_number}</span> · <span className="tabular">{formatDateTime(file.uploaded_at)}</span> · {staffName(file.uploaded_by) ?? "Staff"}{linked && <> · <span className="figure text-blue-600">{linked.payment_ref}</span></>}</p>
     </div>
@@ -169,7 +169,7 @@ export const testScheduleBadge = (status: TestScheduleStatus) => TEST_SCHEDULE[s
 const isManualTask = (item: Item) => !item.requires_upload && !item.is_folder && !item.special_kind && !item.person
   && !item.payment_category && !item.is_activation_payment && item.condition_rule === "none";
 
-const fieldCls = "h-8 rounded-full bg-slate-50 px-3 text-[12.5px] text-ink ring-1 ring-slate-900/[0.06] outline-none transition-shadow focus-visible:ring-2 focus-visible:ring-blue-500/40 disabled:opacity-50";
+const fieldCls = "h-10 sm:h-8 rounded-full bg-slate-50 px-3 text-[12.5px] text-ink ring-1 ring-slate-900/[0.06] outline-none transition-shadow focus-visible:ring-2 focus-visible:ring-blue-500/40 disabled:opacity-50";
 
 /** Stage 01 Test Schedule: writes students.test_schedule_status + test_schedule_at (single source of truth, 019). */
 function TestScheduleRow({ item, view }: { item: Item; view: ViewOpts }) {
@@ -206,19 +206,19 @@ function TestScheduleEditor({ item, view }: { item: Item; view: ViewOpts }) {
 
   return <Row icon={<CalendarClock />} tone="violet" title={item.title}
     meta={<>{tagFor(item, view)}<span>No upload</span>{dot}<span>Syncs to Student Details</span>{item.is_optional && <>{dot}<span>Optional</span></>}</>}
-    details={<div className="flex flex-wrap items-center gap-2 px-4 pb-3.5 pl-[60px]">
-      <div role="radiogroup" aria-label="Test Schedule status" className="inline-flex rounded-full bg-slate-100 p-0.5">
+    details={<div className="flex flex-wrap items-center gap-2 px-4 pb-3.5 sm:pl-[60px]">
+      <div role="radiogroup" aria-label="Test Schedule status" className="inline-flex max-w-full flex-wrap rounded-full bg-slate-100 p-0.5 max-sm:rounded-2xl">
         {(Object.keys(TEST_SCHEDULE) as TestScheduleStatus[]).map(key => {
           const active = s.test_schedule_status === key;
           return <button key={key} type="button" role="radio" aria-checked={active} disabled={disabled}
             onClick={() => (active && !dirty ? undefined : commit(key))}
-            className={cn("h-7 rounded-full px-3 text-[12.5px] font-medium transition-[background-color,color,box-shadow] duration-150 disabled:cursor-not-allowed",
+            className={cn("h-9 rounded-full px-3 text-[12.5px] font-medium transition-[background-color,color,box-shadow] duration-150 disabled:cursor-not-allowed sm:h-7",
               active ? "bg-white text-ink shadow-[0_1px_3px_rgba(15,23,42,0.12)]" : "text-ink-3 hover:text-ink")}>
             {TEST_SCHEDULE[key].label}
           </button>;
         })}
       </div>
-      <IndianDateInput aria-label="Test date (IST)" className="w-40" inputClassName={cn(fieldCls, "figure h-8 w-full border-0 pr-9")} value={date} disabled={disabled} onChange={setDate} />
+      <IndianDateInput aria-label="Test date (IST)" className="w-40 max-[399px]:w-full" inputClassName={cn(fieldCls, "figure h-8 w-full border-0 pr-9")} value={date} disabled={disabled} onChange={setDate} />
       <input type="time" aria-label="Test time (IST)" className={cn(fieldCls, "figure")} value={time} disabled={disabled} onChange={e => setTime(e.target.value)} />
       <span className="text-[11.5px] text-ink-4">IST</span>
       {dirty && <>
@@ -268,7 +268,7 @@ function PaymentSlotFiles({ item, link }: { item: Item; link: DocumentLink | nul
 
   // Nothing logged yet: the slot's pill reads "Log payment first" and the step's payment card holds the one action.
   if (!files.length && !needsUpload) return null;
-  return <div className="space-y-1.5 px-4 pb-3 pl-[60px]">
+  return <div className="space-y-1.5 px-4 pb-3 sm:pl-[60px]">
     {files.map(file => <FileChip key={file.id} file={file} replace={busy ? undefined : next => void send(next, file)} />)}
     {needsUpload && target && <label className={cn("flex cursor-pointer items-center gap-2 rounded-xl border border-dashed border-amber-300 bg-amber-50/50 px-3 py-2 text-[12px] font-medium text-amber-800 transition-colors duration-150 hover:border-blue-400 hover:bg-blue-50/40 hover:text-blue-700 focus-within:ring-2 focus-within:ring-blue-500/30", busy && "pointer-events-none opacity-60")}>
       <Upload size={14} className="shrink-0" />
@@ -387,12 +387,12 @@ export function OperationalRow({ item, view, onRemove }: { item: Item; view: Vie
       {item.is_optional && !item.person && <>{dot}<span>Optional</span></>}
       {item.condition_rule !== "none" && <>{dot}<span>{conditions[item.condition_rule]}</span></>}
       {readOnly && <>{dot}<span>Read-only</span></>}
-      {item.remarks && <>{dot}<span className="max-w-[260px] truncate" title={item.remarks}>“{item.remarks}”</span></>}
+      {item.remarks && <>{dot}<span className="min-w-0 max-w-full truncate sm:max-w-[260px]" title={item.remarks}>“{item.remarks}”</span></>}
     </>}
     details={<>
-      <UploadQueue itemId={item.id} className="px-4 pb-2.5 pl-[60px]" />
-      <ParentOcrStatusLine item={item} files={files} className="px-4 pb-2.5 pl-[60px]" />
-      {expanded && <fieldset disabled={busy || readOnly} className="mx-4 mb-3 ml-[60px] space-y-3 rounded-xl bg-slate-50/80 p-4 text-[12px]">
+      <UploadQueue itemId={item.id} className="px-4 pb-2.5 sm:pl-[60px]" />
+      <ParentOcrStatusLine item={item} files={files} className="px-4 pb-2.5 sm:pl-[60px]" />
+      {expanded && <fieldset disabled={busy || readOnly} className="mx-4 mb-3 sm:ml-[60px] space-y-3 rounded-xl bg-slate-50/80 p-4 text-[12px]">
         <label className="block"><span className="micro-label">Remarks</span><Textarea className="mt-1 min-h-16 bg-white text-[13px]" value={notes} onChange={event => setNotes(event.target.value)} maxLength={10000} /></label>
         {!readOnly && notes !== (item.remarks ?? "") && <button type="button" className={softBtn} onClick={() => save({ remarks: notes || null })}>Save remarks</button>}
         {canUpload && <label className={cn("flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-white p-3.5 font-medium text-ink-2 transition-colors duration-150 hover:border-blue-400 hover:text-blue-600 focus-within:ring-2 focus-within:ring-blue-500/30", boxDrop.active && DROP_ACTIVE)}
@@ -419,7 +419,7 @@ export function OperationalRow({ item, view, onRemove }: { item: Item; view: Vie
         onChange={event => { upload(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
     </label>}
     {onRemove && !readOnly && files.length === 0 && <button type="button" className={miniBtn} disabled={busy} onClick={onRemove} aria-label={`Remove ${item.person}`}>Remove</button>}
-    <button type="button" aria-expanded={expanded} aria-label={`Details for ${item.title}`} onClick={() => setExpanded(!expanded)} className="grid size-8 place-items-center rounded-full text-ink-3 transition-colors duration-150 hover:bg-slate-100 hover:text-ink">
+    <button type="button" aria-expanded={expanded} aria-label={`Details for ${item.title}`} onClick={() => setExpanded(!expanded)} className="grid size-10 place-items-center rounded-full text-ink-3 sm:size-8 transition-colors duration-150 hover:bg-slate-100 hover:text-ink">
       <ChevronDown size={16} className={cn("transition-transform duration-150", expanded && "rotate-180")} />
     </button>
   </Row>;
@@ -440,7 +440,7 @@ export function NameDiversion({ item, rows, view }: { item: Item; rows: Item[]; 
     meta={<>{tagFor(item, view)}<span>{rows.length ? `${rows.length} ${rows.length === 1 ? "person" : "people"} selected` : "Select each person who needs one"}</span></>}
     details={<>
       <AttachedFiles itemId={item.id} />
-      {rows.length > 0 && <ul className="divide-y divide-slate-100 pb-1 pl-6">
+      {rows.length > 0 && <ul className="divide-y divide-slate-100 pb-1 pl-2 sm:pl-6">
         {rows.map(row => <ItemRow key={row.id} item={row} view={{ ...view, showTag: false }} onRemove={busy || !row.person ? undefined : () => select(row.person!, false)} />)}
       </ul>}
     </>}>
@@ -506,7 +506,7 @@ export function MarksheetApostille({ slot }: { slot: VisaApostille }) {
     drop={canAdd ? rowDrop : undefined}
     meta={<><Tag>Apostille</Tag><span>Optional</span>{dot}<span>{hasOriginal ? "Original from Onboarding" : "Upload the original in Stage 01 first"}</span></>}
     details={<>
-      {expanded && <div className="mx-4 mb-3 ml-[60px] space-y-2 rounded-xl bg-slate-50/80 p-4">
+      {expanded && <div className="mx-4 mb-3 sm:ml-[60px] space-y-2 rounded-xl bg-slate-50/80 p-4">
         <p className="micro-label">Original · Onboarding</p>
         {hasOriginal ? <FileHistory files={originals} /> : <p className="text-[12px] text-ink-3">Upload the original in Stage 01 first.</p>}
         {completed && <><p className="micro-label pt-1">Apostilled · Visa Application</p>
@@ -548,7 +548,7 @@ export function MarksheetApostille({ slot }: { slot: VisaApostille }) {
     </>}>
     <Pill tone={completed ? "emerald" : "amber"} label={completed ? "Apostilled" : "Pending"} />
     {!completed && <button type="button" className={linkBtn} disabled={!hasOriginal || busy || !editable} onClick={() => setOpen(true)}><Upload /> Add apostille</button>}
-    <button type="button" aria-expanded={expanded} aria-label={`Files for ${item.title}`} onClick={() => setExpanded(!expanded)} className="grid size-8 place-items-center rounded-full text-ink-3 transition-colors duration-150 hover:bg-slate-100 hover:text-ink">
+    <button type="button" aria-expanded={expanded} aria-label={`Files for ${item.title}`} onClick={() => setExpanded(!expanded)} className="grid size-10 place-items-center rounded-full text-ink-3 sm:size-8 transition-colors duration-150 hover:bg-slate-100 hover:text-ink">
       <ChevronDown size={16} className={cn("transition-transform duration-150", expanded && "rotate-180")} />
     </button>
   </Row>;
@@ -571,11 +571,11 @@ export function Checklist({ items, view, parent = null, marksheets = [] }: { ite
       const done = tally.count > 0 && tally.done === tally.count;
       return <li key={item.id} className="list-none">
         <details open className="group">
-          <summary className="flex min-h-[60px] cursor-pointer list-none items-center gap-3 px-4 py-3 transition-colors duration-150 hover:bg-slate-50/60 [&::-webkit-details-marker]:hidden">
+          <summary className="flex min-h-[60px] cursor-pointer list-none items-center gap-3 px-3 py-3 sm:px-4 transition-colors duration-150 hover:bg-slate-50/60 [&::-webkit-details-marker]:hidden">
             <RowIcon tone={done ? "emerald" : "amber"}>{done ? <CircleCheckBig /> : <Folder />}</RowIcon>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-[13.5px] font-semibold text-ink">{item.title}</p>
-              <div className="mt-1 flex items-center gap-2 text-[12px] text-ink-3">
+              <p className="break-words text-[13.5px] font-semibold text-ink sm:truncate">{item.title}</p>
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-ink-3">
                 {tagFor(item, view)}
                 <ProgressBar value={tally.percent} label={`${item.title} progress`} className="w-24" />
                 <span className="tabular">{tally.done}/{tally.count} completed</span>
@@ -584,7 +584,7 @@ export function Checklist({ items, view, parent = null, marksheets = [] }: { ite
             <ChevronDown size={16} className="shrink-0 text-ink-4 transition-transform duration-150 group-open:rotate-180" />
           </summary>
           <AttachedFiles itemId={item.id} />
-          <ul className="divide-y divide-slate-100 pb-1 pl-6">
+          <ul className="divide-y divide-slate-100 pb-1 pl-2 sm:pl-6">
             <Checklist items={items} view={{ ...view, showTag: false }} parent={item.id} />
             {linked.map(marksheet => <MarksheetApostille key={marksheet.grade} slot={marksheet} />)}
           </ul>
@@ -621,7 +621,7 @@ function FileLink({ file }: { file: DmsFile }) {
 }
 
 const slotCls = "list-none rounded-xl border border-slate-200/80 bg-white px-3 py-2.5";
-const compactUpload = "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-blue-600 px-2.5 text-[12px] font-semibold text-white shadow-sm transition-colors duration-150 hover:bg-blue-700 focus-within:ring-2 focus-within:ring-blue-500/40 [&_svg]:size-3.5";
+const compactUpload = "inline-flex h-9 sm:h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-blue-600 px-2.5 text-[12px] font-semibold text-white shadow-sm transition-colors duration-150 hover:bg-blue-700 focus-within:ring-2 focus-within:ring-blue-500/40 [&_svg]:size-3.5";
 
 /**
  * One document slot: name · Uploaded/Pending pill · right-aligned Upload; current files sit underneath as preview
@@ -663,7 +663,7 @@ function SlotFile({ file, onReplace }: { file: DmsFile; onReplace?: (file: File)
   const drop = useFileDrop(files => onReplace?.(files[0]), { disabled: !onReplace });
   return <li {...(onReplace ? drop.handlers : {})} className={cn("flex min-w-0 items-center gap-2 rounded-md transition-colors duration-150", drop.active && DROP_ACTIVE)}>
     <span className="min-w-0 flex-1"><FileLink file={file} /></span>
-    {onReplace && <label className="shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 text-[11.5px] font-medium text-ink-3 hover:bg-slate-100 hover:text-ink focus-within:ring-2 focus-within:ring-blue-500/30">
+    {onReplace && <label className="shrink-0 cursor-pointer rounded-md px-2 py-2 text-[11.5px] sm:px-1.5 sm:py-0.5 font-medium text-ink-3 hover:bg-slate-100 hover:text-ink focus-within:ring-2 focus-within:ring-blue-500/30">
       Replace<input aria-label={`Replace ${file.file_name}`} className="sr-only" type="file" accept={ACCEPT_ATTR}
         onChange={event => { const next = event.target.files?.[0]; if (next) onReplace(next); event.target.value = ""; }} />
     </label>}
@@ -764,7 +764,7 @@ function ParentIdentityGroup({ items, className }: { items: Item[]; className?: 
 function AttachedFiles({ itemId }: { itemId: string }) {
   const files = useItemFiles(itemId);
   if (!files.some(file => file.is_current)) return null;
-  return <div className="space-y-1.5 px-4 pb-3 pl-[60px]">
+  return <div className="space-y-1.5 px-4 pb-3 sm:pl-[60px]">
     <FileHistory files={files} />
   </div>;
 }

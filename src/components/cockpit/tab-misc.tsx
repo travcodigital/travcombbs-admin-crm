@@ -105,7 +105,7 @@ export function ActivityTab() {
   }
   return (
     <BentoCard className="overflow-hidden">
-      <header className="flex items-center gap-3 px-5 pb-2 pt-5">
+      <header className="flex items-center gap-3 px-4 pb-2 pt-4 sm:px-5 sm:pt-5">
         <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-emerald-100 text-emerald-600 [&_svg]:size-5"><History /></span>
         <div className="min-w-0 flex-1">
           <h2 className="text-[15px] font-semibold text-ink">Activity</h2>
@@ -116,7 +116,7 @@ export function ActivityTab() {
       <div className="pb-3">
         {days.map(({ day, rows }) => (
           <section key={day} aria-label={day}>
-            <h3 className="px-5 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-4">
+            <h3 className="px-4 pb-1 pt-4 text-[11px] sm:px-5 font-semibold uppercase tracking-[0.06em] text-ink-4">
               {day === today ? "Today" : <span className="tabular">{day}</span>}
             </h3>
             <ol>
@@ -124,7 +124,7 @@ export function ActivityTab() {
                 const actor = staffName(a.actor_id) ?? "System";
                 const tone = AVATAR_TONE[a.actor_role ?? (a.actor_id ? "processing_executive" : "system")];
                 return (
-                  <li key={a.id} className="flex items-start gap-3 px-5 py-2.5 transition-colors duration-150 hover:bg-slate-50/60">
+                  <li key={a.id} className="flex items-start gap-3 px-4 py-2.5 sm:px-5 transition-colors duration-150 hover:bg-slate-50/60">
                     <span aria-hidden className={cn("grid size-8 shrink-0 place-items-center rounded-full text-[11px] font-semibold", tone)}>{initials(actor)}</span>
                     <div className="min-w-0 flex-1">
                       <p className="break-words text-[13px] leading-5 text-ink">{describe(a)}</p>
@@ -150,7 +150,7 @@ export function ActivityTab() {
 function ConfigRow({ icon, title, description, aside, children }: { icon: ReactNode; title: string; description: string; aside?: ReactNode; children: ReactNode }) {
   return (
     <div className="@container">
-      <div className="grid gap-4 px-5 py-5 @[40rem]:grid-cols-[15rem_minmax(0,1fr)] @[40rem]:gap-8">
+      <div className="grid gap-4 px-4 py-4 sm:px-5 sm:py-5 @[40rem]:grid-cols-[15rem_minmax(0,1fr)] @[40rem]:gap-8">
         <div className="flex min-w-0 items-start gap-3">
           <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-slate-100 text-slate-500 [&_svg]:size-4">{icon}</span>
           <div className="min-w-0">
@@ -191,7 +191,7 @@ export function SettingsTab() {
   return (
     <div className="space-y-5">
       <BentoCard className="overflow-hidden">
-        <header className="flex items-center gap-3 px-5 pb-1 pt-5">
+        <header className="flex items-center gap-3 px-4 pb-1 pt-4 sm:px-5 sm:pt-5">
           <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-600 [&_svg]:size-5"><Settings2 /></span>
           <div className="min-w-0">
             <h2 className="text-[15px] font-semibold text-ink">Student Configuration</h2>
@@ -221,7 +221,7 @@ export function SettingsTab() {
 
           <ConfigRow icon={<UserCog />} title="Case ownership" description="The executive accountable for this student.">
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50/70 px-3.5 py-2.5">
-              <span className="truncate text-[13.5px] font-medium text-ink">{staffName(s.assigned_executive_id) ?? <span className="font-normal text-ink-4">Unassigned</span>}</span>
+              <span className="min-w-0 truncate text-[13.5px] font-medium text-ink">{staffName(s.assigned_executive_id) ?? <span className="font-normal text-ink-4">Unassigned</span>}</span>
               <Button variant="secondary" size="sm" onClick={actions.openReassign}>Reassign</Button>
             </div>
           </ConfigRow>
@@ -251,7 +251,7 @@ export function SettingsTab() {
       <AffidavitGeneratorSection />
 
       {s.status !== "refunded" ? (
-        <section className="flex flex-wrap items-center gap-4 rounded-2xl bg-[#FFF5F6] p-5 shadow-[0_4px_24px_rgba(15,23,42,0.05)] ring-1 ring-rose-100">
+        <section className="flex flex-wrap items-center gap-4 rounded-2xl bg-[#FFF5F6] p-4 sm:p-5 shadow-[0_4px_24px_rgba(15,23,42,0.05)] ring-1 ring-rose-100">
           <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-rose-100 text-rose-600 [&_svg]:size-5"><Undo2 /></span>
           <div className="min-w-0 flex-1">
             <h2 className="text-[14px] font-semibold text-rose-800">Mark as Refunded</h2>

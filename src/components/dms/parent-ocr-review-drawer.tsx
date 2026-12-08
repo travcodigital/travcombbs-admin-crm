@@ -69,7 +69,7 @@ async function readParentDocument(studentId: string, dmsFileId: string, slot: Pa
   }
 }
 
-const quietBtn = "inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11.5px] font-semibold text-blue-600 transition-colors duration-150 hover:bg-blue-50 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:size-3";
+const quietBtn = "inline-flex h-9 sm:h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11.5px] font-semibold text-blue-600 transition-colors duration-150 hover:bg-blue-50 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:size-3";
 
 /**
  * One line under a parent document slot: OCR chip · masked number · Review / Review changes · Retry OCR. Renders
@@ -203,14 +203,14 @@ function ReviewBody({ slot, latest, verified, onDone }: { slot: ParentSlotKey; l
     {attempted && check.empty && <p role="alert" className="text-[12.5px] text-rose-700">Enter at least one detail from the document.</p>}
     {serverError && <p role="alert" className="text-[12.5px] text-rose-700">{serverError}</p>}
 
-    <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
-      <p className="min-w-0 flex-1 text-[11.5px] leading-4 text-ink-3">
+    <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3 max-lg:sticky max-lg:bottom-0 max-lg:z-10 max-lg:-mx-4 max-lg:-mb-4 max-lg:bg-white max-lg:px-4 max-lg:pb-[max(1rem,env(safe-area-inset-bottom))] max-lg:sm:-mx-5 max-lg:sm:px-5">
+      <p className="min-w-0 flex-1 basis-full text-[11.5px] leading-4 text-ink-3 min-[480px]:basis-0">
         {alreadyVerified && latest.verified_at
           ? <>Verified {formatDateTime(latest.verified_at)}{staffName(latest.verified_by) ? ` · ${staffName(latest.verified_by)}` : ""}. Saving changes logs the corrected field names.</>
           : "Saved values pre-fill new affidavits. Affidavits already generated never change."}
       </p>
-      <Button size="sm" variant="secondary" onClick={onDone} disabled={pending}>Cancel</Button>
-      <Button size="sm" onClick={save} disabled={pending || latest.status === "pending" || (alreadyVerified && unchanged)}>
+      <Button size="sm" variant="secondary" onClick={onDone} disabled={pending} className="max-sm:h-10 max-sm:flex-1">Cancel</Button>
+      <Button size="sm" className="max-sm:h-10 max-sm:flex-[2]" onClick={save} disabled={pending || latest.status === "pending" || (alreadyVerified && unchanged)}>
         {pending ? <LoaderCircle className="animate-spin" /> : <ShieldCheck />} {pending ? "Saving…" : alreadyVerified ? "Save changes" : "Save & Verify"}
       </Button>
     </div>
@@ -238,9 +238,9 @@ function OriginalFile({ file }: { file: DmsFile }) {
       <p className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-ink" title={file.file_name}>
         {file.file_name}{file.version_number > 1 ? <span className="figure ml-1.5 text-[11px] font-normal text-ink-4">v{file.version_number}</span> : null}
       </p>
-      <Button size="xs" variant="ghost" onClick={toggle} disabled={loading}>{loading ? <LoaderCircle className="animate-spin" /> : null}{url ? "Hide original" : "View original"}</Button>
+      <Button size="xs" variant="ghost" onClick={toggle} disabled={loading} className="max-sm:h-9">{loading ? <LoaderCircle className="animate-spin" /> : null}{url ? "Hide original" : "View original"}</Button>
     </div>
-    {url && <iframe title={`Original ${file.file_name}`} src={url} className="h-72 w-full rounded-b-xl border-t border-slate-100 bg-slate-50" />}
+    {url && <iframe title={`Original ${file.file_name}`} src={url} className="h-[min(55dvh,24rem)] w-full max-w-full rounded-b-xl sm:h-72 border-t border-slate-100 bg-slate-50" />}
   </div>;
 }
 
@@ -261,7 +261,7 @@ export function SensitiveInput({ id, type, value, onChange, invalid, disabled, p
       onChange={e => onChange?.(type === "aadhaar" ? e.target.value : e.target.value.toUpperCase())} />
     {value.trim() !== "" && <button type="button" onClick={() => setRevealed(r => !r)} disabled={disabled}
       aria-label={revealed ? "Hide number" : readOnly ? "Reveal number" : "Reveal number to view or edit"} aria-pressed={revealed} title={revealed ? "Hide" : readOnly ? "Reveal" : "Reveal to view or edit"}
-      className="absolute inset-y-0 right-0 grid w-9 place-items-center rounded-r-lg text-ink-3 transition-colors hover:text-ink">
+      className="absolute inset-y-0 right-0 grid w-10 place-items-center rounded-r-lg text-ink-3 sm:w-9 transition-colors hover:text-ink">
       {revealed ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
     </button>}
   </div>;

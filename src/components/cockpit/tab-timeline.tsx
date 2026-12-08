@@ -60,10 +60,10 @@ const windowActive = (w: TimelineStepView | null): w is TimelineStepView => Bool
 
 function Cell({ label, children, sub }: { label: string; children: React.ReactNode; sub?: React.ReactNode }) {
   return (
-    <div className="min-w-0 px-4 py-3 first:pl-5">
+    <div className="min-w-0 px-3.5 py-3 lg:px-4 lg:first:pl-5">
       <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-4">{label}</p>
-      <div className="mt-1 truncate text-[13.5px] font-semibold text-ink">{children}</div>
-      {sub ? <div className="mt-0.5 truncate text-[12px] text-ink-3">{sub}</div> : null}
+      <div className="mt-1 truncate text-[13.5px] font-semibold text-ink max-lg:line-clamp-2 max-lg:whitespace-normal max-lg:break-words">{children}</div>
+      {sub ? <div className="mt-0.5 truncate text-[12px] text-ink-3 max-lg:line-clamp-2 max-lg:whitespace-normal max-lg:break-words">{sub}</div> : null}
     </div>
   );
 }
@@ -76,7 +76,7 @@ function OverviewStrip() {
   const relative = next ? relativeDueLabel(next.dueDate, t.today) : null;
   const stageWindow = t.stage1?.view ?? null;
   return (
-    <section aria-label="Timeline overview" className={cn(bento, "grid grid-cols-2 divide-slate-100 lg:grid-cols-4 lg:divide-x")}>
+    <section aria-label="Timeline overview" className={cn(bento, "grid grid-cols-2 divide-slate-100 max-lg:[&>*:nth-child(n+3)]:border-t max-lg:[&>*:nth-child(odd)]:border-r max-lg:[&>*]:border-slate-100 lg:grid-cols-4 lg:divide-x")}>
       <Cell label="Current Stage" sub={current ? `Stage ${stageLabel(current.stageNumber)}` : undefined}>
         {current ? stageName(data.admissionStages, current.stageNumber) : overall.key === "completed" ? "All stages complete" : "—"}
       </Cell>
@@ -87,7 +87,7 @@ function OverviewStrip() {
         : summary.awaitingInput ? "Awaiting Visa Duration" : undefined}>
         {next ? <span className="figure">{ddmmyyyy(next.dueDate)}</span> : <span className="text-ink-3">No open deadline</span>}
       </Cell>
-      <div className="min-w-0 px-4 py-3">
+      <div className="min-w-0 px-3.5 py-3 lg:px-4">
         <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-4">Overall Status</p>
         <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5">
           <TimelinePill tone={overall.tone} label={overall.label} />
@@ -128,24 +128,24 @@ function StepRow({ step, last }: { step: TimelineStepView; last: boolean }) {
         "after:absolute after:size-2 after:rounded-full", done && "after:hidden", NODE[step.status])}>
         {done ? <Check className="size-3" strokeWidth={3} /> : null}
       </span>
-      <div className={cn("grid min-w-0 grid-cols-1 items-center gap-x-4 gap-y-0.5 rounded-lg px-2 py-1.5 md:grid-cols-[minmax(0,1fr)_104px_200px_172px]",
+      <div className={cn("grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 rounded-lg px-2 py-2 md:grid-cols-[minmax(0,1fr)_104px_200px_172px] md:gap-x-4 md:gap-y-0.5 md:py-1.5",
         "hover:bg-slate-50/80", muted && "opacity-60")}>
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="col-span-2 flex min-w-0 items-center gap-2 md:col-span-1">
           <span className="figure w-5 shrink-0 text-[11.5px] text-ink-4">{stageLabel(step.stepOrder ?? 0)}</span>
           {step.stepItemId ? (
             <button type="button" onClick={() => actions.openStep(step.stepItemId!)} title={`Open ${step.title} in Stages`}
-              className="min-w-0 truncate text-left text-[13px] font-medium text-ink hover:text-blue-700">{step.title}</button>
-          ) : <span className="min-w-0 truncate text-[13px] font-medium text-ink">{step.title}</span>}
+              className="min-w-0 py-1 text-left text-[13px] font-medium text-ink hover:text-blue-700 md:truncate md:py-0">{step.title}</button>
+          ) : <span className="min-w-0 text-[13px] font-medium text-ink md:truncate">{step.title}</span>}
           {step.capturesVisaDuration && step.visaProcessingDays ? (
             <span className="figure shrink-0 rounded-full bg-violet-50 px-1.5 text-[11px] leading-5 font-semibold text-violet-700" title="Visa Duration">{step.visaProcessingDays} Days</span>
           ) : null}
         </div>
-        <p className="text-[12.5px]"><span className="mr-1 text-ink-4 md:hidden">Due</span>{due}</p>
-        <p className="text-[12.5px]">
+        <p className="min-w-0 pl-7 text-[12.5px] md:pl-0"><span className="mr-1 text-ink-4 md:hidden">Due</span>{due}</p>
+        <p className="order-last col-span-2 min-w-0 pl-7 text-[12.5px] md:order-none md:col-span-1 md:pl-0">
           <span className="mr-1 text-ink-4 md:hidden">Completed</span>
           {step.completedAt ? <span className="figure text-ink-2">{istStamp(step.completedAt)}</span> : <span className="text-ink-4">—</span>}
         </p>
-        <div className="flex md:justify-end">
+        <div className="flex justify-end">
           <TimelinePill tone={step.tone} label={muted ? "Not Applicable" : step.label} dot={!done} />
         </div>
       </div>
@@ -159,14 +159,14 @@ function StageBlock({ group, today }: { group: TimelineStageGroup; today: string
   const applicable = group.steps.filter((s) => s.status !== "not_applicable").length;
   const w = group.window;
   return (
-    <section aria-labelledby={`tl-stage-${group.stageNumber}`} className="px-4 py-3">
+    <section aria-labelledby={`tl-stage-${group.stageNumber}`} className="px-3 py-3 sm:px-4">
       <header className="mb-1 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-        <h3 id={`tl-stage-${group.stageNumber}`} className="min-w-0 truncate text-[13.5px] font-semibold text-ink">
+        <h3 id={`tl-stage-${group.stageNumber}`} className="min-w-0 break-words text-[13.5px] font-semibold text-ink sm:truncate">
           Stage {group.stageNumber} – {stageName(data.admissionStages, group.stageNumber)}
         </h3>
         <span className="tabular text-[12px] text-ink-3"><span className="font-semibold text-ink">{done}/{applicable}</span> done</span>
         {windowActive(w) ? (
-          <span className="ml-auto flex items-center gap-2 text-[12px] text-ink-3">
+          <span className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2 text-[12px] text-ink-3">
             <span className="hidden sm:inline">Target <span className="figure text-ink-2">{ddmmyyyy(w.dueDate)}</span>{w.completedAt ? <> · done <span className="figure text-ink-2">{ddmmyyyy(w.completedAt)}</span></> : null}</span>
             <TimelinePill tone={w.tone} label={windowLabel(w, today)} dot={!isCompletedStatus(w.status)} />
           </span>
@@ -193,7 +193,7 @@ function StageTimeline() {
       <div className="divide-y divide-slate-100">
         {t.stages.map((group) => <StageBlock key={group.stageNumber} group={group} today={t.today} />)}
       </div>
-      <p className="border-t border-slate-100 px-5 py-2 text-[11.5px] text-ink-4">
+      <p className="border-t border-slate-100 px-4 py-2 text-[11.5px] text-ink-4 sm:px-5">
         Deadlines in IST calendar days · Hostel and Insurance are tracked in Stages without deadlines.
       </p>
     </section>
@@ -211,7 +211,7 @@ function TimelineHistory() {
   const shown = all ? history : history.slice(0, HISTORY_PAGE);
   return (
     <section aria-labelledby="tl-history" className={cn(bento, "overflow-hidden")}>
-      <header className="flex items-center gap-2 border-b border-slate-100 px-5 py-2.5">
+      <header className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-slate-100 px-4 py-2.5 sm:px-5">
         <History className="size-4 text-ink-4" />
         <h3 id="tl-history" className="min-w-0 flex-1 text-[13.5px] font-semibold text-ink">Activity &amp; Deadline History</h3>
         <span className="tabular text-[12px] text-ink-3">{history.length} {history.length === 1 ? "event" : "events"} · newest first</span>
@@ -219,9 +219,9 @@ function TimelineHistory() {
       {history.length ? (
         <ol className="divide-y divide-slate-100/80">
           {shown.map((e) => (
-            <li key={e.id} className="grid grid-cols-1 gap-x-4 gap-y-0.5 px-5 py-2 text-[12.5px] md:grid-cols-[190px_minmax(0,1fr)_160px] md:items-center">
+            <li key={e.id} className="grid grid-cols-1 gap-x-4 gap-y-0.5 px-4 py-2.5 text-[12.5px] sm:px-5 md:py-2 md:grid-cols-[190px_minmax(0,1fr)_160px] md:items-center">
               <span className="figure text-[12px] text-ink-3">{istStamp(e.created_at)}</span>
-              <p className="min-w-0 truncate">
+              <p className="min-w-0 break-words md:truncate">
                 <span className={cn("font-medium", e.event_type === "task_marked_overdue" || e.event_type === "step_completed_late" ? "text-rose-700"
                   : e.event_type === "step_completed" ? "text-emerald-700" : "text-ink")}>{e.label}</span>
                 {e.stepTitle ? <span className="text-ink-2"> · {e.stepTitle}</span> : null}
@@ -231,9 +231,9 @@ function TimelineHistory() {
             </li>
           ))}
         </ol>
-      ) : <p className="px-5 py-4 text-[12.5px] text-ink-3">No timeline activity yet. Events appear once the Initial Payment is verified.</p>}
+      ) : <p className="px-4 py-4 text-[12.5px] text-ink-3 sm:px-5">No timeline activity yet. Events appear once the Initial Payment is verified.</p>}
       {history.length > HISTORY_PAGE ? (
-        <button type="button" onClick={() => setAll((v) => !v)} className="w-full border-t border-slate-100 px-5 py-2 text-left text-[12.5px] font-medium text-blue-600 hover:bg-slate-50">
+        <button type="button" onClick={() => setAll((v) => !v)} className="w-full border-t border-slate-100 px-4 py-3 text-left text-[12.5px] font-medium text-blue-600 hover:bg-slate-50 sm:px-5 md:py-2">
           {all ? "Show fewer" : `Show all ${history.length} events`}
         </button>
       ) : null}

@@ -50,7 +50,7 @@ import { PAYMENT_TABLES } from "@/lib/realtime-sync";
 const recordBtn = "inline-flex h-7 shrink-0 items-center justify-center rounded-full bg-blue-600 px-3 text-[12px] font-medium whitespace-nowrap text-white transition-colors duration-150 hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50";
 const verifyBtn = "inline-flex h-7 shrink-0 items-center justify-center rounded-full bg-amber-500 px-3 text-[12px] font-medium whitespace-nowrap text-white transition-colors duration-150 hover:bg-amber-600";
 const miniBtn = "inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 text-[12px] font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-60 [&_svg]:size-3.5";
-const cardShell = "flex min-w-0 flex-col gap-3 rounded-2xl bg-white p-4 shadow-[0_4px_20px_rgba(15,23,42,0.04)] ring-1 ring-slate-900/[0.05] transition-shadow duration-300";
+const cardShell = "flex min-w-0 flex-col gap-3 rounded-2xl bg-white p-3.5 sm:p-4 shadow-[0_4px_20px_rgba(15,23,42,0.04)] ring-1 ring-slate-900/[0.05] transition-shadow duration-300";
 const cents = (n: number) => Math.round(n * 100);
 
 function Pill({ tone, label }: { tone: BadgeTone; label: string }) {
@@ -93,9 +93,9 @@ const statusPill = (s: CategorySummary) => <StatusPill status={categoryStatus(s)
 // ---------------------------------------------------------------- shared card parts
 function Metric({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
   return (
-    <div className="min-w-0">
-      <dt className="text-[10.5px] font-semibold uppercase tracking-[0.05em] text-ink-4" title={hint}>{label}</dt>
-      <dd className="tabular-nums mt-0.5 min-w-0 text-[15px] font-semibold text-ink">{children}</dd>
+    <div className="min-w-0 max-[399px]:flex max-[399px]:items-baseline max-[399px]:justify-between max-[399px]:gap-3">
+      <dt className="shrink-0 text-[10.5px] font-semibold uppercase tracking-[0.05em] text-ink-4" title={hint}>{label}</dt>
+      <dd className="tabular-nums mt-0.5 min-w-0 text-[14px] font-semibold text-ink max-[399px]:text-right sm:text-[15px]">{children}</dd>
     </div>
   );
 }
@@ -152,15 +152,15 @@ function FeeCard({ category, onHistory }: { category: PaymentCategory; onHistory
 
   return (
     <article id={`fee-${category.fee_code}`} className={cn(cardShell, highlight === category.fee_code && "ring-2 ring-amber-300")}>
-      <header className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <h2 className="whitespace-nowrap text-[14px] font-semibold text-ink">{category.display_name}</h2>
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <h2 className="text-[14px] sm:whitespace-nowrap font-semibold text-ink">{category.display_name}</h2>
           {statusPill(s)}
         </div>
         <CardAction s={s} onRecord={() => actions.logCategoryPayment(category.key)} onVerify={(id) => onHistory(category.key, id)} />
       </header>
 
-      <dl className="grid grid-cols-3 gap-3 py-1">
+      <dl className="grid grid-cols-1 gap-1.5 py-1 min-[400px]:grid-cols-3 min-[400px]:gap-3">
         <Metric label="Applicable" hint={s.isRevised ? `Revised · default ${formatCurrency(s.defaultAmount, currency)}` : undefined}>
           <CurrencyDisplay amount={s.expected} currency={currency} className="whitespace-nowrap" />
         </Metric>
@@ -217,9 +217,9 @@ function GroupCard({ group, onHistory }: { group: PaymentGroupKey; onHistory: (t
 
   return (
     <article className={cardShell}>
-      <header className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <h2 className="whitespace-nowrap text-[14px] font-semibold text-ink">{meta.label}</h2>
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <h2 className="text-[14px] sm:whitespace-nowrap font-semibold text-ink">{meta.label}</h2>
           <StatusPill status={status} />
         </div>
         {canRecord ? <button type="button" className={recordBtn} onClick={() => actions.logGroupPayment(group)}>Record Payment</button>
@@ -459,7 +459,7 @@ function PaymentList({ s, focusId, onClose }: { s: CategorySummary; focusId?: st
 
 function SummaryStrip({ expected, confirmed, remaining, currency, revised }: { expected: number; confirmed: number; remaining: number; currency: CurrencyCode; revised?: boolean }) {
   return (
-    <dl className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50/80 px-3 py-2.5">
+    <dl className="grid grid-cols-1 gap-1.5 rounded-xl bg-slate-50/80 px-3 py-2.5 min-[400px]:grid-cols-3 min-[400px]:gap-2">
       <Metric label="Applicable" hint={revised ? "Revised for this student" : undefined}>
         <CurrencyDisplay amount={expected} currency={currency} />
       </Metric>
@@ -521,7 +521,7 @@ function HistoryDrawer({ open, onClose }: { open: HistoryTarget | null; onClose:
             <SummaryStrip expected={counted.reduce((n, p) => n + cents(p.expected), 0) / 100} confirmed={counted.reduce((n, p) => n + cents(p.confirmed), 0) / 100}
               remaining={counted.reduce((n, p) => n + cents(p.remaining), 0) / 100} currency={counted[0].currency} />
           ) : (
-            <dl className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50/80 px-3 py-2.5">
+            <dl className="grid grid-cols-1 gap-1.5 rounded-xl bg-slate-50/80 px-3 py-2.5 min-[400px]:grid-cols-3 min-[400px]:gap-2">
               <Metric label="Applicable"><span className="flex flex-col text-[13.5px]"><MoneyList items={totalsByCurrency(counted, (p) => p.expected)} /></span></Metric>
               <Metric label="Received"><span className="flex flex-col text-[13.5px]"><MoneyList items={totalsByCurrency(counted, (p) => p.confirmed)} /></span></Metric>
               <Metric label="Remaining"><span className="flex flex-col text-[13.5px]"><MoneyList items={totalsByCurrency(counted, (p) => p.remaining)} className="text-amber-700" /></span></Metric>

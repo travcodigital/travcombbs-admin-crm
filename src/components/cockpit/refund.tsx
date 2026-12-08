@@ -75,8 +75,8 @@ export function RefundDrawer({ onClose }: { onClose: () => void }) {
         {paidFees.length ? paidFees.map(f => <p key={f.id} className="flex justify-between gap-3 py-0.5 text-sm"><span>{f.name}</span>
           <span className="figure">{formatCurrency(f.amount_paid, f.currency)} paid</span></p>) : <p className="text-sm text-ink-3">No verified payments</p>}
       </section>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="Refund amount" htmlFor="refund-amount" required><Input id="refund-amount" type="number" min="0.01" max="9999999999.99" step="0.01" required value={amount} onChange={e => setAmount(e.target.value)} /></Field>
+      <div className="grid grid-cols-1 gap-3 min-[400px]:grid-cols-2">
+        <Field label="Refund amount" htmlFor="refund-amount" required><Input id="refund-amount" type="number" inputMode="decimal" min="0.01" max="9999999999.99" step="0.01" required value={amount} onChange={e => setAmount(e.target.value)} /></Field>
         <Field label="Currency" htmlFor="refund-currency"><Select id="refund-currency" value={currency} onChange={e => {
           const next = e.target.value as RefundCurrency; setCurrency(next); setAmount(String(total(next) || ""));
         }}>{currencies.map(c => <option key={c}>{c}</option>)}</Select></Field>

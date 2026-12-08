@@ -114,7 +114,7 @@ export function TrackingTab() {
   return (
     <div className="space-y-3">
       {/* Header bar */}
-      <BentoCard className="px-5 py-3.5">
+      <BentoCard className="px-4 py-3.5 sm:px-5">
         <div className="flex flex-wrap items-center gap-3">
           <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-blue-100 text-blue-600 [&_svg]:size-[18px]"><PackageSearch /></span>
           <div className="min-w-0 flex-1">
@@ -297,7 +297,7 @@ function ShipmentCard({ shipment: s, live, refreshing, onOpen, onRefresh }: {
 function EmptyState({ documents, onAdd, disabled }: { documents: string[]; onAdd: () => void; disabled: boolean }) {
   const shown = documents.slice(0, 10);
   return (
-    <BentoCard className="grid gap-5 p-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] md:items-center">
+    <BentoCard className="grid gap-5 p-4 sm:p-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] md:items-center">
       <div className="flex items-start gap-3">
         <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-slate-100 text-ink-3 [&_svg]:size-5"><PackageSearch /></span>
         <div className="min-w-0">

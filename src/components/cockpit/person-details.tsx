@@ -145,7 +145,7 @@ export function PersonDetails() {
           const selected = r.key === active;
           return (
             <button key={r.key} type="button" role="tab" aria-selected={selected} onClick={() => { setActive(r.key); setErrors({}); setJustSaved(null); }}
-              className={cn("flex h-7 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium transition-colors",
+              className={cn("flex h-9 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium transition-colors sm:h-7",
                 selected ? "bg-slate-900 text-white" : "text-ink-3 hover:bg-slate-100 hover:text-ink")}>
               {r.label}
               {dirty(r.key) ? <span title="Unsaved changes" className="size-1.5 rounded-full bg-amber-400" />
@@ -154,7 +154,7 @@ export function PersonDetails() {
           );
         })}
       </div>
-      <div role="tabpanel" className="space-y-4 px-3.5 pb-3.5 pt-3">
+      <div role="tabpanel" className="space-y-4 px-3 pb-3.5 pt-3 sm:px-3.5">
         {SECTIONS.map((section) => {
           const details = detailsFor(active).filter((d) => d.section === section.key);
           return (
@@ -211,8 +211,8 @@ export function PersonDetails() {
           );
         })}
       </div>
-      <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 px-3.5 py-2.5">
-        <p className="min-w-0 flex-1 text-[12px] text-ink-3">
+      <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 px-3 py-2.5 sm:px-3.5">
+        <p className="min-w-0 flex-1 basis-40 text-[12px] text-ink-3">
           {isDirty ? <span className="text-amber-700">Unsaved changes</span>
             : justSaved === active ? <span className="inline-flex items-center gap-1 text-emerald-700"><Check className="size-3.5" /> Saved</span>
               : lastSaved ? <>Updated <time className="tabular" dateTime={lastSaved.updated_at}>{formatDateTime(lastSaved.updated_at)}</time>{staffName(lastSaved.updated_by) ? ` · ${staffName(lastSaved.updated_by)}` : ""}</>
@@ -235,5 +235,5 @@ function ProvenanceCue({ source }: { source: ParentFieldValue["source"] }) {
   return label ? <span className={cn("text-[11px] font-medium", CUE_TONE[source])}>{label}</span> : null;
 }
 function ReviewLink({ onClick }: { onClick: () => void }) {
-  return <button type="button" onClick={onClick} className="font-medium text-blue-600 hover:text-blue-700 hover:underline">Review</button>;
+  return <button type="button" onClick={onClick} className="-my-1 inline-flex py-1 font-medium text-blue-600 hover:text-blue-700 hover:underline">Review</button>;
 }

@@ -208,7 +208,7 @@ export function AdmissionPaymentDrawer({ open, onClose }: { open: boolean; onClo
           </div>
           {termsLocked ? <p className="text-[11.5px] text-ink-3">Payment type and discount are fixed after the first payment. Record the balance below.</p> : null}
         </div>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 min-[400px]:grid-cols-2">
           <Field label={feeRevised ? "Applicable Admission Fee" : "Total Admission Fee"} htmlFor="af-total" hint={feeRevised ? "Student-specific fee" : undefined}>
             <Input id="af-total" className="figure" value={formatCurrency(total, "INR")} readOnly disabled />
           </Field>
@@ -284,7 +284,7 @@ function ReferenceBlock({ idp, wsfx, mode, setMode, reference, setReference }: {
   idp: string; wsfx: boolean; mode: string; setMode: (v: string) => void; reference: string; setReference: (v: string) => void;
 }) {
   return (
-    <div className={cn("grid gap-3", wsfx ? "grid-cols-2" : "grid-cols-1")}>
+    <div className={cn("grid grid-cols-1 gap-3", wsfx && "sm:grid-cols-2")}>
       <Field label="Transaction Reference" htmlFor={`${idp}-ref`} hint="Optional">
         <Input id={`${idp}-ref`} className="figure" maxLength={120} value={reference} onChange={(e) => setReference(e.target.value)} />
       </Field>

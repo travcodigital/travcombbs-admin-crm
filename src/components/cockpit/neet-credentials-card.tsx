@@ -127,7 +127,7 @@ export function NeetCredentialsCard({ studentId, initial }: { studentId: string;
     <BentoCard aria-label="NEET Credentials" className="overflow-hidden">
       <BentoHeader icon={<KeyRound />} tone="bg-amber-100 text-amber-700" title="NEET Credentials"
         description={<span className="inline-flex items-center gap-1.5"><Lock className="size-3.5 text-ink-4" /> NEET portal login · the password is encrypted, and every reveal is recorded</span>} />
-      <form onSubmit={(e) => { e.preventDefault(); if (dirty) save(); }} className="space-y-4 p-5" aria-label="NEET credentials" autoComplete="off">
+      <form onSubmit={(e) => { e.preventDefault(); if (dirty) save(); }} className="space-y-4 p-4 sm:p-5" aria-label="NEET credentials" autoComplete="off">
         <div className="grid grid-cols-1 gap-x-3.5 gap-y-3.5 sm:grid-cols-2">
           {input("candidate_name")}
           {input("application_number")}

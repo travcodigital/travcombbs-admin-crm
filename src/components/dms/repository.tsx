@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useRevealActiveTab } from "@/hooks/use-reveal-active-tab";
 import { Download, Eye, FileText, FolderOpen, Receipt, Search, Stamp } from "lucide-react";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Modal } from "@/components/ui/modal";
@@ -87,14 +88,14 @@ const KIND_TILE: Record<Kind, { tone: string; icon: ReactNode }> = {
   payment: { tone: "bg-emerald-50 text-emerald-600", icon: <Receipt /> },
   apostille: { tone: "bg-violet-50 text-violet-600", icon: <Stamp /> },
 };
-const pillBtn = "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium transition-colors duration-150 [&_svg]:size-3.5";
+const pillBtn = "inline-flex h-10 items-center sm:h-8 gap-1.5 rounded-full px-3 text-[12.5px] font-medium transition-colors duration-150 [&_svg]:size-3.5";
 
 function FileTile({ file, onPreview }: { file: RepoFile; onPreview: (file: RepoFile, url: string) => void }) {
   const { staffName } = useCockpit();
   const tile = KIND_TILE[file.kind];
   const preview = async () => { const url = await openStoredFile(file.bucket, file.path, false); if (url) onPreview(file, url); };
   return (
-    <li className="flex min-w-0 flex-col gap-3 rounded-xl p-4 ring-1 ring-slate-900/[0.05] transition-shadow duration-150 hover:shadow-[0_6px_20px_rgba(15,23,42,0.06)]">
+    <li className="flex min-w-0 flex-col gap-3 rounded-xl p-3 ring-1 sm:p-4 ring-slate-900/[0.05] transition-shadow duration-150 hover:shadow-[0_6px_20px_rgba(15,23,42,0.06)]">
       <div className="flex min-w-0 items-start gap-3">
         <span className={cn("grid size-10 shrink-0 place-items-center rounded-xl [&_svg]:size-5", tile.tone)}>{tile.icon}</span>
         <div className="min-w-0 flex-1">
@@ -109,7 +110,7 @@ function FileTile({ file, onPreview }: { file: RepoFile; onPreview: (file: RepoF
         <p className="min-w-0 text-[12px] text-ink-3">
           <span className="tabular text-ink-2">{formatDateTime(file.uploadedAt)}</span> IST · {staffName(file.uploadedBy) ?? "Staff"}
         </p>
-        <div className="flex gap-1.5">
+        <div className="flex gap-1.5 max-[399px]:w-full max-[399px]:[&>*]:flex-1 max-[399px]:[&>*]:justify-center">
           <button type="button" onClick={preview} aria-label={`Preview ${file.fileName}`} className={cn(pillBtn, "bg-blue-50 text-blue-700 hover:bg-blue-100")}><Eye /> Preview</button>
           <button type="button" onClick={() => openStoredFile(file.bucket, file.path, true, file.downloadName)} aria-label={`Download ${file.fileName}`}
             className={cn(pillBtn, "bg-slate-50 text-ink-2 ring-1 ring-slate-900/[0.05] hover:bg-slate-100 hover:text-ink")}><Download /> Download</button>
@@ -135,11 +136,13 @@ export function DocumentRepository() {
   const matching = q ? all.filter((f) => `${f.title} ${f.fileName} ${f.detail ?? ""}`.toLowerCase().includes(q)) : all;
   const files = matching.filter((f) => f.stage === stage);
   const current = stages.find((s) => s.stage_number === stage);
+  const strip = useRef<HTMLElement>(null);
+  useRevealActiveTab(strip, stage);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3 sm:space-y-5">
       {/* Segmented stage strip: one line per pill; columns never shrink below their content (scrolls on mobile). */}
-      <nav aria-label="Document stages" className="overflow-x-auto rounded-2xl bg-white p-1.5 shadow-[0_4px_24px_rgba(15,23,42,0.05)] ring-1 ring-slate-900/[0.04]">
+      <nav ref={strip} aria-label="Document stages" className="overflow-x-auto overscroll-x-contain rounded-2xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden bg-white p-1.5 shadow-[0_4px_24px_rgba(15,23,42,0.05)] ring-1 ring-slate-900/[0.04]">
         <div className="grid grid-cols-[repeat(6,minmax(max-content,1fr))] gap-1.5">
           {stages.map((s) => {
             const active = s.stage_number === stage;
@@ -159,7 +162,7 @@ export function DocumentRepository() {
       </nav>
 
       <section className={cn(bento, "@container overflow-hidden")} aria-label={current?.full_name}>
-        <header className="flex flex-wrap items-center gap-3 px-5 pt-5">
+        <header className="flex flex-wrap items-center gap-3 px-4 pt-4 sm:px-5 sm:pt-5">
           <span className="figure grid size-10 shrink-0 place-items-center rounded-xl bg-blue-50 text-[13px] font-semibold text-blue-600">{stageLabel(stage)}</span>
           <div className="min-w-0 flex-1">
             <h2 className="text-[15px] font-semibold text-ink">{current?.full_name ?? `Stage ${stageLabel(stage)}`}</h2>
@@ -169,15 +172,15 @@ export function DocumentRepository() {
             <span className="sr-only">Search documents</span>
             <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-slate-400" />
             <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search documents"
-              className="w-full rounded-xl border border-slate-200/70 bg-slate-50 py-2 pl-8 pr-3 text-sm text-ink outline-none transition-colors duration-150 placeholder:text-ink-4 focus:border-blue-500 focus:bg-white" />
+              className="w-full rounded-xl border border-slate-200/70 bg-slate-50 py-2.5 pl-8 pr-3 text-sm sm:py-2 text-ink outline-none transition-colors duration-150 placeholder:text-ink-4 focus:border-blue-500 focus:bg-white" />
           </label>
         </header>
         {files.length ? (
-          <ul className="grid grid-cols-1 gap-3 p-5 @[52rem]:grid-cols-2">
+          <ul className="grid grid-cols-1 gap-3 p-3 sm:p-5 @[52rem]:grid-cols-2">
             {files.map((f) => <FileTile key={f.key} file={f} onPreview={(file, url) => setPreview({ file, url })} />)}
           </ul>
         ) : (
-          <div className="p-5">
+          <div className="p-4 sm:p-5">
             <EmptyState compact icon={<FolderOpen />} title={q ? "No documents match your search" : "No documents uploaded yet"}
               description={q ? "Try another name, or check the other stages." : "Files uploaded in Stages, Payments and Travel & Visa for this stage appear here automatically."} />
           </div>

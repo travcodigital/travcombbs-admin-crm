@@ -68,15 +68,15 @@ function TravelFlightCard() {
 
       {/* B. Boarding-pass hero (or the upload bar) */}
       {ticket ? <>
-        {doc.scan ? <div className="border-b border-slate-100 px-6 py-3">{doc.progress}</div> : null}
-        <TravelDocAttention doc={doc} className="border-b border-amber-100 px-6" />
-        <div className="px-6 py-5"><FlightBoardingPass t={ticket} /></div>
+        {doc.scan ? <div className="border-b border-slate-100 px-4 py-3 sm:px-6">{doc.progress}</div> : null}
+        <TravelDocAttention doc={doc} className="border-b border-amber-100 px-4 sm:px-6" />
+        <div className="px-4 py-5 sm:px-6"><FlightBoardingPass t={ticket} /></div>
       </> : (
-        <div className="px-6 py-5"><TravelDocUploadBar doc={doc} /></div>
+        <div className="px-4 py-5 sm:px-6"><TravelDocUploadBar doc={doc} /></div>
       )}
 
       {/* C. Travel Profile stub, torn off along a dashed line */}
-      <dl className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-dashed border-slate-200 bg-slate-50/50 px-6 py-4 sm:grid-cols-3 lg:grid-cols-6">
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-dashed border-slate-200 bg-slate-50/50 px-4 py-4 sm:grid-cols-3 sm:px-6 lg:grid-cols-6">
         {profile.map(({ label, value, title }) => (
           <div key={label} className="min-w-0">
             <dt className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">{label}</dt>

@@ -89,14 +89,14 @@ function StepLayoutStages() {
   const open = steps.find(step => step.step_item_id === openStepId) ?? null;
 
   return <div className="space-y-3">
-    <section className={cn(bento, "flex flex-wrap items-center gap-x-6 gap-y-2 px-5 py-4")}>
+    <section className={cn(bento, "flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3.5 sm:px-5 sm:py-4")}>
       <div className="min-w-0 flex-1">
         <h2 className="text-[15px] font-semibold text-ink">Admission Progress</h2>
         <p className="mt-0.5 text-[12.5px] text-ink-3">
           {totals.total} steps across {stages.length} stages{data.requiresEqe ? "" : " · EQE Application not required for this university"}
         </p>
       </div>
-      <div className="flex min-w-[240px] items-center gap-3 sm:w-80">
+      <div className="flex w-full min-w-0 items-center gap-3 sm:w-80 sm:min-w-[240px]">
         <ProgressBar value={totals.percent} label="Overall admission progress" className="h-1.5 flex-1" />
         <p className="tabular shrink-0 text-[13px] text-ink-2" aria-live="polite">
           <span className="text-[17px] font-bold tracking-[-0.02em] text-ink">{totals.done}</span><span className="text-ink-4">/{totals.total}</span>
@@ -105,13 +105,13 @@ function StepLayoutStages() {
       </div>
     </section>
 
-    {!activated && <section role="status" className="flex flex-wrap items-center gap-3 rounded-2xl bg-amber-50 px-5 py-3.5 ring-1 ring-amber-200/70">
+    {!activated && <section role="status" className="flex flex-wrap items-center gap-3 rounded-2xl bg-amber-50 px-4 py-3.5 sm:px-5 ring-1 ring-amber-200/70">
       <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-amber-100 text-amber-700"><Lock className="size-4" /></span>
       <div className="min-w-0 flex-1">
         <p className="text-[13.5px] font-semibold text-ink">Pending Activation</p>
         <p className="text-[12.5px] text-ink-2">Verify the Admission Fee to complete Enrollment Activation. Documents can be uploaded to any step after that.</p>
       </div>
-      <button type="button" onClick={() => actions.showPayments("ADMISSION_FEE")} className="inline-flex h-8 items-center gap-1 rounded-full bg-white px-3 text-[12.5px] font-semibold text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100 [&_svg]:size-3.5">Open Payments <ArrowRight /></button>
+      <button type="button" onClick={() => actions.showPayments("ADMISSION_FEE")} className="inline-flex h-10 items-center max-sm:ml-11 sm:h-8 gap-1 rounded-full bg-white px-3 text-[12.5px] font-semibold text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100 [&_svg]:size-3.5">Open Payments <ArrowRight /></button>
     </section>}
 
     {stages.map(stage => {
@@ -119,10 +119,10 @@ function StepLayoutStages() {
       if (!mine.length) return null;
       const done = mine.filter(step => step.status === "completed").length;
       const [tone, label] = stageState(stage, mine, activated);
-      return <section key={stage.stage_number} id={`stage-${stage.stage_number}`} aria-labelledby={`stage-${stage.stage_number}-title`} className={cn(bento, "scroll-mt-4 p-4")}>
+      return <section key={stage.stage_number} id={`stage-${stage.stage_number}`} aria-labelledby={`stage-${stage.stage_number}-title`} className={cn(bento, "scroll-mt-16 p-3 sm:p-4 lg:scroll-mt-4")}>
         <header className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
           <span className="figure grid size-8 shrink-0 place-items-center rounded-lg bg-blue-50 text-[12.5px] font-semibold text-blue-600">{stageLabel(stage.stage_number)}</span>
-          <h3 id={`stage-${stage.stage_number}-title`} className="min-w-0 flex-1 truncate text-[14.5px] font-semibold text-ink">{stage.full_name}</h3>
+          <h3 id={`stage-${stage.stage_number}-title`} className="min-w-0 flex-1 break-words text-[14.5px] font-semibold text-ink sm:truncate">{stage.full_name}</h3>
           <span className="tabular text-[12px] text-ink-3"><span className="font-semibold text-ink">{done}/{mine.length}</span> steps</span>
           <ProgressBar value={mine.length ? 100 * done / mine.length : 0} label={`${stage.full_name} progress`} className="w-20" />
           <StageWindowPill window={data.timeline.stages.find(g => g.stageNumber === stage.stage_number)?.window ?? null} today={data.timeline.today} />
@@ -205,11 +205,11 @@ function StepPaymentSummary({ categoryKey }: { categoryKey: PaymentCategoryKey }
     ? `${formatCurrency(p.amount_usd, "USD")}${p.amount_inr !== null ? ` · ${formatCurrency(p.amount_inr, "INR", { decimals: 2 })}` : ""}`
     : formatCurrency(p.amount_inr ?? p.ledger_amount, "INR", { decimals: 2 });
   return <section aria-label={`${categoryLabel(category)} payments`} className="rounded-xl bg-slate-50/80 p-3 ring-1 ring-slate-900/[0.05]">
-    <header className="flex items-center gap-2">
+    <header className="flex flex-wrap items-center gap-2">
       <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-white text-blue-600 ring-1 ring-slate-900/[0.05] [&_svg]:size-3.5"><Wallet /></span>
-      <p className="min-w-0 flex-1 truncate text-[13px] font-semibold text-ink">{categoryLabel(category)} · Payments</p>
+      <p className="min-w-0 flex-1 break-words text-[13px] font-semibold text-ink sm:truncate">{categoryLabel(category)} · Payments</p>
       <StatusBadge size="xs" tone={tone} label={label} className="rounded-full border-0" />
-      <button type="button" onClick={() => actions.showPayments(category.fee_code)} className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[12px] font-semibold text-blue-600 hover:bg-blue-50 [&_svg]:size-3.5">Open Payments <ArrowRight /></button>
+      <button type="button" onClick={() => actions.showPayments(category.fee_code)} className="inline-flex h-9 items-center gap-1 rounded-full px-2.5 text-[12px] font-semibold text-blue-600 hover:bg-blue-50 sm:h-7 [&_svg]:size-3.5">Open Payments <ArrowRight /></button>
     </header>
     {records.length ? <ul className="mt-2 space-y-1">
       {records.map(p => <li key={p.id} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg bg-white px-2.5 py-1.5 text-[12px] ring-1 ring-slate-900/[0.04]">
@@ -225,7 +225,7 @@ function StepPaymentSummary({ categoryKey }: { categoryKey: PaymentCategoryKey }
         {records.length ? <>Remaining balance due · <span className="figure">{formatCurrency(summary.remaining, summary.currency, { decimals: 2 })}</span></> : "No payment logged yet"}
       </span>
       {summary.loggable > 0 || !records.length ? <button type="button" onClick={() => actions.logCategoryPayment(categoryKey)}
-        className="ml-auto inline-flex h-7 items-center gap-1 rounded-full bg-blue-600 px-2.5 text-[12px] font-semibold text-white shadow-sm hover:bg-blue-700 [&_svg]:size-3.5"><Wallet /> Log payment</button> : null}
+        className="ml-auto inline-flex h-9 items-center gap-1 rounded-full bg-blue-600 px-3 sm:h-7 sm:px-2.5 text-[12px] font-semibold text-white shadow-sm hover:bg-blue-700 [&_svg]:size-3.5"><Wallet /> Log payment</button> : null}
     </div> : null}
   </section>;
 }

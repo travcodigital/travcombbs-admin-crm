@@ -144,7 +144,7 @@ export function ProgressTrack({ shipment, showLabels, className }: { shipment: P
         ))}
       </div>
       {showLabels ? (
-        <div className="mt-1.5 grid grid-cols-4 gap-1 text-[10.5px] font-medium">
+        <div className="mt-1.5 grid grid-cols-4 gap-1 text-[10px] font-medium min-[400px]:text-[10.5px]">
           {TRACK_STEPS.map((step, i) => (
             <span key={step.bucket} className={cn("truncate", i === 3 && "text-right", i === 1 && "text-center", i === 2 && "text-center",
               i <= reached ? "text-ink-2" : "text-ink-4")}>{step.label}</span>

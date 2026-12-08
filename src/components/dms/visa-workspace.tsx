@@ -38,16 +38,16 @@ export function VisaStagePanel({ stage, eyebrow, emptyIcon }: { stage: Admission
   const showDuration = stage.status !== "locked" && Boolean(durationStep && items.some((i) => i.id === durationStep));
   return (
     <section className={cn(bento, "overflow-hidden")}>
-      <header className="px-5 pb-4 pt-5">
+      <header className="px-4 pb-4 pt-4 sm:px-5 sm:pt-5">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
           <span className="figure grid size-11 shrink-0 place-items-center rounded-xl bg-violet-50 text-[14px] font-semibold text-violet-600">{stageLabel(stage.stage_number)}</span>
           <div className="min-w-0 flex-1">
             <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-ink-4">{eyebrow} · Stage {stageLabel(stage.stage_number)}</p>
-            <h3 className="truncate text-[17px] font-bold leading-6 tracking-[-0.01em] text-ink">{stage.full_name}</h3>
+            <h3 className="break-words text-[16px] font-bold leading-6 sm:truncate sm:text-[17px] tracking-[-0.01em] text-ink">{stage.full_name}</h3>
           </div>
           <StatusBadge size="sm" tone={stageTone(stage)} label={stageStatusLabel(stage)} className="rounded-full border-0" />
         </div>
-        <div className="mt-4 flex items-center gap-3">
+        <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1.5">
           <ProgressBar value={stage.progress_pct} label={`${stage.full_name} progress`} className="h-1.5 flex-1" />
           <span className="tabular shrink-0 text-[12px] text-ink-3"><span className="font-semibold text-ink">{stage.completed_items}/{stage.applicable_items}</span> steps · {stage.progress_pct}%</span>
         </div>

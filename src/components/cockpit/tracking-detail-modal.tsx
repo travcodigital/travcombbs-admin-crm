@@ -35,7 +35,7 @@ export function TrackingDetailModal({ shipment, open, onClose, onUpdated, livePr
 }) {
   if (!shipment) return null;
   return (
-    <Modal open={open} onClose={onClose} size="lg" className="rounded-2xl" bodyClassName="bg-canvas/60 px-5 py-4"
+    <Modal open={open} onClose={onClose} size="lg" className="rounded-2xl" bodyClassName="bg-canvas/60 px-3 py-3 sm:px-5 sm:py-4"
       title={<span className="flex min-w-0 items-center gap-2"><CourierBadge slug={shipment.courier_slug} name={shipment.courier_name} />
         <span className="text-ink-4">·</span><span className="figure truncate text-[14px] font-semibold tabular-nums">{shipment.tracking_number}</span></span>}
       description={syncDescription(shipment)}>
@@ -312,11 +312,11 @@ function ManualUpdateForm({ shipment, onSaved }: { shipment: CourierShipmentWith
         <Input id={`${id}-loc`} value={location} maxLength={200} onChange={(e) => setLocation(e.target.value)} placeholder="City / hub (optional)" />
       </Field>
       <Field label="Note" htmlFor={`${id}-note`}>
-        <Textarea id={`${id}-note`} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} className="min-h-9 h-9 py-1.5" placeholder="Source, e.g. called the branch (optional)" />
+        <Textarea id={`${id}-note`} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} className="min-h-10 h-10 py-2 sm:min-h-9 sm:h-9 sm:py-1.5" placeholder="Source, e.g. called the branch (optional)" />
       </Field>
-      <div className="flex items-center gap-2 sm:col-span-2">
+      <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
         {error ? <p className="text-[12px] text-rose-600">{error}</p> : <p className="text-[11.5px] text-ink-4">Tagged Manual — never shown as a courier scan.</p>}
-        <Button type="submit" size="sm" className="ml-auto" disabled={pending}>
+        <Button type="submit" size="sm" className="ml-auto max-sm:h-10 max-sm:w-full" disabled={pending}>
           {pending ? <LoaderCircle className="animate-spin" /> : null} Save Update
         </Button>
       </div>

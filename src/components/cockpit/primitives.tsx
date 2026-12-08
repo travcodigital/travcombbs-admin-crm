@@ -75,7 +75,7 @@ export function SettingRow({
 }) {
   return (
     <div className="@container">
-      <div className="grid gap-3 px-5 py-4 @[36rem]:grid-cols-[11.5rem_minmax(0,1fr)] @[36rem]:gap-6">
+      <div className="grid gap-3 px-4 py-4 sm:px-5 @[36rem]:grid-cols-[11.5rem_minmax(0,1fr)] @[36rem]:gap-6">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <h3 className={cn("text-[13px] font-semibold", tone === "danger" ? "text-rose-700" : "text-ink")}>{title}</h3>
@@ -111,8 +111,8 @@ export function BentoHeader({ icon, tone = "bg-blue-100 text-blue-600", title, d
   icon?: ReactNode; tone?: string; title: ReactNode; description?: ReactNode; meta?: ReactNode; action?: ReactNode; className?: string;
 }) {
   return (
-    <header className={cn("flex flex-wrap items-start gap-3 border-b border-slate-100 px-5 py-4", className)}>
-      {icon ? <span className={cn("grid size-10 shrink-0 place-items-center rounded-xl [&_svg]:size-5", tone)}>{icon}</span> : null}
+    <header className={cn("flex flex-wrap items-start gap-3 border-b border-slate-100 px-4 py-3.5 sm:px-5 sm:py-4", className)}>
+      {icon ? <span className={cn("grid size-9 shrink-0 place-items-center rounded-xl sm:size-10 [&_svg]:size-5", tone)}>{icon}</span> : null}
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-[15px] font-semibold text-ink">{title}</h2>
@@ -120,7 +120,7 @@ export function BentoHeader({ icon, tone = "bg-blue-100 text-blue-600", title, d
         </div>
         {description ? <p className="mt-0.5 text-[12.5px] text-ink-3">{description}</p> : null}
       </div>
-      {action ? <div className="flex shrink-0 items-center gap-2">{action}</div> : null}
+      {action ? <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">{action}</div> : null}
     </header>
   );
 }

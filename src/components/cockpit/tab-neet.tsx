@@ -188,7 +188,7 @@ export function NeetTab() {
         <BentoHeader icon={<GraduationCap />} tone="bg-indigo-100 text-indigo-600" title="NEET Scorecard" meta={pill}
           description={record ? (
             <span className="flex min-w-0 flex-wrap items-center gap-x-1.5">
-              <span className="max-w-[28ch] truncate font-medium text-ink-2" title={record.file_name}>{record.file_name}</span>
+              <span className="min-w-0 max-w-[28ch] truncate font-medium text-ink-2" title={record.file_name}>{record.file_name}</span>
               {record.file_size ? <span className="text-ink-4">· {formatBytes(record.file_size)}</span> : null}
               <span className="text-ink-4" title={istStamp(record.updated_at)}>
                 · updated {updater ? `by ${updater} ` : ""}{relativeTime(record.updated_at, data.generatedAt)}
@@ -206,7 +206,7 @@ export function NeetTab() {
           </> : null} />
 
         {scan ? (
-          <div className={cn("px-5", record || review ? "border-b border-slate-100 py-3" : "pt-4")}>
+          <div className={cn("px-4 sm:px-5", record || review ? "border-b border-slate-100 py-3" : "pt-4")}>
             <ScanStatus scan={scan} onRetry={() => (scan.target ? void run(scan.file, scan.target) : void run(scan.file, null))}
               onCancel={() => { if (controller.current) controller.current.abort(); else setScan(null); }} />
           </div>
@@ -223,7 +223,7 @@ export function NeetTab() {
         ) : record ? (
           <RecordTiles record={record} />
         ) : !busy ? (
-          <div className="p-5">
+          <div className="p-4 sm:p-5">
             <FilePick {...dragProps} onChange={onPick} busy={busy} label="Upload NEET scorecard (PDF / image)"
               className={cn("flex w-full flex-col items-center gap-2 rounded-xl border border-dashed px-6 py-8 text-center transition-colors duration-150",
                 dragging ? "border-blue-400 bg-blue-50/70" : "border-slate-300 bg-slate-50/50 hover:border-blue-300 hover:bg-blue-50/40")}>
@@ -297,7 +297,7 @@ function ScanStatus({ scan, onRetry, onCancel }: { scan: Scan; onRetry: () => vo
 
 function RecordTiles({ record }: { record: NeetRecord }) {
   return (
-    <dl className="grid grid-cols-2 gap-3 p-5 md:grid-cols-3 xl:grid-cols-5">
+    <dl className="grid grid-cols-1 gap-3 p-4 min-[400px]:grid-cols-2 sm:p-5 md:grid-cols-3 xl:grid-cols-5">
       {NEET_FIELDS.map((f) => {
         const value = record[f.key];
         return (
@@ -317,6 +317,9 @@ function RecordTiles({ record }: { record: NeetRecord }) {
 }
 
 /** The five inputs shared by Review & Save and Edit. `flag(key)` marks a field with the subtle Needs review hint. */
+/** Digit-only NEET fields open the numeric keypad on phones. Total Marks stays text ("540 / 720" is valid). */
+const NUMERIC_NEET_FIELDS: ReadonlySet<NeetFieldKey> = new Set<NeetFieldKey>(["candidate_number", "application_number", "all_india_rank"]);
+
 function NeetInputs({ formId, draft, onChange, flag, disabled }: {
   formId: string; draft: Draft; onChange: (key: NeetFieldKey, value: string) => void; disabled: boolean; flag: (key: NeetFieldKey) => ReactNode;
 }) {
@@ -328,6 +331,7 @@ function NeetInputs({ formId, draft, onChange, flag, disabled }: {
         return (
           <Field key={f.key} label={f.label} htmlFor={id} hint={hint}>
             <Input id={id} value={draft[f.key]} placeholder={f.placeholder} maxLength={NEET_FIELD_MAX} disabled={disabled} autoComplete="off"
+              inputMode={NUMERIC_NEET_FIELDS.has(f.key) ? "numeric" : undefined}
               list={f.key === "category" ? `${formId}-categories` : undefined}
               className={cn("tabular-nums", f.mono && "figure", hint && "border-amber-300 bg-amber-50/40")}
               onChange={(e) => onChange(f.key, e.target.value)} />
@@ -379,7 +383,7 @@ function ReviewForm({ review, studentId, replacing, onPreview, onCancel, onSaved
   });
 
   return (
-    <form onSubmit={(e) => { e.preventDefault(); save(); }} className="space-y-4 p-5" aria-label="Review NEET details">
+    <form onSubmit={(e) => { e.preventDefault(); save(); }} className="space-y-4 p-4 sm:p-5" aria-label="Review NEET details">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h3 className="text-[14px] font-semibold text-ink">Review &amp; Save</h3>
@@ -435,7 +439,7 @@ function EditForm({ record, studentId, onCancel, onSaved }: {
     onSaved(result.data, result.data.updated_at !== record.updated_at);
   });
   return (
-    <form onSubmit={(e) => { e.preventDefault(); save(); }} className="space-y-4 p-5" aria-label="Edit NEET details">
+    <form onSubmit={(e) => { e.preventDefault(); save(); }} className="space-y-4 p-4 sm:p-5" aria-label="Edit NEET details">
       <div>
         <h3 className="text-[14px] font-semibold text-ink">Edit NEET details</h3>
         <p className="text-[12.5px] text-ink-3">Correct any value against the scorecard · every change is kept in the history below.</p>
@@ -480,7 +484,7 @@ function HistoryCard({ entries, staffName, onOpen, onDownload }: {
   return (
     <BentoCard aria-label="Upload & Update History" className="overflow-hidden">
       <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-controls={listId}
-        className="flex w-full items-center gap-3 px-5 py-3.5 text-left hover:bg-slate-50/60">
+        className="flex w-full items-center gap-3 px-4 py-3.5 text-left sm:px-5 hover:bg-slate-50/60">
         <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-slate-100 text-slate-600 [&_svg]:size-4"><History /></span>
         <span className="min-w-0 flex-1">
           <span className="block text-[14px] font-semibold text-ink">Upload &amp; Update History</span>
@@ -491,7 +495,7 @@ function HistoryCard({ entries, staffName, onOpen, onDownload }: {
       </button>
       {open ? (
         entries.length ? (
-          <ol id={listId} className="border-t border-slate-100 px-5 py-2">
+          <ol id={listId} className="border-t border-slate-100 px-4 py-2 sm:px-5">
             {entries.map((e, i) => {
               const style = ACTION_ICON[e.action];
               const actor = staffName(e.actor_id) ?? "Unknown user";
@@ -531,7 +535,7 @@ function HistoryCard({ entries, staffName, onOpen, onDownload }: {
             })}
           </ol>
         ) : (
-          <p id={listId} className="border-t border-slate-100 px-5 py-4 text-[12.5px] text-ink-3">No uploads yet · the first saved scorecard appears here.</p>
+          <p id={listId} className="border-t border-slate-100 px-4 py-4 sm:px-5 text-[12.5px] text-ink-3">No uploads yet · the first saved scorecard appears here.</p>
         )
       ) : null}
     </BentoCard>
