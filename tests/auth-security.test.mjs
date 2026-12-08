@@ -1,0 +1,183 @@
+// Node unit checks for 052 Owner-based user management + auth hardening (src/lib/auth-model.ts,
+// src/lib/login-rate-limit.ts, the proxy / action / loader sources): role guards, Owner protection, anti-enumeration
+// copy, input validation, route classification, deleted-log filters, hashing hygiene and the server-only wiring.
+// Run: npm run test:unit
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import {
+  GENERIC_LOGIN_ERROR, GENERIC_RESET_MESSAGE, OWNER_EMAIL, OWNER_ONLY_PATHS, PASSWORD_MAX, authorize, canRemoveUser, createUserSchema,
+  deletedLogFiltersSchema, isApiPath, isOwnerEmail, isOwnerOnlyPath, isPublicPath, istDayBounds, lockoutMessage, matchesDeletedLogFilters,
+  newPasswordSchema, normalizeEmail, passwordSchema, safeNext, sanitizeLogSearch, signInSchema,
+} from "../src/lib/auth-model.ts";
+import { clientIpFrom, hashIdentifier, loginAttemptKeys } from "../src/lib/login-rate-limit.ts";
+
+const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
+const owner = { role: "owner", status: "active" };
+const standard = { role: "standard", status: "active" };
+const removed = { role: "standard", status: "removed" };
+
+test("role guards: active vs owner requirements", () => {
+  assert.deepEqual(authorize(owner, "owner"), { ok: true });
+  assert.deepEqual(authorize(owner, "active"), { ok: true });
+  assert.deepEqual(authorize(standard, "active"), { ok: true });
+  const s = authorize(standard, "owner");
+  assert.equal(s.ok, false); assert.equal(s.status, 403); assert.equal(s.code, "FORBIDDEN");
+  const r = authorize(removed, "active");
+  assert.equal(r.ok, false); assert.equal(r.status, 403); assert.equal(r.code, "ACCOUNT_REMOVED");
+  assert.equal(authorize({ role: "owner", status: "removed" }, "owner").code, "ACCOUNT_REMOVED");
+  const a = authorize(null, "active");
+  assert.equal(a.status, 401); assert.equal(a.code, "UNAUTHENTICATED");
+});
+
+test("Owner protection: the Owner can never be removed; email checks are case-insensitive", () => {
+  assert.equal(OWNER_EMAIL, "jadengomindes@gmail.com");
+  assert.ok(isOwnerEmail("  JadenGoMindes@Gmail.COM "));
+  assert.ok(!isOwnerEmail("jadengomindes@gmail.co"));
+  assert.ok(!isOwnerEmail(null));
+  assert.equal(canRemoveUser({ role: "owner", email: OWNER_EMAIL }).code, "OWNER_PROTECTED");
+  // Defence in depth: a row carrying the Owner address is protected even if its role were wrong.
+  assert.equal(canRemoveUser({ role: "standard", email: OWNER_EMAIL.toUpperCase() }).code, "OWNER_PROTECTED");
+  assert.equal(canRemoveUser(null).code, "NOT_FOUND");
+  assert.deepEqual(canRemoveUser({ role: "standard", email: "a@travco.in" }), { ok: true });
+});
+
+test("anti-enumeration copy never mentions whether an account exists", () => {
+  for (const msg of [GENERIC_LOGIN_ERROR, GENERIC_RESET_MESSAGE, lockoutMessage(30), lockoutMessage(900)]) {
+    assert.doesNotMatch(msg, /not found|no account|does not exist|unknown user|not registered|wrong password/i);
+  }
+  assert.equal(GENERIC_LOGIN_ERROR, "Invalid email or password.");
+  assert.match(GENERIC_RESET_MESSAGE, /^If an account exists/);
+  assert.equal(lockoutMessage(1), "Too many sign-in attempts. Try again in 1 minute.");
+  assert.equal(lockoutMessage(61), "Too many sign-in attempts. Try again in 2 minutes.");
+  assert.equal(lockoutMessage(0), "Too many sign-in attempts. Try again in 1 minute.");
+  // The sign-in action returns only these constants for auth failures (no Supabase error text reaches the UI).
+  const action = read("src/app/actions/auth.ts");
+  assert.doesNotMatch(action, /error:\s*error\.message/);
+  assert.match(action, /GENERIC_LOGIN_ERROR/);
+  assert.match(action, /return \{ done: true, message: GENERIC_RESET_MESSAGE \}/);
+});
+
+test("input validation: passwords, emails, create-user payloads", () => {
+  assert.ok(passwordSchema.safeParse("abcdefg1").success);
+  assert.ok(!passwordSchema.safeParse("abc1").success, "too short");
+  assert.ok(!passwordSchema.safeParse("abcdefgh").success, "needs a number");
+  assert.ok(!passwordSchema.safeParse("12345678").success, "needs a letter");
+  assert.ok(!passwordSchema.safeParse(" abcdefg1").success, "no edge spaces");
+  assert.ok(!passwordSchema.safeParse("a1".repeat(PASSWORD_MAX)).success, "bcrypt 72-byte limit");
+  assert.ok(!passwordSchema.safeParse("é1".repeat(30)).success, "multi-byte strings are measured in bytes");
+
+  const ok = createUserSchema.safeParse({ fullName: " Riya Patel ", email: " Riya@Travco.IN ", password: "Secure123", role: "owner" });
+  assert.ok(ok.success);
+  assert.deepEqual(ok.data, { fullName: "Riya Patel", email: "riya@travco.in", password: "Secure123" }, "role is stripped; server assigns standard");
+  const ownerAddr = createUserSchema.safeParse({ fullName: "Copy Cat", email: "JADENGOMINDES@gmail.com", password: "Secure123" });
+  assert.ok(!ownerAddr.success);
+  assert.deepEqual(ownerAddr.error.issues[0].path, ["email"]);
+  assert.ok(!createUserSchema.safeParse({ fullName: "R", email: "riya@travco.in", password: "Secure123" }).success);
+  assert.ok(!createUserSchema.safeParse({ fullName: "Riya", email: "not-an-email", password: "Secure123" }).success);
+
+  assert.ok(signInSchema.safeParse({ email: "A@B.co", password: "x" }).success);
+  assert.ok(!signInSchema.safeParse({ email: "A@B.co", password: "" }).success);
+  const mismatch = newPasswordSchema.safeParse({ password: "Secure123", confirm: "Secure124" });
+  assert.ok(!mismatch.success); assert.deepEqual(mismatch.error.issues[0].path, ["confirm"]);
+  assert.equal(normalizeEmail("  X@Y.Z "), "x@y.z");
+});
+
+test("route classification: public, Owner-only and API paths", () => {
+  for (const p of ["/login", "/forgot-password", "/reset-password", "/auth/confirm", "/auth/signout", "/api/webhooks/courier", "/api/cron/timeline-sweep"]) {
+    assert.ok(isPublicPath(p), p);
+  }
+  for (const p of ["/", "/students", "/settings", "/api/dms/files", "/loginx", "/authority", "/api/cronjob"]) assert.ok(!isPublicPath(p), p);
+  for (const p of ["/settings/users", "/settings/users/new", "/settings/deleted-students", "/deleted-students", "/api/admin/users"]) assert.ok(isOwnerOnlyPath(p), p);
+  for (const p of ["/settings", "/settings/fees", "/students", "/settings/usersx", "/api/dms/files"]) assert.ok(!isOwnerOnlyPath(p), p);
+  assert.ok(isApiPath("/api/ocr/extract") && !isApiPath("/apix") && !isApiPath("/"));
+  assert.ok(OWNER_ONLY_PATHS.every((p) => !isPublicPath(p)));
+});
+
+test("safeNext blocks open redirects", () => {
+  assert.equal(safeNext("/students?x=1"), "/students?x=1");
+  for (const bad of ["https://evil.test", "//evil.test", "/\\evil.test", "evil", "", null, undefined, "/a\r\nSet-Cookie: x"]) assert.equal(safeNext(bad), "/");
+});
+
+test("deleted-log filters: IST day bounds, search sanitising, matching", () => {
+  assert.deepEqual(istDayBounds("2026-12-01", "2026-12-01"), { gte: "2026-11-30T18:30:00.000Z", lt: "2026-12-01T18:30:00.000Z" });
+  assert.deepEqual(istDayBounds("2026-12-05", "2026-12-01"), istDayBounds("2026-12-01", "2026-12-05"), "swapped bounds are ordered");
+  assert.deepEqual(istDayBounds(undefined, undefined), {});
+  assert.deepEqual(istDayBounds("2026-12-01"), { gte: "2026-11-30T18:30:00.000Z" });
+  assert.equal(sanitizeLogSearch(" TRV-2026-0001 "), "TRV-2026-0001");
+  assert.equal(sanitizeLogSearch("a,b)or(id.eq.1*%"), "a b or id.eq.1");
+  assert.equal(sanitizeLogSearch(" ,() "), null);
+  assert.ok(!deletedLogFiltersSchema.safeParse({ from: "01/12/2026" }).success);
+  assert.ok(!deletedLogFiltersSchema.safeParse({ deletedBy: "someone" }).success);
+
+  const row = { student_name: "Aarav Sharma", trv_id: "TRV-2026-0042", deleted_by_user_id: "11111111-1111-4111-8111-111111111111",
+    deleted_at: "2026-12-01T18:29:59.000Z" }; // 01/12/2026 23:59:59 IST
+  assert.ok(matchesDeletedLogFilters(row, {}));
+  assert.ok(matchesDeletedLogFilters(row, { q: "aarav" }));
+  assert.ok(matchesDeletedLogFilters(row, { q: "0042" }));
+  assert.ok(!matchesDeletedLogFilters(row, { q: "priya" }));
+  assert.ok(matchesDeletedLogFilters(row, { deletedBy: row.deleted_by_user_id }));
+  assert.ok(!matchesDeletedLogFilters(row, { deletedBy: "22222222-2222-4222-8222-222222222222" }));
+  assert.ok(matchesDeletedLogFilters(row, { from: "2026-12-01", to: "2026-12-01" }), "last second of the IST day is inside");
+  assert.ok(!matchesDeletedLogFilters(row, { from: "2026-12-02" }));
+  assert.ok(!matchesDeletedLogFilters({ ...row, deleted_at: "2026-12-01T18:30:00.000Z" }, { to: "2026-12-01" }), "IST midnight starts the next day");
+});
+
+test("login rate limiting: only SHA-256 hashes, normalised email, trusted IP header", () => {
+  const keys = loginAttemptKeys(" Victim@Travco.IN ", "203.0.113.9");
+  assert.match(keys.p_email_hash, /^[0-9a-f]{64}$/);
+  assert.match(keys.p_ip_hash, /^[0-9a-f]{64}$/);
+  assert.equal(keys.p_email_hash, loginAttemptKeys("victim@travco.in", "1.1.1.1").p_email_hash, "email is normalised");
+  assert.notEqual(hashIdentifier("email", "x"), hashIdentifier("ip", "x"), "kinds are domain-separated");
+  assert.ok(!JSON.stringify(keys).includes("victim") && !JSON.stringify(keys).includes("203.0.113.9"));
+  const h = (o) => ({ get: (n) => o[n] ?? null });
+  assert.equal(clientIpFrom(h({ "x-real-ip": "203.0.113.9", "x-forwarded-for": "10.0.0.1" })), "203.0.113.9");
+  assert.equal(clientIpFrom(h({ "x-forwarded-for": " 198.51.100.7 , 10.0.0.1" })), "198.51.100.7");
+  assert.equal(clientIpFrom(h({})), "unknown");
+});
+
+test("wiring: server-only modules, Owner checks before the service-role client, no client-trusted identity", () => {
+  for (const f of ["src/lib/auth.ts", "src/lib/login-rate-limit.ts", "src/lib/deleted-students.ts", "src/lib/supabase/admin.ts"]) {
+    assert.match(read(f), /^import "server-only";/m, f);
+  }
+  const users = read("src/app/actions/users.ts");
+  assert.match(users, /^"use server";/);
+  for (const fn of ["createUserAction", "removeUserAction", "listUsersAction"]) {
+    const body = users.slice(users.indexOf(`export async function ${fn}`));
+    const guard = body.indexOf("ownerGuard()");
+    const admin = body.indexOf("createAdminClient()");
+    assert.ok(guard > 0 && (admin < 0 || guard < admin), `${fn}: requireOwner before the service-role client`);
+  }
+  assert.doesNotMatch(users, /role:\s*input|input\.role|crm_role/, "the client never chooses a role");
+  assert.match(users, /ban_duration: BAN_FOREVER/);
+  assert.match(users, /BAN_FOREVER = "876000h"/);
+  assert.doesNotMatch(users, /auth\.admin\.signOut\(/, "admin.signOut needs the user's JWT, not an id");
+  assert.match(read("src/lib/deleted-students.ts"), /await requireOwner\(\);/);
+  const auth = read("src/lib/auth.ts");
+  assert.match(auth, /auth\.getUser\(\)/);
+  assert.doesNotMatch(auth, /\.auth\.getSession\(/);
+  const proxy = read("src/lib/supabase/proxy.ts");
+  assert.match(proxy, /get_my_crm_status/);
+  assert.match(proxy, /json\(401, "UNAUTHENTICATED"/);
+  assert.match(proxy, /json\(403, "FORBIDDEN"/);
+  const cookies = read("src/lib/supabase/cookies.ts");
+  assert.match(cookies, /sameSite: "lax"/);
+  assert.match(cookies, /secure: process\.env\.NODE_ENV === "production"/);
+  // No public sign-up anywhere in the app.
+  const walk = (d) => fs.readdirSync(new URL(`../${d}`, import.meta.url), { withFileTypes: true })
+    .flatMap((e) => e.isDirectory() ? walk(`${d}/${e.name}`) : /\.(ts|tsx)$/.test(e.name) ? [`${d}/${e.name}`] : []);
+  for (const f of walk("src")) assert.doesNotMatch(read(f), /auth\.signUp\(|inviteUserByEmail\(/, f);
+  // The deletion log is written only by the database: no app code inserts into it.
+  for (const f of walk("src")) assert.doesNotMatch(read(f), /from\("deleted_students_log"\)\.(insert|update|delete|upsert)/, f);
+});
+
+test("migration 052 pins the Owner and keeps the deletion log server-side", () => {
+  const sql = read("supabase/migrations/052_owner_user_management_and_deletion_log.sql");
+  assert.match(sql, /select 'jadengomindes@gmail\.com'::text/);
+  assert.match(sql, /create unique index if not exists profiles_single_owner_key on public\.profiles \(\(crm_role\)\) where crm_role = 'owner'/);
+  assert.match(sql, /before insert or update or delete on public\.profiles/);
+  assert.match(sql, /create policy deleted_students_log_select_owner on public\.deleted_students_log for select to authenticated\s+using \(\(select public\.fn_is_crm_owner\(\)\)\)/);
+  assert.doesNotMatch(sql, /policy \w+ on public\.deleted_students_log for (insert|update|delete|all)/);
+  assert.match(sql, /create or replace function public\.delete_student_permanently\(p_student_id uuid\)/);
+  assert.match(sql, /grant execute on function public\.fn_check_and_record_login_attempt\(text, text, text\) to service_role;/);
+});

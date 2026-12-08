@@ -23,7 +23,7 @@ import { z } from "zod";
 import type { PostgrestError } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import type { AppRole, Database, Json, StudentGeneratedAffidavitRow, StudentNameDiversionProfileRow } from "@/types/database";
+import type { AppRole, CrmMyStatus, Database, Json, StudentGeneratedAffidavitRow, StudentNameDiversionProfileRow } from "@/types/database";
 import { PAYMENT_CATEGORY_KEYS, PAYMENT_GROUP_KEYS } from "@/lib/dms";
 import { MAX_SEGMENTS, VISA_ENTRIES, type TravelDocRecord, type TravelDocType } from "@/lib/travel-docs";
 import { MAX_LEGS, type FlightItinerary } from "@/lib/departures-model";
@@ -239,7 +239,7 @@ export const requestDocumentInput = z.object({
 // Internals
 // ---------------------------------------------------------------------------
 type ServerClient = Awaited<ReturnType<typeof createClient>>;
-type Actor = { id: string; role: AppRole | null };
+type Actor = { id: string; role: AppRole | null; active: boolean };
 
 function validationFailure(error: z.ZodError): EngineResult<never> {
   const fieldErrors: Record<string, string[]> = {};
@@ -264,13 +264,11 @@ async function resolveActor(supabase: ServerClient): Promise<Actor | null> {
   const { data } = await supabase.auth.getClaims();
   const userId = data?.claims?.sub;
   if (!userId) return null;
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", userId)
-    .maybeSingle();
-  // 026: authentication is the only requirement; the role is recorded for audit only.
-  return { id: userId, role: profile?.role ?? null };
+  // 052: an active CRM user is required (removed users are refused here and again by the database).
+  // No RBAC between active users (026); the legacy role is recorded for audit only.
+  const { data: status } = await supabase.rpc("get_my_crm_status");
+  const me = status as CrmMyStatus | null;
+  return { id: userId, role: me?.legacy_role ?? null, active: me?.id === userId && me.status === "active" };
 }
 
 /** Best-effort audit of a blocked attempt. Never throws, never blocks the response. */
@@ -317,6 +315,7 @@ async function run<TInput, TOut>(opts: {
   const ctx = { entityType: opts.entityType, ...opts.entity(parsed.data) };
 
   if (!actor) return fail("UNAUTHENTICATED", "Your session has expired. Please sign in again.");
+  if (!actor.active) return fail("ACCOUNT_REMOVED", "Your CRM access has been removed.");
 
   const { data, error } = await opts.execute(supabase, parsed.data);
   if (error) {
@@ -1610,3 +1609,41 @@ export async function runTimelineOverdueSweep(): Promise<EngineResult<TimelineSw
 export type TimelineSweepResult = {
   today: string; overdue_marked: number; reminders_created: number; reminders_updated: number; snapshots_refreshed: number;
 };
+
+// ---------------------------------------------------------------------------
+// 052: Owner-only user management (crm_* RPCs re-check fn_is_crm_owner; the caller also ran requireOwner()).
+// Supabase Auth account creation / banning happens in app/actions/users.ts (admin API, unavoidable there);
+// every CRM-side change goes through these user-scoped RPCs so auth.uid() attribution stays intact.
+// ---------------------------------------------------------------------------
+const crmUserSummarySchema = z.object({
+  id: z.uuid(), full_name: z.string().nullable(), email: z.string(), role: z.enum(["owner", "standard"]),
+  status: z.enum(["active", "removed"]), created_at: z.string(), created_by: z.string().nullable().optional(),
+  removed_at: z.string().nullable().optional(), removed_by: z.string().nullable().optional(),
+});
+export type CrmUserListItem = z.infer<typeof crmUserSummarySchema>;
+
+export async function listCrmUsers() {
+  return run({
+    operation: "crm_list_users", schema: z.object({}), input: {}, entityType: "user", entity: () => ({}),
+    execute: (sb) => sb.rpc("crm_list_users"),
+    parse: (d) => z.array(crmUserSummarySchema).parse(d),
+  });
+}
+
+const registerUserInput = z.object({ userId: z.uuid(), fullName: z.string().trim().min(2).max(120) });
+export async function registerCrmUser(input: z.input<typeof registerUserInput>) {
+  return run({
+    operation: "crm_register_user", schema: registerUserInput, input, entityType: "user", entity: (i) => ({ entityId: i.userId }),
+    execute: (sb, i) => sb.rpc("crm_register_user", { p_user_id: i.userId, p_full_name: i.fullName }),
+    parse: (d) => crmUserSummarySchema.extend({ reactivated: z.boolean() }).parse(d),
+  });
+}
+
+const removeUserInput = z.object({ userId: z.uuid() });
+export async function removeCrmUser(input: z.input<typeof removeUserInput>) {
+  return run({
+    operation: "crm_remove_user", schema: removeUserInput, input, entityType: "user", entity: (i) => ({ entityId: i.userId }),
+    execute: (sb, i) => sb.rpc("crm_remove_user", { p_user_id: i.userId }),
+    parse: (d) => z.object({ id: z.uuid(), status: z.enum(["active", "removed"]), removed_at: z.string().nullable(), already_removed: z.boolean() }).parse(d),
+  });
+}

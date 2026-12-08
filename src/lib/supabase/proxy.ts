@@ -1,23 +1,29 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
-import type { Database } from "@/types/database";
+import type { CrmMyStatus, Database } from "@/types/database";
 import { getSupabasePublicEnv, hasSupabaseEnv } from "@/lib/env";
-
-// /api/webhooks: provider push endpoints with no user session — each route verifies the provider's signature itself.
-// /api/cron: scheduled system jobs with no user session — each route checks `Authorization: Bearer <CRON_SECRET>` itself.
-const PUBLIC_PATHS = ["/login", "/api/webhooks", "/api/cron"];
+import { isApiPath, isOwnerOnlyPath, isPublicPath } from "@/lib/auth-model";
+import { authCookieOptions } from "@/lib/supabase/cookies";
 
 /**
- * Refreshes the Supabase session cookie on every request and enforces
- * "no session -> /login". Runs in src/proxy.ts (Next 16 replacement for middleware).
+ * Runs in src/proxy.ts (Next 16 replacement for middleware) on every request:
+ *  1. refreshes the Supabase session cookie;
+ *  2. no session → /login for pages, 401 JSON for /api (public: /login, /forgot-password, /reset-password, /auth/*,
+ *     /api/webhooks — provider signature — and /api/cron — CRON_SECRET; see auth-model PUBLIC_PATHS);
+ *  3. for /api and Owner-only paths, reads the caller's CRM status from the database (052): removed → 403 JSON or
+ *     signed out; Standard User on an Owner-only path → 403 JSON or back to the Command Center.
+ * Pages are checked again by requireActiveUser()/requireOwner(), and the database refuses removed users and
+ * non-owners on its own (RLS + RPC checks) — this layer is a fast first gate, never the only one.
  */
 export async function updateSession(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  const isPublic = PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+  const isPublic = isPublicPath(pathname);
+  const isApi = isApiPath(pathname);
 
   if (!hasSupabaseEnv()) {
     // Misconfigured deployment: fail closed (only /login renders, showing the config error).
     if (isPublic) return NextResponse.next({ request });
+    if (isApi) return json(503, "NOT_CONFIGURED", "Authentication is not configured.");
     return NextResponse.redirect(new URL("/login", request.url));
   }
 
@@ -25,6 +31,7 @@ export async function updateSession(request: NextRequest) {
   const { url, key } = getSupabasePublicEnv();
 
   const supabase = createServerClient<Database>(url, key, {
+    cookieOptions: authCookieOptions(),
     cookies: {
       getAll() {
         return request.cookies.getAll();
@@ -44,20 +51,40 @@ export async function updateSession(request: NextRequest) {
   const { data } = await supabase.auth.getClaims();
   const isAuthed = Boolean(data?.claims?.sub);
 
-  const redirectWithCookies = (to: URL) => {
-    const res = NextResponse.redirect(to);
+  const withCookies = (res: NextResponse) => {
     response.cookies.getAll().forEach((c) => res.cookies.set(c));
     return res;
   };
+  const redirectWithCookies = (to: URL) => withCookies(NextResponse.redirect(to));
 
   if (!isAuthed && !isPublic) {
+    if (isApi) return withCookies(json(401, "UNAUTHENTICATED", "Sign in to continue."));
     const to = new URL("/login", request.url);
     if (pathname !== "/") to.searchParams.set("next", pathname + request.nextUrl.search);
     return redirectWithCookies(to);
   }
-  // Signed-in users skip /login, unless sent there with an error (e.g. inactive profile).
+
+  const ownerOnly = isOwnerOnlyPath(pathname);
+  if (isAuthed && !isPublic && (isApi || ownerOnly)) {
+    const { data: status } = await supabase.rpc("get_my_crm_status");
+    const me = status as CrmMyStatus | null;
+    if (!me || me.status !== "active") {
+      if (isApi) return withCookies(json(403, "ACCOUNT_REMOVED", "Your CRM access has been removed."));
+      return redirectWithCookies(new URL("/auth/signout?reason=removed", request.url));
+    }
+    if (ownerOnly && me.role !== "owner") {
+      if (isApi) return withCookies(json(403, "FORBIDDEN", "Only the Owner can do this."));
+      return redirectWithCookies(new URL("/", request.url));
+    }
+  }
+
+  // Signed-in users skip /login, unless sent there with an error (e.g. removed account).
   if (isAuthed && pathname === "/login" && !request.nextUrl.searchParams.has("error")) {
     return redirectWithCookies(new URL("/", request.url));
   }
   return response;
+}
+
+function json(status: number, code: string, message: string) {
+  return NextResponse.json({ ok: false, error: { code, message } }, { status, headers: { "Cache-Control": "no-store" } });
 }

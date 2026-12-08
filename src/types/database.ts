@@ -50,15 +50,53 @@ export type EqeStatus = "not_started" | "in_progress" | "completed" | "not_appli
 // ---------------------------------------------------------------------------
 // Row shapes
 // ---------------------------------------------------------------------------
+/** 052: CRM access model — exactly one permanent Owner; everyone else Standard. */
+export type CrmRole = "owner" | "standard";
+export type CrmUserStatus = "active" | "removed";
+
 export type ProfileRow = {
   id: string;
   email: string;
   full_name: string | null;
+  /** Legacy department role (activity `actor_role` only; no access meaning since 026). */
   role: AppRole;
+  /** Kept in step with `status` by the 052 guard trigger. */
   is_active: boolean;
   phone: string | null;
   avatar_url: string | null;
+  /** 052 (written only by DB triggers / Owner RPCs). */
+  crm_role: CrmRole;
+  status: CrmUserStatus;
+  created_by: string | null;
+  removed_at: string | null;
+  removed_by: string | null;
 } & Timestamps;
+
+/** 052: immutable snapshot written only by delete_student_permanently; SELECT = Owner only. */
+export type DeletedStudentLogRow = {
+  id: string;
+  student_id_snapshot: string;
+  student_name: string;
+  trv_id: string | null;
+  country_name: string | null;
+  country_code: string | null;
+  university_name: string | null;
+  university_code: string | null;
+  deleted_by_user_id: string | null;
+  deleted_by_name: string;
+  deleted_by_email: string;
+  deleted_at: string;
+};
+
+/** 052 RPC shapes. */
+export type CrmUserSummary = {
+  id: string; full_name: string | null; email: string; role: CrmRole; status: CrmUserStatus;
+  created_at: string; created_by: string | null; removed_at: string | null; removed_by: string | null;
+};
+export type CrmMyStatus = {
+  id: string; email: string; full_name: string | null; role: CrmRole; status: CrmUserStatus; legacy_role: AppRole; created_at: string;
+};
+export type LoginAttemptState = { allowed: boolean; failures: number; retry_after_seconds: number };
 
 export type CountryRow = { id: string; code: string; name: string; is_active: boolean; /** 031: checklist layout for this country's students. */ dms_layout: import("@/lib/dms").DmsLayout } & Timestamps;
 
@@ -581,7 +619,9 @@ export type Database = {
       student_fee_override_audit: Table<import("@/lib/dms").FeeRevision,never,never>;
       payment_audit_logs: Table<{ id: number; payment_id: string; student_id: string | null; action: "create" | "confirm" | "reject" | "edit" | "delete";
         actor_id: string | null; actor_role: AppRole | null; reason: string | null; before: Json | null; after: Json | null; created_at: string },never,never>;
-      profiles: Table<ProfileRow, Optional<ProfileRow, "full_name" | "role" | "is_active" | "phone" | "avatar_url" | "created_at" | "updated_at">, Partial<Pick<ProfileRow, "full_name" | "phone" | "avatar_url">>>;
+      profiles: Table<ProfileRow, Optional<ProfileRow, "full_name" | "role" | "is_active" | "phone" | "avatar_url" | "created_at" | "updated_at" | "crm_role" | "status" | "created_by" | "removed_at" | "removed_by">, Partial<Pick<ProfileRow, "full_name" | "phone" | "avatar_url">>>;
+      // 052: Owner-only SELECT; never written by clients.
+      deleted_students_log: Table<DeletedStudentLogRow, never, never>;
       countries: Table<CountryRow, TemplateInsert<CountryRow, "code" | "name">>;
       workflow_templates: Table<WorkflowTemplateRow, TemplateInsert<WorkflowTemplateRow, "country_id" | "code" | "name">>;
       workflow_stage_templates: Table<WorkflowStageTemplateRow, TemplateInsert<WorkflowStageTemplateRow, "workflow_template_id" | "stage_number" | "code" | "name">>;
@@ -702,6 +742,14 @@ export type Database = {
       delete_student_payment: { Args: { p_payment:string; p_reason:string }; Returns:undefined };
       /** 025: super admin only. Returns the student's storage objects as 'bucket/path' for post-commit purge. */
       delete_student_permanently: { Args: { p_student_id:string }; Returns:string[] };
+      // 052: Owner-based user management + login rate limiting.
+      fn_is_active_crm_user: { Args: Record<PropertyKey, never>; Returns: boolean };
+      fn_is_crm_owner: { Args: Record<PropertyKey, never>; Returns: boolean };
+      get_my_crm_status: { Args: Record<PropertyKey, never>; Returns: CrmMyStatus | null };
+      crm_list_users: { Args: Record<PropertyKey, never>; Returns: CrmUserSummary[] };
+      crm_register_user: { Args: { p_user_id: string; p_full_name: string }; Returns: CrmUserSummary & { reactivated: boolean } };
+      crm_remove_user: { Args: { p_user_id: string }; Returns: { id: string; status: CrmUserStatus; removed_at: string; already_removed: boolean } };
+      fn_check_and_record_login_attempt: { Args: { p_email_hash: string; p_ip_hash: string; p_outcome: "check" | "failure" | "success" }; Returns: LoginAttemptState };
       /** 033: returns the saved record (FlightTicket | VisaRecord) as JSON. 034: flight p_fields may carry `segments` (FlightSegment[]). */
       register_travel_document: { Args: { p_student:string; p_doc_type:import("@/lib/travel-docs").TravelDocType; p_path:string; p_name:string; p_mime:string }; Returns:Json };
       save_travel_document_ocr: { Args: { p_doc_type:import("@/lib/travel-docs").TravelDocType; p_record:string; p_status:"extracted"|"failed"|"manual"; p_fields:Json; p_raw?:Json|null; p_error?:string|null }; Returns:Json };

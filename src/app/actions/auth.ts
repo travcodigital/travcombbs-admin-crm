@@ -1,54 +1,121 @@
 "use server";
 
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { clientIpFrom, loginAttempt } from "@/lib/login-rate-limit";
+import {
+  GENERIC_LOGIN_ERROR, GENERIC_RESET_MESSAGE, lockoutMessage, newPasswordSchema, resetRequestSchema, safeNext, signInSchema,
+} from "@/lib/auth-model";
+import type { CrmMyStatus } from "@/types/database";
 
 export type SignInState = { error?: string; email?: string };
+export type ResetRequestState = { done?: boolean; message?: string; error?: string; email?: string };
+export type NewPasswordState = { error?: string; fieldErrors?: Record<string, string> };
 
-const signInSchema = z.object({
-  email: z.email("Enter a valid work email.").trim().toLowerCase(),
-  password: z.string().min(1, "Enter your password."),
-  next: z.string().optional(),
-});
-
-/** Only allow same-origin relative redirects (no open redirects). */
-function safeNext(next: string | undefined) {
-  if (!next || !next.startsWith("/") || next.startsWith("//") || next.startsWith("/\\")) return "/";
-  return next;
-}
-
+/**
+ * 052 sign-in: DB rate limit (email + IP, hashed) → Supabase Auth (bcrypt; the password is never stored, logged or
+ * echoed) → CRM status check (a removed account is signed out again at once). Every failure returns the same
+ * generic message so the form never reveals whether an account exists.
+ */
 export async function signIn(_prev: SignInState, formData: FormData): Promise<SignInState> {
   const parsed = signInSchema.safeParse({
     email: formData.get("email"),
     password: formData.get("password"),
     next: formData.get("next") ?? undefined,
   });
-  const email = String(formData.get("email") ?? "");
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid input.", email };
+  const email = String(formData.get("email") ?? "").slice(0, 254);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? GENERIC_LOGIN_ERROR, email };
+
+  const ip = clientIpFrom(await headers());
+  const gate = await loginAttempt(parsed.data.email, ip, "check");
+  if (!gate.allowed) return { error: lockoutMessage(gate.retry_after_seconds), email };
 
   const supabase = await createClient();
-  const { error } = await supabase.auth.signInWithPassword({
+  const { data: auth, error } = await supabase.auth.signInWithPassword({
     email: parsed.data.email,
     password: parsed.data.password,
   });
-  if (error) {
-    if (process.env.NODE_ENV === "development") {
-      // Terminal only — the UI keeps the uniform message below. Logged as a single
-      // string so Next's dev log forwarder doesn't collapse it to "{}".
-      console.error(
-        `[auth] signInWithPassword failed: code=${error.code ?? "n/a"} status=${error.status ?? "n/a"} ` +
-          `name=${error.name} message="${error.message}" email=${parsed.data.email}`,
-      );
-    }
-    // Uniform message: never reveal whether the account exists.
-    return { error: "Invalid email or password.", email };
+
+  let active = false;
+  if (!error && auth.user) {
+    const { data } = await supabase.rpc("get_my_crm_status");
+    const status = data as CrmMyStatus | null;
+    active = status?.id === auth.user.id && status.status === "active";
+    if (!active) await supabase.auth.signOut({ scope: "local" });
   }
+
+  if (!active) {
+    if (error && process.env.NODE_ENV === "development") {
+      // Terminal only (never the email or password); the UI keeps the uniform message below.
+      console.error(`[auth] signInWithPassword failed: code=${error.code ?? "n/a"} status=${error.status ?? "n/a"}`);
+    }
+    const after = await loginAttempt(parsed.data.email, ip, "failure");
+    return { error: after.allowed ? GENERIC_LOGIN_ERROR : lockoutMessage(after.retry_after_seconds), email };
+  }
+
+  await loginAttempt(parsed.data.email, ip, "success");
   redirect(safeNext(parsed.data.next));
 }
 
+/** Ends this device's session (revoked at Supabase Auth) and clears the auth cookies. */
 export async function signOut() {
   const supabase = await createClient();
-  await supabase.auth.signOut();
+  await supabase.auth.signOut({ scope: "local" });
   redirect("/login");
+}
+
+/** Always the same answer, whether or not the email has an account. */
+export async function requestPasswordReset(_prev: ResetRequestState, formData: FormData): Promise<ResetRequestState> {
+  const parsed = resetRequestSchema.safeParse({ email: formData.get("email") });
+  const email = String(formData.get("email") ?? "").slice(0, 254);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Enter a valid email address.", email };
+
+  const h = await headers();
+  const origin = process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, "") || h.get("origin") || "";
+  try {
+    const supabase = await createClient();
+    const { error } = await supabase.auth.resetPasswordForEmail(parsed.data.email, {
+      redirectTo: `${origin}/auth/confirm?next=/reset-password`,
+    });
+    if (error && process.env.NODE_ENV === "development") {
+      console.error(`[auth] resetPasswordForEmail failed: code=${error.code ?? "n/a"} status=${error.status ?? "n/a"}`);
+    }
+  } catch {
+    // Swallowed on purpose: the response must not differ.
+  }
+  return { done: true, message: GENERIC_RESET_MESSAGE };
+}
+
+/**
+ * Sets a new password from a recovery session, then signs out EVERY session of the account (global), so any
+ * session that existed before the reset is invalidated. Removed users cannot reset.
+ */
+export async function updatePassword(_prev: NewPasswordState, formData: FormData): Promise<NewPasswordState> {
+  const parsed = newPasswordSchema.safeParse({ password: formData.get("password"), confirm: formData.get("confirm") });
+  if (!parsed.success) {
+    const fieldErrors: Record<string, string> = {};
+    for (const issue of parsed.error.issues) fieldErrors[String(issue.path[0] ?? "password")] ??= issue.message;
+    return { error: parsed.error.issues[0]?.message, fieldErrors };
+  }
+
+  const supabase = await createClient();
+  const { data: auth } = await supabase.auth.getUser();
+  if (!auth.user) return { error: "This reset link has expired. Request a new one." };
+
+  const { data } = await supabase.rpc("get_my_crm_status");
+  const status = data as CrmMyStatus | null;
+  if (status?.id !== auth.user.id || status.status !== "active") {
+    await supabase.auth.signOut({ scope: "local" });
+    return { error: "This reset link has expired. Request a new one." };
+  }
+
+  const { error } = await supabase.auth.updateUser({ password: parsed.data.password });
+  if (error) {
+    if (error.code === "same_password") return { fieldErrors: { password: "Choose a password you have not used before." }, error: "Choose a password you have not used before." };
+    if (error.code === "weak_password") return { fieldErrors: { password: "That password is too weak. Try a longer one." }, error: "That password is too weak." };
+    return { error: "Could not update the password. Request a new reset link and try again." };
+  }
+  await supabase.auth.signOut({ scope: "global" });
+  redirect("/login?reset=1");
 }

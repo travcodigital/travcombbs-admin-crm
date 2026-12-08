@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
 import type { Database } from "@/types/database";
 import { getSupabasePublicEnv } from "@/lib/env";
+import { authCookieOptions } from "@/lib/supabase/cookies";
 
 /**
  * Per-request server client bound to the signed-in user's session cookie.
@@ -15,6 +16,7 @@ export async function createClient() {
   const { url, key } = getSupabasePublicEnv();
 
   return createServerClient<Database>(url, key, {
+    cookieOptions: authCookieOptions(),
     cookies: {
       getAll() {
         return cookieStore.getAll();

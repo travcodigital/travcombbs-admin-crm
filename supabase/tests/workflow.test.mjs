@@ -4420,3 +4420,172 @@ ok('051: marksheet activity holds field names only — zero names', logs.length>
 for (const id of [pre, preRu, g]) await as('exec','select delete_student_permanently($1)',[id]);
 ok('051: permanent deletion cascades the marksheet extractions', (await db.query('select count(*)::int n from student_parent_doc_extractions where student_id=any($1)',[[pre, preRu, g]])).rows[0].n===0);
 }
+
+// ---------------------------------------------------------------- 052 Owner-based user management · Deleted Students Log · login rate limiting
+{
+const sql052 = readSql(laterMigrations.find(name => name.startsWith('052')));
+const OWNER_EMAIL = 'jadengomindes@gmail.com';
+Object.assign(U, { owner:'00000000-0000-0000-0000-000000000521', std:'00000000-0000-0000-0000-000000000522',
+  std2:'00000000-0000-0000-0000-000000000523', orphan:'00000000-0000-0000-0000-000000000524' });
+// The Owner already exists in auth.users (mixed case) BEFORE 052; one auth user has lost its profile row.
+await db.query("insert into auth.users(id,email,raw_user_meta_data) values($1,'JadenGoMindes@Gmail.com',$2)",[U.owner,{ full_name:'Jaden Owner' }]);
+await db.query("insert into auth.users(id,email,raw_user_meta_data) values($1,'std@travco.test',$2)",[U.std,{ full_name:'Sana Standard' }]);
+await db.query("insert into auth.users(id,email,raw_user_meta_data) values($1,'orphan@travco.test',$2)",[U.orphan,{ full_name:'Orphan User' }]);
+await db.query('delete from profiles where id=$1',[U.orphan]);
+await db.query("update profiles set is_active=false where id=$1",[U.exec2]);
+const profilesBefore = (await db.query('select count(*)::int n from profiles')).rows[0].n;
+
+await db.exec(sql052);
+console.log('applied 052');
+const state052 = async () => JSON.stringify({
+  p:(await db.query('select id,email,full_name,crm_role,status,is_active,removed_at from profiles order by id')).rows,
+  f:(await db.query(`select p.proname, md5(pg_get_functiondef(p.oid)) h from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+     where n.nspname='public' and p.proname in ('is_staff','fn_is_active_crm_user','fn_is_crm_owner','delete_student_permanently','fn_profiles_guard','fn_check_and_record_login_attempt') order by 1`)).rows });
+const s052 = await state052();
+await db.exec(sql052);
+ok('052 is idempotent on re-run', s052 === await state052());
+
+const prof = async id => (await db.query('select * from profiles where id=$1',[id])).rows[0];
+ok('052: backfill gives a missing auth user a profile', (await db.query('select count(*)::int n from profiles')).rows[0].n === profilesBefore + 1
+  && (await prof(U.orphan))?.crm_role === 'standard');
+const owners = (await db.query("select id, email from profiles where crm_role='owner'")).rows;
+ok('052: exactly one Owner — the pinned address (case-insensitive)', owners.length===1 && owners[0].id===U.owner && owners[0].email.toLowerCase()===OWNER_EMAIL);
+ok('052: every other existing user is standard / active', (await db.query("select count(*)::int n from profiles where id<>$1 and (crm_role<>'standard' or status<>'active' or not is_active)",[U.owner])).rows[0].n===0);
+
+// ---- Owner guarantees hold even for the database superuser running normal statements.
+const superErr = async (label, sql, params=[], hint='OWNER_PROTECTED') => {
+  try { await db.query(sql, params); ok(label+' (no error)', false); }
+  catch (e) { const good = e.hint===hint || (e.message||'').includes(hint); console.log(good?'ok  ':'FAIL', label, '->', e.hint??'', e.message); if (!good) process.exitCode = 1; } };
+await superErr('052: a Standard User cannot be promoted to Owner', "update profiles set crm_role='owner' where id=$1",[U.std]);
+await db.query("insert into auth.users(id,email) values($1,'std2@travco.test')",[U.std2]);
+ok('052: an account created after 052 starts without access', (await prof(U.std2)).status==='removed' && (await prof(U.std2)).removed_by===null);
+await superErr('052: a second Owner cannot be inserted', "insert into profiles(id,email,crm_role) values(gen_random_uuid(),'second@travco.test','owner')");
+await superErr('052: the Owner cannot be demoted', "update profiles set crm_role='standard' where id=$1",[U.owner]);
+await superErr('052: the Owner cannot be removed', "update profiles set status='removed' where id=$1",[U.owner]);
+await superErr('052: the Owner email cannot change', "update profiles set email='someone@travco.test' where id=$1",[U.owner]);
+await superErr('052: the Owner cannot be deleted', 'delete from profiles where id=$1',[U.owner]);
+await superErr('052: the Owner cannot be deleted through auth.users either', 'delete from auth.users where id=$1',[U.owner]);
+await superErr('052: the Owner address cannot be moved onto another account', 'update profiles set email=$2 where id=$1',[U.std, OWNER_EMAIL.toUpperCase()]);
+// Layer 2: even with triggers bypassed, the CHECK constraint and the single-owner index refuse.
+await db.exec('set session_replication_role = replica');
+try {
+  await superErr('052: CHECK refuses an owner with any other email (trigger bypassed)', "update profiles set crm_role='owner' where id=$1",[U.std], 'profiles_owner_email_check');
+  await superErr('052: CHECK refuses a removed owner (trigger bypassed)', "update profiles set status='removed', removed_at=now(), is_active=false where id=$1",[U.owner], 'profiles_owner_active_check');
+} finally { await db.exec('set session_replication_role = origin'); }
+ok('052: the single-owner partial unique index exists', (await db.query("select indexdef from pg_indexes where indexname='profiles_single_owner_key'")).rows[0]?.indexdef.includes("WHERE (crm_role = 'owner'"));
+await expectErr('052: a client cannot write its own role', 'std', "update profiles set crm_role='owner' where id=$1",[U.std],'permission denied');
+await expectErr('052: a client cannot write its own status', 'std', "update profiles set status='active' where id=$1",[U.std],'permission denied');
+ok('052: owner / active helpers', (await as('owner','select fn_is_crm_owner() o, fn_is_active_crm_user() a'))[0].o===true
+  && (await as('std','select fn_is_crm_owner() o, fn_is_active_crm_user() a'))[0].o===false && (await as('std','select fn_is_active_crm_user() a'))[0].a===true
+  && (await as('anon','select fn_is_active_crm_user() a').then(()=>false).catch(()=>true)));
+ok('052: get_my_crm_status reports the caller only', (await as('std','select get_my_crm_status() s'))[0].s.role==='standard'
+  && (await as('owner','select get_my_crm_status() s'))[0].s.role==='owner');
+
+// ---- Standard Users keep full operational access (no approval queue).
+const uni052 = (await as('std',"select id from universities where code='SEU'"))[0].id;
+const enroll052 = async (who, name) => (await as(who,"insert into students(first_name,last_name,university_id,date_of_birth,state) values($1,'Log',$2,(current_date - interval '20 years')::date,'Goa') returning id, student_code",[name, uni052]))[0];
+const st052 = await enroll052('std','Kept');
+await as('std',"update students set phone='9999999999' where id=$1",[st052.id]);
+await as('std',"select record_admission_payment($1,'full',0,(select amount from student_fees where student_id=$1 and code='ADMISSION_FEE' and retired_at is null),now()-interval '3 hours','upi')",[st052.id]);
+ok('052: a Standard User reads / edits students, logs payments and reads documents', (await as('std','select phone, gate0_cleared_at from students where id=$1',[st052.id]))[0].gate0_cleared_at!==null
+  && (await as('std','select count(*)::int n from payment_transactions where student_id=$1',[st052.id]))[0].n>=1
+  && (await as('std','select get_student_dms($1) d',[st052.id]))[0].d!==null);
+
+// ---- Deleting a student writes one immutable Deleted Students Log row from server-side identity.
+const victim = await enroll052('std','Removed Student');
+const meta = (await db.query('select c.name cn, c.code cc, u.name un, u.code uc from universities u join countries c on c.id=u.country_id where u.id=$1',[uni052])).rows[0];
+const t0 = (await db.query('select now() t')).rows[0].t;
+await as('std','select delete_student_permanently($1)',[victim.id]);
+const logRow = (await db.query('select * from deleted_students_log where student_id_snapshot=$1',[victim.id])).rows;
+ok('052: deletion writes exactly one log row with the student snapshot', logRow.length===1 && logRow[0].student_name==='Removed Student Log' && logRow[0].trv_id===victim.student_code
+  && logRow[0].country_name===meta.cn && logRow[0].country_code===meta.cc && logRow[0].university_name===meta.un && logRow[0].university_code===meta.uc);
+ok('052: the deleting user comes from auth.uid() (profile name + email), timestamp from the server', logRow[0].deleted_by_user_id===U.std
+  && logRow[0].deleted_by_name==='Sana Standard' && logRow[0].deleted_by_email==='std@travco.test' && new Date(logRow[0].deleted_at) >= new Date(t0));
+ok('052: the log row survives the student row', (await db.query('select count(*)::int n from students where id=$1',[victim.id])).rows[0].n===0);
+ok('052: delete_student_permanently takes no identity parameters', (await db.query("select pg_get_function_arguments(p.oid) a from pg_proc p where p.proname='delete_student_permanently'")).rows.map(r=>r.a).join()==='p_student_id uuid');
+ok('052: deleted_students_log has no foreign keys (no cascades)', (await db.query("select count(*)::int n from pg_constraint where conrelid='public.deleted_students_log'::regclass and contype='f'")).rows[0].n===0);
+
+const missing = crypto.randomUUID();
+await expectErr('052: a failed delete writes no log row', 'std','select delete_student_permanently($1)',[missing],'NOT_FOUND');
+ok('052: … and leaves the log unchanged', (await db.query('select count(*)::int n from deleted_students_log where student_id_snapshot=$1',[missing])).rows[0].n===0);
+
+ok('052: a Standard User sees zero log rows', (await as('std','select count(*)::int n from deleted_students_log'))[0].n===0);
+await expectErr('052: a Standard User cannot update the log', 'std',"update deleted_students_log set student_name='x'",[],'permission denied');
+await expectErr('052: a Standard User cannot delete the log', 'std','delete from deleted_students_log',[],'permission denied');
+await expectErr('052: a Standard User cannot insert into the log', 'std',"insert into deleted_students_log(student_id_snapshot,student_name,deleted_by_name,deleted_by_email) values(gen_random_uuid(),'Fake','x','x@x')",[],'permission denied');
+await expectErr('052: anon cannot read the log', 'anon','select * from deleted_students_log',[],'permission denied');
+ok('052: the Owner sees every deletion', (await as('owner','select count(*)::int n from deleted_students_log'))[0].n===(await db.query('select count(*)::int n from deleted_students_log')).rows[0].n
+  && (await as('owner','select count(*)::int n from deleted_students_log where student_id_snapshot=$1',[victim.id]))[0].n===1);
+await expectErr('052: even the Owner cannot edit the log', 'owner',"update deleted_students_log set student_name='x'",[],'permission denied');
+await superErr('052: the log is immutable for every role (UPDATE)', "update deleted_students_log set student_name='x'",[],'LOG_IMMUTABLE');
+await superErr('052: the log is immutable for every role (DELETE)', 'delete from deleted_students_log',[],'LOG_IMMUTABLE');
+await superErr('052: the log is immutable for every role (TRUNCATE)', 'truncate deleted_students_log',[],'LOG_IMMUTABLE');
+
+// ---- Owner-only user management RPCs.
+await expectErr('052: a Standard User cannot list users', 'std','select crm_list_users()',[],'FORBIDDEN');
+await expectErr('052: a Standard User cannot remove users', 'std','select crm_remove_user($1)',[U.std2],'FORBIDDEN');
+await expectErr('052: a Standard User cannot register users', 'std',"select crm_register_user($1,'X')",[U.std2],'FORBIDDEN');
+await expectErr('052: the Owner cannot remove the Owner', 'owner','select crm_remove_user($1)',[U.owner],'OWNER_PROTECTED');
+await expectErr('052: the Owner cannot re-register the Owner', 'owner',"select crm_register_user($1,'X')",[U.owner],'OWNER_PROTECTED');
+const reg = (await as('owner',"select crm_register_user($1,' Nia New ') r",[U.std2]))[0].r;
+ok('052: register = standard / active, created_by = Owner', reg.role==='standard' && reg.status==='active' && !reg.reactivated && reg.full_name==='Nia New' && (await prof(U.std2)).created_by===U.owner);
+const list = (await as('owner','select crm_list_users() l'))[0].l;
+ok('052: the user list puts the Owner first and holds no secrets', list[0].id===U.owner && list.every(u => Object.keys(u).sort().join()==='created_at,created_by,email,full_name,id,removed_at,removed_by,role,status'));
+
+// ---- Removing a Standard User blocks them at once and preserves everything they did.
+const kept = (await db.query('select created_by from students where id=$1',[st052.id])).rows[0].created_by;
+const actsBefore = (await db.query('select count(*)::int n from activity_logs where actor_id=$1',[U.std])).rows[0].n;
+const rm = (await as('owner','select crm_remove_user($1) r',[U.std]))[0].r;
+ok('052: removal marks the user removed with a stamp', rm.status==='removed' && !rm.already_removed && (await prof(U.std)).removed_by===U.owner && (await prof(U.std)).is_active===false);
+ok('052: removing twice is a no-op', (await as('owner','select crm_remove_user($1) r',[U.std]))[0].r.already_removed===true);
+ok('052: the removed user is no longer active (stale JWT)', (await as('std','select fn_is_active_crm_user() a, is_staff() s'))[0].a===false);
+ok('052: RLS hides every student from a removed user', (await as('std','select count(*)::int n from students'))[0].n===0);
+await expectErr('052: a removed user cannot create students (staff trigger, then RLS)', 'std',"insert into students(first_name,university_id) values('Nope',$1)",[uni052],'FORBIDDEN');
+await expectErr('052: a removed user cannot delete students', 'std','select delete_student_permanently($1)',[st052.id],'ACCOUNT_REMOVED');
+await expectErr('052: the PostgREST pre-request hook refuses a removed user', 'std','select fn_crm_pre_request()',[],'ACCOUNT_REMOVED');
+ok('052: the pre-request hook lets active users and anon through', await as('owner','select fn_crm_pre_request()').then(()=>true) && await as('anon','select fn_crm_pre_request()').then(()=>true));
+ok('052: a removed user can still read their own status (for a clean sign-out)', (await as('std','select get_my_crm_status() s'))[0].s.status==='removed');
+ok('052: removal preserves students, attribution, activity and the deletion log', kept===U.std
+  && (await db.query('select created_by from students where id=$1',[st052.id])).rows[0].created_by===U.std
+  && (await db.query('select count(*)::int n from activity_logs where actor_id=$1',[U.std])).rows[0].n===actsBefore+0
+  && (await db.query('select count(*)::int n from deleted_students_log where deleted_by_user_id=$1',[U.std])).rows[0].n===1
+  && (await db.query('select count(*)::int n from payment_transactions where student_id=$1',[st052.id])).rows[0].n>=1);
+ok('052: user.created / user.removed are audited by the Owner', (await db.query("select string_agg(action, ',' order by id) a from activity_logs where entity_type='user' and actor_id=$1",[U.owner])).rows[0].a==='user.created,user.removed');
+const again = (await as('owner',"select crm_register_user($1,'Sana Standard') r",[U.std]))[0].r;
+ok('052: the Owner can re-activate a removed user', again.reactivated===true && again.status==='active' && (await as('std','select fn_is_active_crm_user() a'))[0].a===true);
+await as('owner','select crm_remove_user($1)',[U.std]);
+
+// ---- New auth accounts: the Owner address alone becomes owner; everyone else standard.
+const late = crypto.randomUUID();
+await db.query("insert into auth.users(id,email) values($1,'late@travco.test')",[late]);
+ok('052: a new auth account is standard and has NO access until the Owner registers it', (await prof(late)).crm_role==='standard' && (await prof(late)).status==='removed'
+  && (await db.query("select count(*)::int n from profiles where id=$1 and is_active",[late])).rows[0].n===0);
+Object.assign(U, { late });
+ok('052: … RLS returns nothing to it', (await as('late','select count(*)::int n from students'))[0].n===0 && (await as('late','select fn_is_active_crm_user() a'))[0].a===false);
+const lateReg = (await as('owner',"select crm_register_user($1,'Late Joiner') r",[late]))[0].r;
+ok('052: registering a new account activates it (not a re-activation)', lateReg.status==='active' && lateReg.reactivated===false && (await as('late','select fn_is_active_crm_user() a'))[0].a===true);
+
+// ---- Login rate limiting (service role only).
+const { createHash } = await import('node:crypto');
+const h = s => createHash('sha256').update(s).digest('hex');
+const svc = async (sql, params=[]) => { await db.exec('reset role'); await db.query("select set_config('request.jwt.claim.sub','',false)"); await db.exec('set role service_role');
+  try { return (await db.query(sql, params)).rows; } finally { await db.exec('reset role'); } };
+const attempt = (e, ip, outcome) => svc('select fn_check_and_record_login_attempt($1,$2,$3) r',[h(e), h(ip), outcome]).then(r => r[0].r);
+await expectErr('052: anon cannot call the login limiter', 'anon','select fn_check_and_record_login_attempt($1,$2,$3)',[h('a'),h('b'),'check'],'permission denied');
+await expectErr('052: authenticated users cannot call the login limiter', 'owner','select fn_check_and_record_login_attempt($1,$2,$3)',[h('a'),h('b'),'check'],'permission denied');
+await expectErr('052: clients cannot read login attempts', 'owner','select * from auth_login_attempts',[],'permission denied');
+try { await svc('select fn_check_and_record_login_attempt($1,$2,$3)',['plain@travco.test', h('ip'), 'check']); ok('052: plaintext email refused', false); }
+catch (e) { ok('052: the limiter refuses anything but SHA-256 hex', e.hint==='VALIDATION_FAILED'); }
+const results = []; for (let i=0;i<5;i++) results.push(await attempt('victim@travco.test','10.0.0.1','failure'));
+ok('052: four failures are allowed, the fifth locks', results.slice(0,4).every(r => r.allowed) && !results[4].allowed && results[4].retry_after_seconds>0 && results[4].retry_after_seconds<=900);
+ok('052: the lock holds on check', !(await attempt('victim@travco.test','10.0.0.1','check')).allowed);
+ok('052: another IP is not locked out for that email', (await attempt('victim@travco.test','10.0.0.2','check')).allowed);
+ok('052: the table holds only hashes', (await db.query("select count(*)::int n from auth_login_attempts where email_hash like '%@%' or ip_hash like '%.%'")).rows[0].n===0);
+await db.query("update auth_login_attempts set attempted_at = attempted_at - interval '16 minutes' where email_hash=$1",[h('victim@travco.test')]);
+ok('052: the sliding window expires', (await attempt('victim@travco.test','10.0.0.1','check')).allowed);
+for (let i=0;i<5;i++) await attempt('victim@travco.test','10.0.0.1','failure');
+ok('052: … and locks again', !(await attempt('victim@travco.test','10.0.0.1','check')).allowed);
+ok('052: success clears the email + IP', (await attempt('victim@travco.test','10.0.0.1','success')).allowed && (await attempt('victim@travco.test','10.0.0.1','check')).allowed);
+for (let i=0;i<25;i++) await attempt(`spray${i}@travco.test`,'10.9.9.9','failure');
+ok('052: password spraying from one IP is capped across emails', !(await attempt('fresh@travco.test','10.9.9.9','check')).allowed && (await attempt('fresh@travco.test','10.9.9.8','check')).allowed);
+}

@@ -3,13 +3,19 @@ import "server-only";
 import { cache } from "react";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import type { AppRole } from "@/types/database";
+import { authorize, type AuthDecision, type CrmUser } from "@/lib/auth-model";
+import type { AppRole, CrmMyStatus } from "@/types/database";
+
+export type { CrmUser } from "@/lib/auth-model";
 
 export type StaffProfile = {
   id: string;
   email: string;
   fullName: string | null;
+  /** Legacy department role (audit only). */
   role: AppRole;
+  /** 052: owner | standard — from the database, never from the client. */
+  crmRole: CrmUser["role"];
   isActive: boolean;
   createdAt: string;
 };
@@ -18,42 +24,105 @@ export type StaffContext =
   | { status: "active"; profile: StaffProfile }
   | { status: "inactive"; email: string | null };
 
+type CurrentUser =
+  | { kind: "anonymous" }
+  | { kind: "unknown"; email: string | null }
+  | { kind: "user"; user: CrmUser; legacyRole: AppRole };
+
 /**
- * Data Access Layer entry point: verifies the JWT (getClaims) and loads the
- * staff profile. Deduped per request via React cache(). Redirects to /login
- * when there is no session. Reads cookies — call inside a <Suspense> boundary.
+ * 052: the ONE server-side identity check. Verifies the session with Supabase Auth (`auth.getUser()` — a round trip
+ * to the Auth server, so a forged or revoked token is rejected; `getSession()` is never trusted) and then reads the
+ * caller's CRM status from the database (get_my_crm_status, SECURITY DEFINER, keyed by auth.uid()). Deduped per
+ * request via React cache().
  */
-export const getStaffContext = cache(async (): Promise<StaffContext> => {
+const loadCurrentUser = cache(async (): Promise<CurrentUser> => {
   const supabase = await createClient();
-  const { data: auth } = await supabase.auth.getClaims();
-  const userId = auth?.claims?.sub;
-  if (!userId) redirect("/login");
+  const { data: auth, error } = await supabase.auth.getUser();
+  if (error || !auth.user) return { kind: "anonymous" };
 
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("id, email, full_name, role, is_active, created_at")
-    .eq("id", userId)
-    .maybeSingle();
-
-  if (!profile) {
-    return { status: "inactive", email: (auth?.claims?.email as string | undefined) ?? null };
-  }
+  const { data } = await supabase.rpc("get_my_crm_status");
+  const status = data as CrmMyStatus | null;
+  if (!status || status.id !== auth.user.id) return { kind: "unknown", email: auth.user.email ?? null };
   return {
-    status: "active",
-    profile: {
-      id: profile.id,
-      email: profile.email,
-      fullName: profile.full_name,
-      role: profile.role,
-      isActive: profile.is_active,
-      createdAt: profile.created_at,
+    kind: "user",
+    legacyRole: status.legacy_role,
+    user: {
+      id: status.id,
+      email: status.email,
+      fullName: status.full_name,
+      role: status.role,
+      status: status.status,
+      createdAt: status.created_at,
     },
   };
 });
 
-/** Like getStaffContext but guarantees an active profile (redirects otherwise). */
+/** The signed-in CRM user (active OR removed), or null when there is no verified session / profile. */
+export async function getCurrentCrmUser(): Promise<CrmUser | null> {
+  const current = await loadCurrentUser();
+  return current.kind === "user" ? current.user : null;
+}
+
+/** Route used to clear the cookies of a removed user (Server Components cannot write cookies). */
+const REMOVED_SIGNOUT = "/auth/signout?reason=removed";
+
+/**
+ * Pages / layouts: guarantees an ACTIVE CRM user. No session → /login; removed → signed out and sent to /login.
+ */
+export async function requireActiveUser(): Promise<CrmUser> {
+  const current = await loadCurrentUser();
+  if (current.kind === "anonymous") redirect("/login");
+  if (current.kind === "unknown") redirect(REMOVED_SIGNOUT);
+  if (current.user.status !== "active") redirect(REMOVED_SIGNOUT);
+  return current.user;
+}
+
+export class CrmAuthError extends Error {
+  constructor(readonly decision: Extract<AuthDecision, { ok: false }>) {
+    super(decision.message);
+    this.name = "CrmAuthError";
+  }
+  get status() { return this.decision.status; }
+  get code() { return this.decision.code; }
+}
+
+/** Server Actions / Route Handlers: a typed decision instead of a redirect. */
+export async function checkAccess(need: "active" | "owner"): Promise<{ ok: true; user: CrmUser } | Extract<AuthDecision, { ok: false }>> {
+  const current = await loadCurrentUser();
+  const user = current.kind === "user" ? current.user : null;
+  const decision = authorize(current.kind === "unknown" ? { role: "standard", status: "removed" } : user, need);
+  if (!decision.ok) return decision;
+  return { ok: true, user: user! };
+}
+
+/**
+ * Owner-only work. Throws CrmAuthError (401 / 403) for anyone else — the caller maps it to a response.
+ * The database enforces the same rule again (fn_is_crm_owner / fn_require_crm_owner).
+ */
+export async function requireOwner(): Promise<CrmUser> {
+  const result = await checkAccess("owner");
+  if (!result.ok) throw new CrmAuthError(result);
+  return result.user;
+}
+
+/**
+ * Compatibility entry point for the existing portal (layout, pages, actions). Active users only; a removed user is
+ * signed out immediately.
+ */
+export const getStaffContext = cache(async (): Promise<StaffContext> => {
+  const current = await loadCurrentUser();
+  if (current.kind === "anonymous") redirect("/login");
+  if (current.kind === "unknown" || current.user.status !== "active") redirect(REMOVED_SIGNOUT);
+  const u = current.user;
+  return {
+    status: "active",
+    profile: { id: u.id, email: u.email, fullName: u.fullName, role: current.legacyRole, crmRole: u.role, isActive: true, createdAt: u.createdAt },
+  };
+});
+
+/** Like getStaffContext but returns the profile directly (redirects otherwise). */
 export async function requireStaff(): Promise<StaffProfile> {
   const ctx = await getStaffContext();
-  if (ctx.status !== "active") redirect("/login?error=inactive");
+  if (ctx.status !== "active") redirect(REMOVED_SIGNOUT);
   return ctx.profile;
 }
