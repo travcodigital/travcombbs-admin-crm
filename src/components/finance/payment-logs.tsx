@@ -94,13 +94,13 @@ export function PaymentLogs({ data }: { data: PaymentLogsData }) {
         <p className="text-[12.5px] text-slate-500">
           <span className="font-semibold tabular-nums text-ink">{rows.length}</span> of <span className="tabular-nums">{logs.length}</span> transactions
         </p>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-2 max-sm:w-full max-sm:[&>*]:flex-1">
           <FilterPopover active={activeLogFilters(f)} onClear={reset}>
             <FilterSearch value={f.search} onChange={(search) => set({ search })} />
             <FilterSelect label="Country" value={f.country} onChange={(country) => set({ country, university: "" })} options={options.countries} all="All countries" />
             <FilterSelect label="University" value={f.university} onChange={(university) => set({ university })} options={options.universities} all="All universities" />
             <FilterSelect label="Payment category" value={f.category} onChange={(category) => set({ category })} options={options.categories} all="All categories" />
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 gap-2.5 min-[360px]:grid-cols-2">
               <FilterSelect label="Payment mode" value={f.mode} onChange={(mode) => set({ mode })} options={options.modes} all="All modes" />
               <FilterField label="Payment date">
                 <IndianDateInput value={f.date} onChange={(date) => set({ date })} aria-label="Payment date" className="w-full" inputClassName="h-8 text-[12.5px]" />
@@ -109,7 +109,7 @@ export function PaymentLogs({ data }: { data: PaymentLogsData }) {
           </FilterPopover>
           <button type="button" onClick={exportExcel} disabled={exporting || !rows.length}
             title={rows.length ? `Download the ${rows.length} filtered transactions as .xlsx` : "Nothing to export"}
-            className={cn(buttonClasses("secondary", "xs"), "h-8")}>
+            className={cn(buttonClasses("secondary", "xs"), "h-10 justify-center sm:h-8")}>
             {exporting ? <LoaderCircle className="animate-spin" /> : <FileSpreadsheet className="text-emerald-600" />} Export
           </button>
         </div>
@@ -118,9 +118,36 @@ export function PaymentLogs({ data }: { data: PaymentLogsData }) {
       <section className="overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-card">
         <div data-scrolled={scrolledX}
           onScroll={(e) => { const x = e.currentTarget.scrollLeft > 0; if (x !== scrolledX) setScrolledX(x); }}
-          className="group/scroll max-h-[calc(100dvh-14rem)] min-h-[260px] overflow-auto">
-          {shown.length ? (
-            <table className="w-full min-w-[1480px] border-separate border-spacing-0">
+          className="group/scroll min-h-[260px] md:max-h-[calc(100dvh-14rem)] md:overflow-auto">
+          {shown.length ? (<>
+            {/* Phones: one tappable card per transaction (opens the same detail drawer). */}
+            <ul className="space-y-2 bg-slate-50/60 p-2 md:hidden">
+              {shown.map((l) => (
+                <li key={l.key}>
+                  <div role="button" tabIndex={0} onClick={() => open(l.key)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(l.key); } }}
+                    aria-label={`Open payment ${l.components[0]?.paymentRef ?? ""} of ${l.student.name}`}
+                    className={cn("block rounded-xl bg-white p-3 ring-1 ring-slate-900/[0.06] outline-none focus-visible:ring-2 focus-visible:ring-accent/40", openKey === l.key && drawerOpen && "ring-2 ring-blue-300")}>
+                    <div className="flex min-w-0 items-start gap-3">
+                      <div className="min-w-0 flex-1">
+                        <Link href={`/students/${l.student.id}`} onClick={(e) => e.stopPropagation()} className="block break-words text-[13.5px] font-semibold text-ink hover:text-accent">{l.student.name}</Link>
+                        <p className="text-[11.5px] text-slate-500"><span className="figure">{l.student.code}</span>{l.student.universityShort || l.student.university ? ` · ${l.student.universityShort || l.student.university}` : ""}</p>
+                      </div>
+                      <div className="shrink-0 text-right tabular-nums">
+                        {l.usd > 0 ? <p className="text-[13px] font-semibold text-ink">{usd(l.usd)}</p> : null}
+                        {l.inr > 0 ? <p className={l.usd > 0 ? "text-[12px] text-slate-600" : "text-[13px] font-semibold text-ink"}>{inr(l.inr)}</p> : null}
+                        {l.usd <= 0 && l.inr <= 0 ? <Dash /> : null}
+                      </div>
+                    </div>
+                    <p className="mt-1.5 break-words text-[12px] text-ink-2">{logComponentsLabel(l)}{l.bundled ? <span className="text-slate-400"> · combined</span> : null}</p>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-slate-500">
+                      <span className="tabular-nums">{formatDateIN(l.paidOn)}</span><span aria-hidden>·</span><span>{l.mode}</span>
+                      <span className={cn("ml-auto font-medium", l.status === "verified" ? "text-emerald-700" : "text-amber-700")}>{LOG_STATUS_LABELS[l.status]}</span>
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <table className="hidden w-full min-w-[1480px] border-separate border-spacing-0 md:table">
               <thead>
                 <tr>
                   <th className={cn(HEAD, "left-0 z-30")}>Student Name</th>
@@ -163,7 +190,7 @@ export function PaymentLogs({ data }: { data: PaymentLogsData }) {
                 ))}
               </tbody>
             </table>
-          ) : logs.length ? (
+          </>) : logs.length ? (
             <div className="flex flex-col items-center gap-2.5 px-6 py-14 text-center">
               <p className="text-[13px] text-slate-500">No transactions match these filters.</p>
               <button type="button" onClick={reset} className={cn(buttonClasses("secondary", "xs"), "h-8")}><RotateCcw /> Clear filters</button>
@@ -187,18 +214,18 @@ function Pager({ total, page, pages, size, onPage, onSize }: {
   const to = Math.min(total, page * size);
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 px-3 py-2 text-[12px] text-slate-500">
-      <label className="flex items-center gap-2">
+      <label className="flex items-center gap-2 max-[399px]:hidden">
         Rows per page
         <Select aria-label="Rows per page" value={String(size)} onChange={(e) => onSize(Number(e.target.value))} className="h-7 w-[72px] pr-7 text-[12px]">
           {PAGE_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
         </Select>
       </label>
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3 max-[399px]:w-full max-[399px]:justify-between">
         <span className="tabular-nums">{from}–{to} of {total}</span>
-        <span className="tabular-nums text-slate-400">Page {page} / {pages}</span>
+        <span className="tabular-nums text-slate-400 max-sm:hidden">Page {page} / {pages}</span>
         <div className="flex items-center gap-1">
-          <button type="button" disabled={page <= 1} onClick={() => onPage(page - 1)} className={cn(buttonClasses("secondary", "xs"), "h-7 px-2")}><ChevronLeft /> Prev</button>
-          <button type="button" disabled={page >= pages} onClick={() => onPage(page + 1)} className={cn(buttonClasses("secondary", "xs"), "h-7 px-2")}>Next <ChevronRight /></button>
+          <button type="button" disabled={page <= 1} onClick={() => onPage(page - 1)} className={cn(buttonClasses("secondary", "xs"), "h-9 px-2.5 sm:h-7 sm:px-2")}><ChevronLeft /> Prev</button>
+          <button type="button" disabled={page >= pages} onClick={() => onPage(page + 1)} className={cn(buttonClasses("secondary", "xs"), "h-9 px-2.5 sm:h-7 sm:px-2")}>Next <ChevronRight /></button>
         </div>
       </div>
     </div>
@@ -208,7 +235,7 @@ function Pager({ total, page, pages, size, onPage, onSize }: {
 // ---------------------------------------------------------------- transaction detail (actual records only)
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[132px_minmax(0,1fr)] gap-3 py-2">
+    <div className="grid grid-cols-1 gap-0.5 py-2 min-[400px]:grid-cols-[132px_minmax(0,1fr)] min-[400px]:gap-3">
       <dt className="text-[11px] font-semibold uppercase tracking-[0.05em] text-slate-400">{label}</dt>
       <dd className="min-w-0 break-words text-[13px] text-ink">{children}</dd>
     </div>
@@ -233,7 +260,7 @@ function LogDetail({ log, open, onClose }: { log: PaymentLog | null; open: boole
       ) : null}>
       {log ? (
         <div className="space-y-4">
-          <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200/70 px-3 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200/70 px-3 py-2.5">
             <div className="tabular-nums">
               <p className="text-[18px] font-bold leading-6 text-ink">
                 {[log.usd > 0 ? usd(log.usd) : null, log.inr > 0 ? inr(log.inr) : null].filter(Boolean).join(" + ") || "—"}
@@ -275,9 +302,9 @@ function LogDetail({ log, open, onClose }: { log: PaymentLog | null; open: boole
                   <li key={c.id} className="flex min-w-0 items-center gap-2 rounded-lg px-3 py-2 ring-1 ring-slate-900/[0.06]">
                     <FileText className="size-4 shrink-0 text-emerald-600" />
                     <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink" title={c.receipt!.name}>{c.receipt!.name}</span>
-                    <button type="button" onClick={() => preview(c.receipt!.bucket, c.receipt!.path)} className={cn(buttonClasses("ghost", "xs"), "h-7")}><Eye /> Preview</button>
+                    <button type="button" onClick={() => preview(c.receipt!.bucket, c.receipt!.path)} className={cn(buttonClasses("ghost", "xs"), "h-9 sm:h-7")}><Eye /> Preview</button>
                     <button type="button" onClick={() => openStoredFile(c.receipt!.bucket, c.receipt!.path, true, c.receipt!.name === "receipt" ? undefined : c.receipt!.name)}
-                      aria-label="Download receipt" className={cn(buttonClasses("ghost", "xs"), "h-7")}><Download /></button>
+                      aria-label="Download receipt" className={cn(buttonClasses("ghost", "xs"), "h-9 sm:h-7")}><Download /></button>
                   </li>
                 ))}
               </ul>

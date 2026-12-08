@@ -33,7 +33,7 @@ const toDraft = (l?: Partial<FlightLeg>): LegDraft => ({
 });
 const nullIfBlank = (d: LegDraft) => Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v.trim() || null]));
 
-const inputCls = "h-8 w-full rounded-md border border-line bg-white px-2 text-[12.5px] text-ink placeholder:text-ink-4 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20";
+const inputCls = "h-10 sm:h-8 w-full rounded-md border border-line bg-white px-2 text-[12.5px] text-ink placeholder:text-ink-4 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20";
 const labelCls = "mb-1 block text-[11px] font-medium text-ink-3";
 
 function Field({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) {
@@ -90,10 +90,10 @@ function Editor({ entry, ticket, history, tickets, onDone }: {
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg bg-slate-50 px-3 py-2 text-[12px] text-ink-3 ring-1 ring-slate-900/[0.04]">
         {ticket ? (
           <button type="button" onClick={() => void openTicket(ticket)} className="inline-flex min-w-0 items-center gap-1.5 font-medium text-blue-600 hover:text-blue-700">
-            <FileText className="size-3.5 shrink-0" /><span className="max-w-[16rem] truncate">{ticket.fileName}</span><ExternalLink className="size-3 shrink-0" />
+            <FileText className="size-3.5 shrink-0" /><span className="min-w-0 max-w-[16rem] truncate">{ticket.fileName}</span><ExternalLink className="size-3 shrink-0" />
           </button>
         ) : <span className="inline-flex items-center gap-1.5"><FileText className="size-3.5" />No ticket file · entered manually</span>}
-        <span className="ml-auto whitespace-nowrap">v{it.version} · {ITINERARY_SOURCE_LABEL[it.extraction_source]}{it.verified_at ? ` · verified ${formatDateTimeIN(it.verified_at)}` : ""}</span>
+        <span className="ml-auto max-sm:ml-0 max-sm:whitespace-normal sm:whitespace-nowrap">v{it.version} · {ITINERARY_SOURCE_LABEL[it.extraction_source]}{it.verified_at ? ` · verified ${formatDateTimeIN(it.verified_at)}` : ""}</span>
       </div>
 
       {/* Legs */}
@@ -105,17 +105,17 @@ function Editor({ entry, ticket, history, tickets, onDone }: {
             </legend>
             {legs.length > 1 ? (
               <button type="button" onClick={() => setLegs((p) => p.filter((_, j) => j !== i))} aria-label={`Remove leg ${i + 1}`}
-                className="float-right -mt-1 mb-1 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] text-ink-4 hover:bg-rose-50 hover:text-rose-600">
+                className="float-right -mt-1 mb-1 inline-flex min-h-9 items-center gap-1 rounded-md px-2 py-0.5 text-[11.5px] text-ink-4 sm:min-h-0 sm:px-1.5 hover:bg-rose-50 hover:text-rose-600">
                 <Trash2 className="size-3" /> Remove
               </button>
             ) : null}
-            <div className="clear-both grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-6">
+            <div className="clear-both grid grid-cols-1 gap-x-3 gap-y-2 min-[400px]:grid-cols-2 sm:grid-cols-6">
               <Field label="Flight Number" className="sm:col-span-2"><input className={cn(inputCls, "figure uppercase")} value={l.flight_number} placeholder="AI 123" onChange={(e) => set(i, "flight_number", e.target.value)} /></Field>
               <Field label="Origin Airport" className="sm:col-span-2"><input className={cn(inputCls, "figure uppercase")} value={l.origin_airport} maxLength={3} placeholder="DEL" onChange={(e) => set(i, "origin_airport", e.target.value)} /></Field>
               <Field label="Destination Airport" className="sm:col-span-2"><input className={cn(inputCls, "figure uppercase")} value={l.destination_airport} maxLength={3} placeholder="TBS" onChange={(e) => set(i, "destination_airport", e.target.value)} /></Field>
               <div className="min-w-0 sm:col-span-2">
                 <span className={labelCls}>Departure Date</span>
-                <IndianDateInput value={l.departure_date} onChange={(iso) => set(i, "departure_date", iso)} aria-label={`Leg ${i + 1} departure date`} inputClassName="h-8 text-[12.5px]" />
+                <IndianDateInput value={l.departure_date} onChange={(iso) => set(i, "departure_date", iso)} aria-label={`Leg ${i + 1} departure date`} inputClassName="h-10 text-[12.5px] sm:h-8" />
               </div>
               <Field label="Departure Time (local)" className="sm:col-span-2"><input className={cn(inputCls, "figure")} value={l.departure_time} placeholder="HH:MM" inputMode="numeric" onChange={(e) => set(i, "departure_time", e.target.value)} /></Field>
               <Field label="Terminal"><input className={inputCls} value={l.terminal} placeholder="T3" onChange={(e) => set(i, "terminal", e.target.value)} /></Field>
@@ -125,7 +125,7 @@ function Editor({ entry, ticket, history, tickets, onDone }: {
         ))}
         {legs.length < MAX_LEGS ? (
           <button type="button" onClick={() => setLegs((p) => [...p, toDraft({ origin_airport: p.at(-1)?.destination_airport || null, departure_date: p.at(-1)?.departure_date || null })])}
-            className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[12.5px] font-medium text-blue-600 hover:bg-blue-50">
+            className="inline-flex min-h-10 items-center gap-1 rounded-md px-2 py-1 text-[12.5px] font-medium text-blue-600 hover:bg-blue-50 sm:min-h-0 sm:px-1.5">
             <Plus className="size-3.5" /> Add connecting leg
           </button>
         ) : null}
@@ -138,10 +138,10 @@ function Editor({ entry, ticket, history, tickets, onDone }: {
           : <>Missing: {missing.join(", ")}. You can save corrections now; the student stays in Needs Review until these are filled.</>}</span>
       </div>
 
-      <div className="flex items-center justify-end gap-2 border-t border-line pt-3">
-        <button type="button" onClick={onDone} className="h-8 rounded-lg px-3 text-[12.5px] font-medium text-ink-2 hover:bg-slate-100">Cancel</button>
+      <div className="flex items-center justify-end gap-2 border-t border-line pt-3 max-lg:sticky max-lg:bottom-0 max-lg:z-10 max-lg:-mx-4 max-lg:bg-white max-lg:px-4 max-lg:pb-[max(0.75rem,env(safe-area-inset-bottom))] max-lg:sm:-mx-5 max-lg:sm:px-5">
+        <button type="button" onClick={onDone} className="h-10 rounded-lg px-3 max-sm:flex-1 sm:h-8 text-[12.5px] font-medium text-ink-2 hover:bg-slate-100">Cancel</button>
         <button type="button" onClick={save} disabled={pending}
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 text-[12.5px] font-semibold text-white shadow-sm hover:bg-blue-700 disabled:opacity-60">
+          className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3.5 text-[12.5px] font-semibold text-white shadow-sm hover:bg-blue-700 disabled:opacity-60 max-sm:flex-[2] sm:h-8">
           {pending ? "Saving…" : complete ? "Save & Verify" : "Save corrections"}
         </button>
       </div>
@@ -149,7 +149,7 @@ function Editor({ entry, ticket, history, tickets, onDone }: {
       {/* Previous versions (read-only) */}
       {history.length ? (
         <details className="group rounded-lg border border-line">
-          <summary className="flex cursor-pointer list-none items-center gap-1.5 px-3 py-2 text-[12.5px] font-medium text-ink-2 hover:bg-slate-50">
+          <summary className="flex min-h-10 cursor-pointer list-none items-center gap-1.5 px-3 py-2 text-[12.5px] sm:min-h-0 font-medium text-ink-2 hover:bg-slate-50">
             <History className="size-3.5 text-ink-4" /> Previous flight history <span className="tabular-nums text-ink-4">({history.length})</span>
           </summary>
           <ol className="divide-y divide-slate-100 border-t border-line">
@@ -165,7 +165,7 @@ function Editor({ entry, ticket, history, tickets, onDone }: {
                     {h.ocr_status === "needs_review" ? <span className="text-amber-700">· incomplete</span> : null}
                     {t ? <button type="button" onClick={() => void openTicket(t)} className="ml-auto inline-flex items-center gap-1 text-blue-600 hover:text-blue-700"><FileText className="size-3" />Ticket</button> : null}
                   </div>
-                  <p className="mt-0.5 truncate font-mono text-[11px] text-ink-2" title={legChain(h.legs)}>{h.legs.length ? legChain(h.legs) : "No flight details read"}</p>
+                  <p className="mt-0.5 break-words font-mono text-[11px] text-ink-2 sm:truncate" title={legChain(h.legs)}>{h.legs.length ? legChain(h.legs) : "No flight details read"}</p>
                 </li>
               );
             })}

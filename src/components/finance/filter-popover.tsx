@@ -17,7 +17,7 @@ export function FilterPopover({ active, onClear, children }: { active: number; o
     <Popover align="end" className="w-[320px] p-0"
       trigger={({ open, toggle }) => (
         <button type="button" onClick={toggle} aria-expanded={open} aria-haspopup="dialog"
-          className={cn(buttonClasses("secondary", "xs"), "h-8 gap-1.5", (open || active > 0) && "border-accent/40 text-ink")}>
+          className={cn(buttonClasses("secondary", "xs"), "h-10 w-full justify-center gap-1.5 sm:h-8 sm:w-auto", (open || active > 0) && "border-accent/40 text-ink")}>
           <ListFilter className={active ? "text-accent" : undefined} /> Filter
           {active ? <span className="tabular-nums grid h-[18px] min-w-[18px] place-items-center rounded-full bg-accent px-1 text-[10.5px] font-semibold leading-none text-white">{active}</span> : null}
         </button>
@@ -28,7 +28,7 @@ export function FilterPopover({ active, onClear, children }: { active: number; o
           <div className="flex items-center justify-between border-t border-slate-100 px-3 py-2">
             <span className="text-[11.5px] text-slate-400">{active ? `${active} filter${active === 1 ? "" : "s"} applied` : "No filters applied"}</span>
             <button type="button" onClick={onClear} disabled={!active}
-              className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[12px] font-medium text-accent hover:bg-accent-tint/50 disabled:cursor-not-allowed disabled:text-slate-300 disabled:hover:bg-transparent">
+              className="inline-flex h-9 items-center gap-1 rounded-md px-2 text-[12px] font-medium text-accent sm:h-7 hover:bg-accent-tint/50 disabled:cursor-not-allowed disabled:text-slate-300 disabled:hover:bg-transparent">
               <X className="size-3.5" /> Clear filters
             </button>
           </div>
@@ -58,7 +58,7 @@ export function FilterSelect({ label, value, onChange, options, all }: {
   return (
     <FilterField label={label}>
       <Select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}
-        className={cn("h-8 w-full text-[12.5px]", value && "border-accent/40 bg-accent-tint/40 text-ink")}>
+        className={cn("h-10 w-full text-[12.5px] sm:h-8", value && "border-accent/40 bg-accent-tint/40 text-ink")}>
         <option value="">{all}</option>
         {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
       </Select>

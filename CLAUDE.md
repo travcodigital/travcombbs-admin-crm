@@ -57,3 +57,12 @@ Next.js 16.4 App Router (Turbopack), React 19, strict TS, Tailwind v4 (tokens in
 - UI copy: "Enrollment Activation / Pending Activation" (keep internal keys `GATE0_*`, `gate0_pending`). Status pills via `<StatusBadge>`.
 - UI identity: dark `bg-rail` sidebar, `bg-canvas` background, white `shadow-card` cards, accent #2563EB, Plus Jakarta Sans + JetBrains Mono `.figure` for money/IDs. Verify layouts at 1280 and 1440; never clip silently.
 - Layout: routes in `src/app/(portal)/`, engine/loaders in `src/lib/`, UI in `src/components/{ui,shell,dashboard,students,cockpit,dms}/`.
+
+## Responsive (320px → 1441px+; desktop ≥ lg is the reference — never redesign it)
+- Shell: below `lg` a 56px (`h-14`) top bar + nav drawer (`sidebar.tsx`); fixed elements on phones sit below it (`top-[calc(64px+env(safe-area-inset-top))] lg:top-…`). Page wrapper uses `overflow-x-clip` (not `hidden`). Use `dvh` + `env(safe-area-inset-*)`, never `100vh`/`h-screen`.
+- Mobile-only changes go behind `max-sm:` / `max-md:` / `min-[400px]:` or are reset with `sm:`/`md:`/`lg:` so desktop classes stay identical. Touch targets ≥ 36–40px below `sm` (`h-10 sm:h-8`).
+- Tables: `<DesktopOnly>` table + `<MobileOnly>` cards from the SAME rows/view-models (`ui/table.tsx`; default `md`). Only a genuinely tabular comparison may scroll, inside `TableScroll` / its own `overflow-x-auto` box — never the page.
+- Overlays: `Modal` = bottom sheet below `sm`; `SlideOverDrawer` = full width below `sm`; `Popover` = bottom sheet below `sm`; dates via `IndianDateInput` (viewport-clamped). Action rows inside drawers/modals pin to the bottom below `lg` (sticky + safe-area padding). Esc / Tab-trap only through `ui/overlay-stack.ts` (`pushOverlay`).
+- Hover-only UI needs a tap path: `opacity-0 group-hover:opacity-100 touch:opacity-100` (`touch` = `@media (hover: none)`); hover cards (e.g. `VisaDocsCell`) open a tap bottom sheet on touch/phones.
+- Swipeable tab strips: `overflow-x-auto` + hidden scrollbar + `shrink-0 whitespace-nowrap` tabs + `useRevealActiveTab(ref, active)` (`src/hooks/use-reveal-active-tab.ts`).
+- Inputs: phones render fields at 16px (unlayered `globals.css` rule — avoids iOS zoom); set `inputMode="decimal"` for money, `"numeric"` for digit-only IDs/scores. Money/IDs in `tabular-nums` / `.figure`.

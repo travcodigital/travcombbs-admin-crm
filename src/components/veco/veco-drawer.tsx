@@ -58,7 +58,7 @@ function CopyButton({ text }: { text: string }) {
   return (
     <button type="button" aria-label="Copy answer" title="Copy"
       onClick={() => { void navigator.clipboard?.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1400); }).catch(() => {}); }}
-      className="grid size-6 place-items-center rounded-md text-slate-400 opacity-0 transition-all hover:bg-slate-100 hover:text-slate-700 focus-visible:opacity-100 group-hover/msg:opacity-100 touch:opacity-100">
+      className="grid size-9 place-items-center rounded-md text-slate-400 opacity-0 sm:size-6 transition-all hover:bg-slate-100 hover:text-slate-700 focus-visible:opacity-100 group-hover/msg:opacity-100 touch:opacity-100">
       {done ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
     </button>
   );
@@ -168,7 +168,7 @@ export function VecoDrawer() {
 
   const starters = activeStudentId ? STUDENT_STARTERS : GLOBAL_STARTERS;
 
-  const iconBtn = "grid size-8 place-items-center rounded-md text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700";
+  const iconBtn = "grid size-10 sm:size-8 place-items-center rounded-md text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700";
   return (
     <>
       <div aria-hidden onClick={() => setVecoOpen(false)}
@@ -185,7 +185,7 @@ export function VecoDrawer() {
           vecoOpen ? "translate-x-0" : "pointer-events-none translate-x-full",
         )}
       >
-        <header className="flex h-13 shrink-0 items-center justify-between border-b border-slate-100 px-5">
+        <header className="flex h-13 shrink-0 items-center justify-between border-b border-slate-100 px-4 sm:px-5 max-sm:box-content max-sm:pt-[env(safe-area-inset-top)]">
           <div className="flex items-center gap-2.5">
             <VecoOrb size="sm" state={pending ? "thinking" : "idle"} />
             <h2 className="text-[14px] font-semibold text-slate-900">Veco</h2>
@@ -203,7 +203,7 @@ export function VecoDrawer() {
         </header>
 
         {activeStudentId ? (
-          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/80 px-5 py-2 text-[12px] text-slate-600">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/80 px-4 py-2 sm:px-5 text-[12px] text-slate-600">
             <span className="min-w-0 truncate">
               Student: <span className="font-medium text-slate-900">{student ? student.name : "This student"}</span>
               {student ? <span className="tabular-nums text-slate-500"> · {student.code}</span> : null}
@@ -213,7 +213,7 @@ export function VecoDrawer() {
 
         <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]" aria-live="polite">
           {!messages.length ? (
-            <div className="px-6 pt-10">
+            <div className="px-4 pt-6 sm:px-6 sm:pt-10">
               <h3 className="text-[18px] font-semibold tracking-tight text-slate-900">What do you want to check?</h3>
               <p className="mt-1 text-[13px] text-slate-500">Instant read-only answers from live student records.</p>
               <ul className="mt-6 divide-y divide-slate-100 border-y border-slate-100">
@@ -222,14 +222,14 @@ export function VecoDrawer() {
                     <button type="button" onClick={() => void send(text)}
                       className="group -mx-2 flex w-[calc(100%+1rem)] items-center justify-between rounded-lg px-2 py-3 text-left text-[13px] text-slate-700 transition-colors hover:bg-slate-50/70 hover:text-slate-950">
                       <span>{text}</span>
-                      <ArrowRight className="size-3.5 text-slate-400 opacity-0 transition-opacity group-hover:opacity-100" />
+                      <ArrowRight className="size-3.5 shrink-0 text-slate-400 opacity-0 transition-opacity group-hover:opacity-100 touch:opacity-100" />
                     </button>
                   </li>
                 ))}
               </ul>
             </div>
           ) : (
-            <ul className="space-y-5 px-5 py-5">
+            <ul className="space-y-5 px-4 py-5 sm:px-5">
               {messages.map((m) => (
                 <li key={m.id} className={cn("veco-rise flex", m.role === "user" ? "justify-end" : "justify-start")}>
                   {m.role === "user" ? (
@@ -258,7 +258,7 @@ export function VecoDrawer() {
           )}
         </div>
 
-        <form onSubmit={onSubmit} className="shrink-0 border-t border-slate-100 bg-white p-4">
+        <form onSubmit={onSubmit} className="shrink-0 border-t border-slate-100 bg-white p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-4">
           <div className="flex items-end gap-2 rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 transition-colors focus-within:border-slate-400 focus-within:bg-white">
             <textarea
               ref={inputRef}
@@ -273,17 +273,17 @@ export function VecoDrawer() {
             />
             {pending ? (
               <button type="button" onClick={stop} aria-label="Stop" title="Stop"
-                className="grid size-7 shrink-0 place-items-center rounded-lg bg-slate-900 text-white hover:bg-slate-800">
+                className="grid size-9 shrink-0 place-items-center rounded-lg bg-slate-900 text-white sm:size-7 hover:bg-slate-800">
                 <Square className="size-3 fill-current" />
               </button>
             ) : (
               <button type="submit" disabled={!input.trim()} aria-label="Send"
-                className="grid size-7 shrink-0 place-items-center rounded-lg bg-slate-900 text-white transition-colors hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400">
+                className="grid size-9 shrink-0 place-items-center rounded-lg bg-slate-900 text-white sm:size-7 transition-colors hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400">
                 <ArrowUp className="size-4" strokeWidth={2.2} />
               </button>
             )}
           </div>
-          <p className="mt-2 text-[11px] text-slate-400">Enter to send · {shortcut}</p>
+          <p className="mt-2 text-[11px] text-slate-400 max-sm:hidden">Enter to send · {shortcut}</p>
         </form>
       </aside>
     </>

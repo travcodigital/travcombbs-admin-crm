@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useRef, useState, useTransition, type ReactNode } from "react";
+import { useRevealActiveTab } from "@/hooks/use-reveal-active-tab";
 import { ArrowRight, BadgeCheck, CalendarClock, Check, ChevronDown, ChevronLeft, ChevronRight, CircleCheckBig, FileText, Folder, Lock, Plane, Stamp, Upload, Users, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { editChecklist, setNameDiversionPerson, setTestSchedule } from "@/app/actions/dms";
@@ -795,7 +796,9 @@ function DepartureBadge({ stage }: { stage: AdmissionStage }) {
 
 /** One compact horizontal bar: every stage as a clickable step (circle · short title · status · count). */
 function StageBar({ stages, selected, onSelect }: { stages: AdmissionStage[]; selected: number; onSelect: (n: number) => void }) {
-  return <nav aria-label="Admission stages" className="overflow-x-auto p-2">
+  const strip = useRef<HTMLElement>(null);
+  useRevealActiveTab(strip, selected, '[aria-current="step"]');
+  return <nav ref={strip} aria-label="Admission stages" className="overflow-x-auto overscroll-x-contain p-2">
     <ol className="grid min-w-[620px]" style={{ gridTemplateColumns: `repeat(${stages.length}, minmax(0, 1fr))` }}>
       {stages.map((stage, i) => {
         const active = stage.stage_number === selected;

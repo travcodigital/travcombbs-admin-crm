@@ -142,7 +142,7 @@ function ReadinessChecklist({ readiness }: { readiness: VisaReadiness }) {
               {d.state === "uploaded" ? <Check aria-hidden className="size-3.5 shrink-0 text-emerald-600" strokeWidth={3} />
                 : d.state === "missing" ? <Circle aria-hidden className="size-3.5 shrink-0 text-slate-300" />
                 : <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-amber-500" />}
-              <span className="truncate">{d.label}</span>
+              <span className="min-w-0 break-words sm:truncate">{d.label}</span>
               <span className="sr-only">{d.stateLabel}</span>
             </li>
           ))}
@@ -187,22 +187,22 @@ export function VisaDetail({ data, viewer, today, readiness = null }: { data: Co
               <span className="text-[15px] font-bold leading-none"><CountUp value={derived.percent} /><span className="text-[10px] font-semibold text-white/60">%</span></span>
             </Ring>
           </div>
-          <div className="relative mt-3.5 flex items-center gap-2.5 rounded-xl bg-white/[0.08] px-3 py-2.5 ring-1 ring-white/10">
+          <div className="relative mt-3.5 flex flex-wrap items-center gap-2.5 rounded-xl bg-white/[0.08] px-3 py-2.5 ring-1 ring-white/10">
             <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-white/15"><Sparkles className="size-3.5" /></span>
             <div className="min-w-0 flex-1">
               <p className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-white/50">Next action</p>
-              <p className="truncate text-[13px] font-semibold">{derived.nextAction}</p>
+              <p className="break-words text-[13px] font-semibold sm:truncate">{derived.nextAction}</p>
             </div>
-            <span className="tabular shrink-0 text-[11.5px] text-white/60">{docPending} {docPending === 1 ? "document" : "documents"} pending</span>
+            <span className="tabular shrink-0 text-[11.5px] text-white/60 max-[399px]:basis-full max-[399px]:pl-[2.375rem]">{docPending} {docPending === 1 ? "document" : "documents"} pending</span>
           </div>
         </section>
 
         {/* Visa outcome */}
-        <section className={cn("flex items-center gap-3 rounded-2xl px-4 py-3 ring-1", data.visaRecord ? "bg-emerald-50/70 ring-emerald-200" : "bg-white ring-slate-900/[0.06]")}>
+        <section className={cn("flex flex-wrap items-center gap-3 rounded-2xl px-4 py-3 ring-1", data.visaRecord ? "bg-emerald-50/70 ring-emerald-200" : "bg-white ring-slate-900/[0.06]")}>
           <span className={cn("grid size-9 shrink-0 place-items-center rounded-xl", data.visaRecord ? "bg-emerald-500 text-white" : "bg-slate-100 text-slate-400")}><Stamp className="size-[18px]" /></span>
           <div className="min-w-0 flex-1">
             <p className="text-[13px] font-semibold text-ink">{data.visaRecord ? "Visa on file" : derived.approved ? "Visa approved" : "Visa not issued yet"}</p>
-            <p className="truncate text-[12px] text-ink-3">
+            <p className="text-[12px] text-ink-3 sm:truncate">
               {data.visaRecord
                 ? <>{record?.type ?? "Visa"} · <span className="figure">{record?.number ?? "number pending"}</span>{record?.expiry ? ` · valid until ${formatDate(record.expiry)}` : ""}</>
                 : "Upload the issued visa below — dates are read automatically and stay editable."}
@@ -227,12 +227,12 @@ export function VisaDetail({ data, viewer, today, readiness = null }: { data: Co
 
         {/* Work area: the SAME components as the Student Profile Visa tab */}
         <section aria-label="Visa documents" className="space-y-3">
-          <header className="flex items-center justify-between px-1">
-            <div>
+          <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1">
+            <div className="min-w-0">
               <h3 className="text-[13px] font-bold text-ink">Documents & uploads</h3>
               <p className="text-[12px] text-ink-3">Stored in the student&apos;s central repository · synced with the profile</p>
             </div>
-            <Link href={`/students/${data.student.id}?tab=visa`} className="inline-flex items-center gap-1 text-[12.5px] font-medium text-blue-600 hover:text-blue-700">
+            <Link href={`/students/${data.student.id}?tab=visa`} className="inline-flex min-h-10 items-center gap-1 text-[12.5px] sm:min-h-0 font-medium text-blue-600 hover:text-blue-700">
               Open profile <ExternalLink className="size-3.5" />
             </Link>
           </header>

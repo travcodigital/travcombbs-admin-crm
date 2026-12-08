@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { ChevronDown, CircleAlert, Download, FileText, PencilLine, PlaneTakeoff, SearchX, Wrench, X } from "lucide-react";
 import {
@@ -11,6 +11,7 @@ import { cn, includesQuery } from "@/lib/utils";
 import { useCrmRealtime } from "@/hooks/use-crm-realtime";
 import { SearchInput } from "@/components/ui/search-input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { DesktopOnly, MobileOnly } from "@/components/ui/table";
 import { FlightItineraryDrawer, openTicket } from "./flight-itinerary-drawer";
 
 type Scope = "upcoming" | "all";
@@ -26,7 +27,65 @@ const TD = "truncate px-3 py-2 text-[12.5px] text-ink-2";
 
 /* ------------------------------------------------------------------ shared student table */
 
-function StudentTable({ entries, tickets, onEdit }: { entries: DepartureEntry[]; tickets: Record<string, DepartureTicket>; onEdit: (e: DepartureEntry) => void }) {
+/** Desktop (md+): the 11-column table · phones: one structured card per student with the same fields and actions. */
+function StudentTable(props: { entries: DepartureEntry[]; tickets: Record<string, DepartureTicket>; onEdit: (e: DepartureEntry) => void }) {
+  return <>
+    <DesktopOnly><StudentGrid {...props} /></DesktopOnly>
+    <MobileOnly><StudentCards {...props} /></MobileOnly>
+  </>;
+}
+
+function CardField({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
+  return (
+    <div className={cn("min-w-0", className)}>
+      <dt className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-ink-4">{label}</dt>
+      <dd className="mt-0.5 min-w-0 break-words text-[12.5px] text-ink-2">{children}</dd>
+    </div>
+  );
+}
+
+function StudentCards({ entries, tickets, onEdit }: { entries: DepartureEntry[]; tickets: Record<string, DepartureTicket>; onEdit: (e: DepartureEntry) => void }) {
+  const dash = <span className="text-ink-4">—</span>;
+  return (
+    <ul className="divide-y divide-slate-100">
+      {entries.map((e) => {
+        const s = e.student;
+        const first = e.legs[0];
+        const ticket = e.itinerary.document_id ? tickets[e.itinerary.document_id] : null;
+        const others = [s.alternatePhone && `Alt ${s.alternatePhone}`, s.fatherPhone && `Father ${s.fatherPhone}`, s.motherPhone && `Mother ${s.motherPhone}`].filter(Boolean);
+        return (
+          <li key={s.id} className="px-3.5 py-3">
+            <div className="flex min-w-0 items-start gap-2">
+              <div className="min-w-0 flex-1">
+                <Link href={`/students/${s.id}`} className="block break-words text-[13.5px] font-semibold text-ink underline-offset-2 hover:text-blue-700 hover:underline">{s.name}</Link>
+                <span className="figure block text-[11.5px] text-ink-3">{s.code}</span>
+              </div>
+              {ticket ? (
+                <button type="button" onClick={() => void openTicket(ticket)} aria-label={`Open ${s.name}'s flight ticket`}
+                  className="grid size-10 shrink-0 place-items-center rounded-lg text-ink-3 ring-1 ring-slate-900/[0.08] hover:bg-slate-50"><FileText className="size-4" /></button>
+              ) : null}
+              <button type="button" onClick={() => onEdit(e)} aria-label={`Edit ${s.name}'s flight details`}
+                className="inline-flex h-10 shrink-0 items-center gap-1 rounded-lg px-3 text-[12.5px] font-semibold text-blue-600 ring-1 ring-blue-200 hover:bg-blue-50"><PencilLine className="size-3.5" />Edit</button>
+            </div>
+            <div className="mt-2 rounded-lg bg-slate-50/80 px-3 py-2 ring-1 ring-slate-900/[0.04]">
+              <p className="figure break-words text-[12.5px] font-semibold text-ink">{flightChain(e.legs)}{e.legs.length > 1 ? <span className="ml-1 font-sans text-[11px] font-normal text-ink-4">({e.legs.length} legs)</span> : null}</p>
+              <p className="tabular-nums mt-0.5 text-[12px] text-ink-2">{formatLegDate(first?.departure_date ?? null)} · {first?.departure_time ?? "--:--"}{first?.terminal ? <> · Terminal {first.terminal}</> : null}</p>
+            </div>
+            <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2">
+              <CardField label="Contact"><span className="figure">{s.phone ?? dash}</span>{others.length ? <span className="block text-[11px] text-ink-3">{others.join(" · ")}</span> : null}</CardField>
+              <CardField label="Passport"><span className="figure">{s.passportNumber ?? dash}</span></CardField>
+              <CardField label="Nationality">{s.nationality ?? dash}</CardField>
+              <CardField label="Destination">{s.country}</CardField>
+              <CardField label="University" className="col-span-2">{s.university}</CardField>
+            </dl>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function StudentGrid({ entries, tickets, onEdit }: { entries: DepartureEntry[]; tickets: Record<string, DepartureTicket>; onEdit: (e: DepartureEntry) => void }) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-[980px] table-fixed border-collapse">
@@ -91,28 +150,28 @@ function DepartureSheet({ group, members, tickets, onEdit }: { group: DepartureG
   const via = multi ? group.legs.slice(0, -1).map((l) => l.destination_airport).join(", ") : null;
   return (
     <section aria-label={group.name} className="overflow-hidden rounded-xl bg-white shadow-card ring-1 ring-slate-900/[0.04]">
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2.5 md:py-2">
         <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open}
-          className="inline-flex items-center gap-1.5 rounded-md py-0.5 pr-1 text-[14px] font-semibold text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40">
+          className="inline-flex min-h-10 items-center gap-1.5 rounded-md py-0.5 pr-1 md:min-h-0 text-[14px] font-semibold text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40">
           <ChevronDown className={cn("size-4 text-ink-4 transition-transform duration-150", !open && "-rotate-90")} />
           {group.name}
         </button>
         <span className="figure rounded-md bg-slate-100 px-1.5 py-0.5 text-[12px] font-semibold text-ink-2" title={legChain(group.legs)}>{flightChain(group.legs)}</span>
         <span className="tabular-nums text-[12.5px] text-ink-2"><span className="font-semibold text-ink">{formatLegDate(group.departureDate)}</span> · {group.departureTime}</span>
-        <span className="figure text-[12.5px] text-ink-2">{group.origin} → {group.finalDestination}{via ? <span className="text-ink-4"> via {via}</span> : null}</span>
+        <span className="figure min-w-0 break-words text-[12.5px] text-ink-2">{group.origin} → {group.finalDestination}{via ? <span className="text-ink-4"> via {via}</span> : null}</span>
         {group.terminal ? <span className="text-[12px] text-ink-3">Terminal <span className="font-medium text-ink-2">{group.terminal}</span></span> : null}
         <span className="rounded-full bg-blue-50 px-2 py-px text-[11.5px] font-semibold text-blue-700 ring-1 ring-blue-200/60">
           <span className="tabular-nums">{group.members.length}</span> students
         </span>
         <a href={`/api/departures/export?group=${encodeURIComponent(group.signature)}`} download
-          className="ml-auto inline-flex h-8 items-center gap-1.5 rounded-lg bg-blue-600 px-3 text-[12.5px] font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40">
+          className="ml-auto inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 text-[12.5px] font-semibold text-white max-sm:w-full sm:h-8 shadow-sm transition-colors hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40">
           <Download className="size-3.5" /> Download Departure Sheet
         </a>
       </header>
       {multi && open ? (
-        <ol aria-label="Flight legs" className="flex flex-wrap items-center gap-x-1.5 gap-y-1 border-t border-slate-100 bg-slate-50/50 px-4 py-1.5 text-[11.5px] text-ink-3">
+        <ol aria-label="Flight legs" className="flex flex-wrap items-center gap-x-1.5 gap-y-1 border-t border-slate-100 bg-slate-50/50 px-3.5 py-1.5 max-sm:flex-col max-sm:items-start sm:px-4 text-[11.5px] text-ink-3">
           {group.legs.map((l, i) => (
-            <li key={l.leg_index} className="flex items-center gap-1.5">
+            <li key={l.leg_index} className="flex flex-wrap items-center gap-x-1.5">
               {i > 0 ? <span aria-hidden className="text-ink-4">›</span> : null}
               <span className="figure font-semibold text-ink-2">{displayFlight(l.flight_number)}</span>
               <span className="figure">{l.origin_airport}→{l.destination_airport}</span>
@@ -180,7 +239,7 @@ export function DepartureManager({ board, today }: { board: DepartureBoard; toda
         <SearchInput value={q} onChange={setQ} placeholder="Search name, TRV ID, flight, destination…" className="w-full sm:w-72" />
         <SegmentedControl<Scope> size="sm" ariaLabel="Departure dates" value={scope} onChange={setScope}
           items={[{ value: "upcoming", label: "Upcoming" }, { value: "all", label: "All", count: pastGroups || undefined }]} />
-        {filtered ? <button type="button" onClick={() => setQ("")} className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[12.5px] font-medium text-blue-600 hover:bg-blue-50"><X className="size-3.5" /> Clear</button> : null}
+        {filtered ? <button type="button" onClick={() => setQ("")} className="inline-flex h-10 items-center sm:h-8 gap-1 rounded-lg px-2 text-[12.5px] font-medium text-blue-600 hover:bg-blue-50"><X className="size-3.5" /> Clear</button> : null}
         <p className="ml-auto whitespace-nowrap text-[12.5px] text-ink-3" aria-live="polite">
           <span className="tabular font-semibold text-ink">{groups.length}</span> departure{groups.length === 1 ? "" : "s"} · <span className="tabular">{shownStudents}</span> students
         </p>
@@ -203,11 +262,11 @@ export function DepartureManager({ board, today }: { board: DepartureBoard; toda
       {ungrouped.length ? (
         <section aria-label="Ungrouped departures" className="overflow-hidden rounded-xl bg-white shadow-card ring-1 ring-slate-900/[0.04]">
           <button type="button" onClick={() => setShowUngrouped((o) => !o)} aria-expanded={showUngrouped}
-            className="flex w-full items-center gap-1.5 px-3 py-2 text-left hover:bg-slate-50/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500/40">
+            className="flex w-full flex-wrap items-center gap-1.5 px-3 py-2.5 text-left hover:bg-slate-50/70 sm:py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500/40">
             <ChevronDown className={cn("size-4 text-ink-4 transition-transform duration-150", !showUngrouped && "-rotate-90")} />
             <span className="text-[13px] font-semibold text-ink">Ungrouped</span>
             <span className="tabular-nums text-[12px] text-ink-4">{ungrouped.length}</span>
-            <span className="ml-2 text-[12px] text-ink-3">Complete flights with no matching student yet</span>
+            <span className="text-[12px] text-ink-3 max-sm:basis-full max-sm:pl-[1.375rem] sm:ml-2">Complete flights with no matching student yet</span>
           </button>
           {showUngrouped ? <div className="border-t border-slate-100"><StudentTable entries={ungrouped} tickets={board.tickets} onEdit={setEditing} /></div> : null}
         </section>
@@ -215,7 +274,7 @@ export function DepartureManager({ board, today }: { board: DepartureBoard; toda
 
       {review.length ? (
         <section aria-label="Needs review" className="overflow-hidden rounded-xl bg-white shadow-card ring-1 ring-amber-200/80">
-          <header className="flex items-center gap-2 border-b border-amber-100 bg-amber-50/60 px-4 py-2">
+          <header className="flex items-center gap-2 border-b border-amber-100 bg-amber-50/60 px-3.5 py-2 sm:px-4">
             <CircleAlert className="size-4 text-amber-600" />
             <h2 className="text-[13px] font-semibold text-amber-900">Needs review</h2>
             <span className="tabular-nums text-[12px] text-amber-800/80">{review.length}</span>
@@ -226,20 +285,20 @@ export function DepartureManager({ board, today }: { board: DepartureBoard; toda
               const ticket = ticketOf(e);
               const missing = [...new Set(e.missing.map((m) => missingFieldLabel(m, e.legs.length)))];
               return (
-                <li key={e.student.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2">
-                  <span className="min-w-0 basis-56">
+                <li key={e.student.id} className="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-3.5 py-3 sm:px-4 sm:py-2">
+                  <span className="min-w-0 basis-56 max-sm:flex-1">
                     <Link href={`/students/${e.student.id}`} className="block truncate text-[13px] font-semibold text-ink underline-offset-2 hover:text-blue-700 hover:underline">{e.student.name}</Link>
                     <span className="figure block text-[11.5px] text-ink-3">{e.student.code}</span>
                   </span>
-                  <span className="figure min-w-0 flex-1 truncate text-[12px] text-ink-3" title={e.legs.length ? legChain(e.legs) : undefined}>
+                  <span className="figure min-w-0 flex-1 text-[12px] text-ink-3 max-sm:basis-full max-sm:break-words sm:truncate" title={e.legs.length ? legChain(e.legs) : undefined}>
                     {e.legs.length ? legChain(e.legs) : "No flight details read from the ticket"}
                   </span>
-                  <span className="text-[12px] font-medium text-amber-800">Missing: {missing.join(", ")}</span>
-                  <span className="flex items-center gap-1">
+                  <span className="text-[12px] font-medium text-amber-800 max-sm:basis-full">Missing: {missing.join(", ")}</span>
+                  <span className="flex items-center gap-1 max-sm:w-full max-sm:justify-end">
                     {ticket ? <button type="button" onClick={() => void openTicket(ticket)} aria-label={`Open ${e.student.name}'s flight ticket`} title={ticket.fileName}
-                      className="grid size-8 place-items-center rounded-md text-ink-4 hover:bg-slate-100 hover:text-ink-2"><FileText className="size-3.5" /></button> : null}
+                      className="grid size-10 place-items-center rounded-md text-ink-4 hover:bg-slate-100 hover:text-ink-2 sm:size-8"><FileText className="size-3.5" /></button> : null}
                     <button type="button" onClick={() => setEditing(e)}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-2.5 text-[12.5px] font-semibold text-amber-900 hover:bg-amber-50">
+                      className="inline-flex h-10 items-center sm:h-8 gap-1.5 rounded-lg border border-amber-300 bg-white px-2.5 text-[12.5px] font-semibold text-amber-900 hover:bg-amber-50">
                       <Wrench className="size-3.5" /> Review &amp; Fix
                     </button>
                   </span>
