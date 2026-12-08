@@ -5,11 +5,13 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { clientIpFrom, loginAttempt } from "@/lib/login-rate-limit";
 import {
-  GENERIC_LOGIN_ERROR, GENERIC_RESET_MESSAGE, lockoutMessage, newPasswordSchema, resetRequestSchema, safeNext, signInSchema,
+  GENERIC_LOGIN_ERROR, GENERIC_RESET_MESSAGE, lockoutMessage, mfaPending, newPasswordSchema, resetRequestSchema, safeNext, signInSchema,
+  totpCodeSchema,
 } from "@/lib/auth-model";
 import type { CrmMyStatus } from "@/types/database";
 
-export type SignInState = { error?: string; email?: string };
+export type SignInState = { error?: string; email?: string; /** 053: password accepted; the authenticator code is next. */ mfa?: boolean };
+export type MfaStepState = { error?: string };
 export type ResetRequestState = { done?: boolean; message?: string; error?: string; email?: string };
 export type NewPasswordState = { error?: string; fieldErrors?: Record<string, string> };
 
@@ -54,8 +56,43 @@ export async function signIn(_prev: SignInState, formData: FormData): Promise<Si
     return { error: after.allowed ? GENERIC_LOGIN_ERROR : lockoutMessage(after.retry_after_seconds), email };
   }
 
+  // 053: an account with a verified authenticator factor stays at aal1 (no CRM access) until the code step.
+  const { data: me } = await supabase.rpc("get_my_crm_status");
+  if (mfaPending(me as CrmMyStatus | null)) return { mfa: true, email };
+
   await loginAttempt(parsed.data.email, ip, "success");
   redirect(safeNext(parsed.data.next));
+}
+
+/**
+ * 053: second sign-in step for accounts with TOTP MFA. Uses the aal1 session from the password step (never an id
+ * or email from the form), verifies the code with Supabase Auth (session → aal2), and is rate limited with the
+ * same email + IP lockout as the password.
+ */
+export async function verifyLoginMfa(_prev: MfaStepState, formData: FormData): Promise<MfaStepState> {
+  const supabase = await createClient();
+  const { data: auth } = await supabase.auth.getUser();
+  if (!auth.user?.email) redirect("/login");
+  const email = auth.user.email;
+
+  const parsed = totpCodeSchema.safeParse(String(formData.get("code") ?? ""));
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message };
+
+  const ip = clientIpFrom(await headers());
+  const gate = await loginAttempt(email, ip, "check");
+  if (!gate.allowed) return { error: lockoutMessage(gate.retry_after_seconds) };
+
+  const { data: factors } = await supabase.auth.mfa.listFactors();
+  const factor = factors?.totp?.[0];
+  if (!factor) redirect("/");
+
+  const { error } = await supabase.auth.mfa.challengeAndVerify({ factorId: factor.id, code: parsed.data });
+  if (error) {
+    const after = await loginAttempt(email, ip, "failure");
+    return { error: after.allowed ? "That code is not valid. Check your authenticator app and try again." : lockoutMessage(after.retry_after_seconds) };
+  }
+  await loginAttempt(email, ip, "success");
+  redirect(safeNext(String(formData.get("next") ?? "/")));
 }
 
 /** Ends this device's session (revoked at Supabase Auth) and clears the auth cookies. */

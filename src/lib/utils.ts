@@ -71,6 +71,14 @@ export function formatDateTimeIN(value: string | Date | null | undefined) {
   return `${p.day}/${p.month}/${p.year}, ${p.hour}:${p.minute} ${p.period}`.trim();
 }
 
+/** "05:30 PM IST" (zero-padded 12-hour clock in Asia/Kolkata). */
+export function formatTimeIST(value: string | Date | null | undefined) {
+  if (!value) return "—";
+  if (typeof value === "string" && Number.isNaN(new Date(value).getTime())) return "—";
+  const p = istParts(value);
+  return `${p.hour.padStart(2, "0")}:${p.minute} ${p.period} IST`;
+}
+
 /** "2026-12-04" → "04/12/2026"; null when the value is not a complete ISO day. */
 export function isoToIndian(iso: string | null | undefined) {
   const m = iso ? ISO_DAY.exec(iso.slice(0, 10)) : null;

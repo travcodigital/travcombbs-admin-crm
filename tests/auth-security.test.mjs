@@ -181,3 +181,97 @@ test("migration 052 pins the Owner and keeps the deletion log server-side", () =
   assert.match(sql, /create or replace function public\.delete_student_permanently\(p_student_id uuid\)/);
   assert.match(sql, /grant execute on function public\.fn_check_and_record_login_attempt\(text, text, text\) to service_role;/);
 });
+
+// ---------------------------------------------------------------- 053 MFA + Owner navigation + UI helpers
+import { execFileSync } from "node:child_process";
+import { generateStrongPassword, mfaPending, totpCodeSchema } from "../src/lib/auth-model.ts";
+import { formatTimeIST, formatDateIN } from "../src/lib/utils.ts";
+
+// nav.ts imports lucide-react, which cannot load under the `react-server` condition this suite runs with: read the
+// navigation in a plain Node child process (same TS path hooks) and compare hrefs only.
+function navSnapshot() {
+  const script = [
+    'import("./src/components/shell/nav.ts").then((n) => {',
+    '  const hrefs = (groups) => groups.flatMap((g) => g.items.flatMap((i) => [i.href, ...(i.children ?? []).map((c) => c.href)]));',
+    '  const out = {};',
+    '  for (const owner of [true, false]) out[owner] = { rail: hrefs(n.navGroupsFor(owner)), drawer: hrefs(n.mobileNavGroupsFor(owner)), palette: n.paletteNavItems(owner).map((i) => i.href) };',
+    '  out.crumbs = { log: n.crumbsFor("/deleted-students"), users: n.crumbsFor("/settings/users") };',
+    '  process.stdout.write(JSON.stringify(out));',
+    '});',
+  ].join("\n");
+  return JSON.parse(execFileSync(process.execPath, ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--import", "./tests/ts-paths.mjs", "--input-type=module", "-e", script],
+    { cwd: new URL("..", import.meta.url), encoding: "utf8" }));
+}
+
+test("MFA: pending only when a verified factor exists and the session has not passed it", () => {
+  assert.equal(mfaPending({ mfa_enrolled: true, mfa_satisfied: false }), true);
+  assert.equal(mfaPending({ mfa_enrolled: true, mfa_satisfied: true }), false);
+  assert.equal(mfaPending({ mfa_enrolled: false, mfa_satisfied: true }), false);
+  assert.equal(mfaPending({}), false, "before 053 the fields are absent");
+  assert.equal(mfaPending(null), false);
+  const d = authorize({ role: "owner", status: "active", mfaPending: true }, "owner");
+  assert.equal(d.ok, false); assert.equal(d.code, "MFA_REQUIRED"); assert.equal(d.status, 401);
+  assert.equal(authorize({ role: "standard", status: "removed", mfaPending: true }, "active").code, "ACCOUNT_REMOVED", "removal wins");
+  assert.equal(totpCodeSchema.parse(" 123 456 "), "123456");
+  assert.equal(totpCodeSchema.parse("123-456"), "123456");
+  for (const bad of ["12345", "1234567", "abcdef", ""]) assert.ok(!totpCodeSchema.safeParse(bad).success, bad);
+});
+
+test("generated passwords always satisfy the password policy", () => {
+  const seen = new Set();
+  for (let i = 0; i < 200; i++) {
+    const p = generateStrongPassword();
+    assert.ok(passwordSchema.safeParse(p).success, p);
+    assert.equal(p.length, 16);
+    assert.match(p, /[a-z]/); assert.match(p, /[A-Z]/); assert.match(p, /[2-9]/); assert.match(p, /[!@#$%*+\-=?]/);
+    assert.doesNotMatch(p, /[O0Il1]/, "no ambiguous characters");
+    seen.add(p);
+  }
+  assert.equal(seen.size, 200);
+  assert.equal(generateStrongPassword(4).length, 12, "minimum length 12");
+  assert.equal(generateStrongPassword(500).length, PASSWORD_MAX);
+});
+
+test("navigation: Owner-only links appear only for the Owner (visibility; the server still enforces)", () => {
+  const nav = navSnapshot();
+  for (const forOwner of [true, false]) {
+    const { rail, drawer, palette } = nav[forOwner];
+    for (const list of [rail, drawer, palette]) assert.equal(list.includes("/deleted-students"), forOwner);
+    assert.equal(drawer.includes("/settings/users"), forOwner);
+    assert.equal(palette.includes("/settings/users"), forOwner);
+    assert.ok(!rail.includes("/settings/users"), "the rail shows Settings; User Management is a Settings tab");
+    for (const list of [rail, drawer, palette]) assert.ok(list.includes("/students") && list.some((h) => h.startsWith("/settings")));
+  }
+  assert.ok(OWNER_ONLY_PATHS.includes("/settings/users") && OWNER_ONLY_PATHS.includes("/deleted-students"), "nav targets match the proxy-guarded routes");
+  assert.deepEqual(nav.crumbs.log, [{ label: "Deleted Students Log" }]);
+  assert.deepEqual(nav.crumbs.users.map((c) => c.label), ["Settings & Fees", "User Management"]);
+});
+
+test("deletion date / time display: DD/MM/YYYY and hh:mm AM/PM IST", () => {
+  assert.equal(formatDateIN("2026-12-01T18:29:59Z"), "01/12/2026");
+  assert.equal(formatTimeIST("2026-12-01T18:29:59Z"), "11:59 PM IST");
+  assert.equal(formatDateIN("2026-12-01T18:30:00Z"), "02/12/2026");
+  assert.equal(formatTimeIST("2026-12-01T18:30:00Z"), "12:00 AM IST");
+  assert.equal(formatTimeIST("2026-12-01T03:35:00Z"), "09:05 AM IST");
+  assert.equal(formatTimeIST(null), "—");
+});
+
+test("Owner screens are server-guarded and never trust client role state", () => {
+  for (const f of ["src/app/(portal)/settings/users/page.tsx", "src/app/(portal)/deleted-students/page.tsx"]) {
+    assert.match(read(f), /await requireOwnerPage\(\);/, f);
+  }
+  const mfa = read("src/app/actions/mfa.ts");
+  for (const fn of ["getOwnerMfaStatus", "startOwnerMfaEnrollment", "verifyOwnerMfaEnrollment", "cancelOwnerMfaEnrollment", "disableOwnerMfa"]) {
+    const body = mfa.slice(mfa.indexOf(`export async function ${fn}`));
+    assert.ok(body.indexOf("await guard()") > 0 && body.indexOf("await guard()") < body.indexOf("createClient()"), `${fn}: requireOwner first`);
+  }
+  assert.doesNotMatch(mfa, /createAdminClient/, "MFA uses the Owner's own session");
+  const login = read("src/app/actions/auth.ts");
+  assert.match(login, /mfaPending\(me as CrmMyStatus \| null\)\) return \{ mfa: true/);
+  assert.match(login, /challengeAndVerify/);
+  // Client components only use isOwner for visibility; the mutations they call re-check on the server.
+  for (const f of ["src/components/settings/user-management.tsx", "src/components/settings/owner-mfa-card.tsx", "src/components/deleted-students/deleted-log-filters.tsx"]) {
+    assert.doesNotMatch(read(f), /isOwner|OWNER_EMAIL|jadengomindes/, f);
+  }
+  assert.doesNotMatch(read("src/app/login/login-form.tsx"), /sign ?up|create account|register/i, "no public sign-up UI");
+});

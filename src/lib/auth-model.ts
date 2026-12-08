@@ -66,6 +66,28 @@ export const createUserSchema = z
 
 export const removeUserSchema = z.object({ userId: z.uuid() });
 
+/** 6-digit TOTP code (spaces / dashes from copy-paste are ignored). */
+export const totpCodeSchema = z.string().transform((v) => v.replace(/[\s-]/g, "")).pipe(z.string().regex(/^\d{6}$/, "Enter the 6-digit code from your authenticator app."));
+
+/**
+ * 053: MFA state from the database (get_my_crm_status). Pending = the account has a verified factor and this
+ * session has not completed it (aal1). Before 053 the fields are absent → never pending.
+ */
+export const mfaPending = (status: { mfa_enrolled?: boolean; mfa_satisfied?: boolean } | null | undefined) =>
+  !!status && status.mfa_enrolled === true && status.mfa_satisfied === false;
+
+/** Strong random password that satisfies passwordSchema (letters + digits + symbols, no ambiguous characters). */
+export function generateStrongPassword(length = 16, random: (n: number) => Uint32Array = (n) => crypto.getRandomValues(new Uint32Array(n))) {
+  const lower = "abcdefghijkmnpqrstuvwxyz", upper = "ABCDEFGHJKLMNPQRSTUVWXYZ", digits = "23456789", symbols = "!@#$%*+-=?";
+  const all = lower + upper + digits + symbols;
+  const size = Math.min(Math.max(length, 12), PASSWORD_MAX);
+  const r = random(size * 2);
+  const chars = [lower, upper, digits, symbols].map((set, i) => set[r[i] % set.length]);
+  for (let i = chars.length; i < size; i++) chars.push(all[r[i] % all.length]);
+  for (let i = chars.length - 1; i > 0; i--) { const j = r[size + i] % (i + 1); [chars[i], chars[j]] = [chars[j], chars[i]]; }
+  return chars.join("");
+}
+
 // ---------------------------------------------------------------- Role guards (DB values in, decision out)
 export type CrmUser = {
   id: string;
@@ -74,16 +96,20 @@ export type CrmUser = {
   role: CrmRole;
   status: CrmUserStatus;
   createdAt: string;
+  /** 053: has a verified TOTP factor / this session still needs the code (aal1). From the database. */
+  mfaEnrolled: boolean;
+  mfaPending: boolean;
 };
 
 export type AuthRequirement = "active" | "owner";
 export type AuthDecision =
   | { ok: true }
-  | { ok: false; status: 401 | 403; code: "UNAUTHENTICATED" | "ACCOUNT_REMOVED" | "FORBIDDEN"; message: string };
+  | { ok: false; status: 401 | 403; code: "UNAUTHENTICATED" | "ACCOUNT_REMOVED" | "MFA_REQUIRED" | "FORBIDDEN"; message: string };
 
-export function authorize(user: Pick<CrmUser, "role" | "status"> | null, need: AuthRequirement): AuthDecision {
+export function authorize(user: (Pick<CrmUser, "role" | "status"> & { mfaPending?: boolean }) | null, need: AuthRequirement): AuthDecision {
   if (!user) return { ok: false, status: 401, code: "UNAUTHENTICATED", message: "Sign in to continue." };
   if (user.status !== "active") return { ok: false, status: 403, code: "ACCOUNT_REMOVED", message: REMOVED_ACCOUNT_MESSAGE };
+  if (user.mfaPending) return { ok: false, status: 401, code: "MFA_REQUIRED", message: "Enter your authenticator code to continue." };
   if (need === "owner" && user.role !== "owner") {
     return { ok: false, status: 403, code: "FORBIDDEN", message: "Only the Owner can do this." };
   }

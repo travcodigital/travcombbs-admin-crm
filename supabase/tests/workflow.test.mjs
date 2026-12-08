@@ -4589,3 +4589,41 @@ ok('052: success clears the email + IP', (await attempt('victim@travco.test','10
 for (let i=0;i<25;i++) await attempt(`spray${i}@travco.test`,'10.9.9.9','failure');
 ok('052: password spraying from one IP is capped across emails', !(await attempt('fresh@travco.test','10.9.9.9','check')).allowed && (await attempt('fresh@travco.test','10.9.9.8','check')).allowed);
 }
+
+// ---------------------------------------------------------------- 053 TOTP MFA enforcement (Owner, optional per account)
+{
+const sql053 = readSql(laterMigrations.find(name => name.startsWith('053')));
+await db.exec(sql053);
+const fnHash053 = async () => JSON.stringify((await db.query(`select p.proname, md5(pg_get_functiondef(p.oid)) h from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+  where n.nspname='public' and p.proname in ('fn_is_active_crm_user','fn_crm_mfa_satisfied','fn_crm_pre_request','get_my_crm_status') order by 1`)).rows);
+const h053 = await fnHash053(); await db.exec(sql053);
+ok('053 is idempotent on re-run', h053 === await fnHash053());
+const asAal = async (user, aal, sql, params=[]) => {
+  await db.exec('reset role');
+  await db.query(`select set_config('request.jwt.claim.sub',$1,false), set_config('request.jwt.claims',$2,false)`, [U[user], JSON.stringify({ sub: U[user], aal })]);
+  await db.exec('set role authenticated');
+  try { return (await db.query(sql, params)).rows; } finally { await db.exec('reset role'); await db.query("select set_config('request.jwt.claims','',false)"); } };
+ok('053: without an Auth factor table nobody is MFA-enrolled (aal1 is enough)', (await asAal('owner','aal1','select fn_is_active_crm_user() a'))[0].a===true);
+await db.exec("create table if not exists auth.mfa_factors (id uuid primary key default gen_random_uuid(), user_id uuid not null, status text not null)");
+await db.query("insert into auth.mfa_factors(user_id,status) values($1,'unverified')",[U.owner]);
+ok('053: an unverified factor never changes access', (await asAal('owner','aal1','select fn_is_active_crm_user() a, get_my_crm_status() s'))[0].a===true
+  && (await asAal('owner','aal1','select get_my_crm_status() s'))[0].s.mfa_enrolled===false);
+await db.query("insert into auth.mfa_factors(user_id,status) values($1,'verified')",[U.owner]);
+const st1 = (await asAal('owner','aal1','select get_my_crm_status() s'))[0].s;
+ok('053: an enrolled Owner at aal1 is reported as needing the code', st1.mfa_enrolled===true && st1.mfa_satisfied===false && st1.status==='active' && st1.role==='owner');
+ok('053: … and is refused by every RLS-gated read', (await asAal('owner','aal1','select fn_is_active_crm_user() a, fn_is_crm_owner() o, (select count(*)::int from students) n'))
+  .every(r => r.a===false && r.o===false && r.n===0));
+try { await asAal('owner','aal1','select fn_crm_pre_request()'); ok('053: pre-request refuses aal1', false); }
+catch (e) { ok('053: the pre-request hook answers MFA_REQUIRED at aal1', e.hint==='MFA_REQUIRED'); }
+try { await asAal('owner','aal1','select crm_list_users()'); ok('053: owner RPC refuses aal1', false); }
+catch (e) { ok('053: Owner RPCs answer MFA_REQUIRED at aal1', e.hint==='MFA_REQUIRED'); }
+ok('053: the Deleted Students Log is empty to an aal1 Owner', (await asAal('owner','aal1','select count(*)::int n from deleted_students_log'))[0].n===0);
+const st2 = (await asAal('owner','aal2','select get_my_crm_status() s, fn_is_active_crm_user() a, fn_is_crm_owner() o, (select count(*)::int from deleted_students_log) n'))[0];
+ok('053: at aal2 the Owner has full access again', st2.s.mfa_satisfied===true && st2.a===true && st2.o===true && st2.n>=1);
+await asAal('owner','aal2','select fn_crm_pre_request()');
+ok('053: accounts without a factor are unaffected at aal1', (await asAal('late','aal1','select fn_is_active_crm_user() a'))[0].a===true);
+ok('053: a removed user is still reported as removed first', await asAal('std','aal2','select fn_crm_pre_request()').then(()=>false).catch(e => e.hint==='ACCOUNT_REMOVED'));
+await expectErr('053: clients cannot probe other users\' factors', 'late','select fn_crm_mfa_enrolled($1)',[U.owner],'permission denied');
+await db.query("delete from auth.mfa_factors where user_id=$1",[U.owner]);
+ok('053: removing the factor restores aal1 access', (await asAal('owner','aal1','select fn_is_active_crm_user() a'))[0].a===true);
+}

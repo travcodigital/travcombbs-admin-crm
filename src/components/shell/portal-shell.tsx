@@ -12,7 +12,7 @@ export type ShellProfile = SidebarProfile;
 /** Dark executive sidebar + 64px command bar + porcelain canvas. */
 export function PortalShell({ profile, counts, children }: { profile: ShellProfile; counts: NavCounts; children: ReactNode }) {
   return (
-    <ShellProvider role={profile.role} counts={counts}>
+    <ShellProvider role={profile.role} isOwner={profile.isOwner} counts={counts}>
       {/* overflow-x: clip (not hidden) guards against horizontal page scroll without creating a scroll container, so sticky headers keep pinning. */}
       <div className="flex min-h-dvh overflow-x-clip bg-canvas">
         <Suspense fallback={<><div aria-hidden className="hidden w-[264px] shrink-0 rail-collapsed:w-[88px] lg:block" /><div className="fixed bottom-3 left-3 top-3 hidden w-[252px] rounded-2xl bg-[#131726] rail-collapsed:w-[76px] lg:block" /></>}>

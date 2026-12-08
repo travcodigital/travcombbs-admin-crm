@@ -19,6 +19,7 @@ import "server-only";
  */
 
 import { activationMessage } from "@/lib/activation-copy";
+import { mfaPending } from "@/lib/auth-model";
 import { z } from "zod";
 import type { PostgrestError } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
@@ -268,7 +269,7 @@ async function resolveActor(supabase: ServerClient): Promise<Actor | null> {
   // No RBAC between active users (026); the legacy role is recorded for audit only.
   const { data: status } = await supabase.rpc("get_my_crm_status");
   const me = status as CrmMyStatus | null;
-  return { id: userId, role: me?.legacy_role ?? null, active: me?.id === userId && me.status === "active" };
+  return { id: userId, role: me?.legacy_role ?? null, active: me?.id === userId && me.status === "active" && !mfaPending(me) };
 }
 
 /** Best-effort audit of a blocked attempt. Never throws, never blocks the response. */

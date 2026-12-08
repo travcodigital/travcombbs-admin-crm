@@ -3,7 +3,7 @@ import "server-only";
 import { cache } from "react";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { authorize, type AuthDecision, type CrmUser } from "@/lib/auth-model";
+import { authorize, mfaPending, type AuthDecision, type CrmUser } from "@/lib/auth-model";
 import type { AppRole, CrmMyStatus } from "@/types/database";
 
 export type { CrmUser } from "@/lib/auth-model";
@@ -16,6 +16,9 @@ export type StaffProfile = {
   role: AppRole;
   /** 052: owner | standard — from the database, never from the client. */
   crmRole: CrmUser["role"];
+  /** Server-verified (database role). For navigation visibility only — every Owner feature re-checks on the server. */
+  isOwner: boolean;
+  mfaEnrolled: boolean;
   isActive: boolean;
   createdAt: string;
 };
@@ -53,6 +56,8 @@ const loadCurrentUser = cache(async (): Promise<CurrentUser> => {
       role: status.role,
       status: status.status,
       createdAt: status.created_at,
+      mfaEnrolled: status.mfa_enrolled === true,
+      mfaPending: mfaPending(status),
     },
   };
 });
@@ -65,6 +70,8 @@ export async function getCurrentCrmUser(): Promise<CrmUser | null> {
 
 /** Route used to clear the cookies of a removed user (Server Components cannot write cookies). */
 const REMOVED_SIGNOUT = "/auth/signout?reason=removed";
+/** 053: password accepted, authenticator code still required. */
+const MFA_STEP = "/login?mfa=1";
 
 /**
  * Pages / layouts: guarantees an ACTIVE CRM user. No session → /login; removed → signed out and sent to /login.
@@ -74,6 +81,7 @@ export async function requireActiveUser(): Promise<CrmUser> {
   if (current.kind === "anonymous") redirect("/login");
   if (current.kind === "unknown") redirect(REMOVED_SIGNOUT);
   if (current.user.status !== "active") redirect(REMOVED_SIGNOUT);
+  if (current.user.mfaPending) redirect(MFA_STEP);
   return current.user;
 }
 
@@ -95,6 +103,13 @@ export async function checkAccess(need: "active" | "owner"): Promise<{ ok: true;
   return { ok: true, user: user! };
 }
 
+/** Pages that are Owner-only: non-owners are sent to the Command Center (the proxy already does this). */
+export async function requireOwnerPage(): Promise<CrmUser> {
+  const user = await requireActiveUser();
+  if (user.role !== "owner") redirect("/");
+  return user;
+}
+
 /**
  * Owner-only work. Throws CrmAuthError (401 / 403) for anyone else — the caller maps it to a response.
  * The database enforces the same rule again (fn_is_crm_owner / fn_require_crm_owner).
@@ -113,10 +128,14 @@ export const getStaffContext = cache(async (): Promise<StaffContext> => {
   const current = await loadCurrentUser();
   if (current.kind === "anonymous") redirect("/login");
   if (current.kind === "unknown" || current.user.status !== "active") redirect(REMOVED_SIGNOUT);
+  if (current.user.mfaPending) redirect(MFA_STEP);
   const u = current.user;
   return {
     status: "active",
-    profile: { id: u.id, email: u.email, fullName: u.fullName, role: current.legacyRole, crmRole: u.role, isActive: true, createdAt: u.createdAt },
+    profile: {
+      id: u.id, email: u.email, fullName: u.fullName, role: current.legacyRole, crmRole: u.role, isOwner: u.role === "owner",
+      mfaEnrolled: u.mfaEnrolled, isActive: true, createdAt: u.createdAt,
+    },
   };
 });
 

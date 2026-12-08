@@ -50,10 +50,10 @@ export function ForgotPasswordForm({ expired }: { expired: boolean }) {
       {expired && !state.error ? <ErrorLine id="reset-expired">That reset link is invalid or has expired. Request a new one.</ErrorLine> : null}
       <div className="space-y-1.5">
         <label htmlFor="email" className="text-[13px] font-medium text-ink">
-          Work email
+          Email address
         </label>
         <input
-          id="email" name="email" type="email" autoComplete="username" required autoFocus defaultValue={state.email}
+          id="email" name="email" type="email" inputMode="email" autoCapitalize="none" spellCheck={false} autoComplete="username" required autoFocus defaultValue={state.email}
           placeholder="name@travco.in" aria-invalid={invalid} aria-describedby={invalid ? "reset-error" : undefined} className={inputClass}
         />
       </div>

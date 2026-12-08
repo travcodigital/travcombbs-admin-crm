@@ -1,6 +1,10 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
+import { redirect } from "next/navigation";
 import { hasSupabaseEnv } from "@/lib/env";
+import { mfaPending, safeNext } from "@/lib/auth-model";
+import { createClient } from "@/lib/supabase/server";
+import type { CrmMyStatus } from "@/types/database";
 import { AuthFrame } from "./auth-frame";
 import { LoginForm, LoginFormSkeleton, type LoginNotice } from "./login-form";
 
@@ -10,10 +14,24 @@ type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 async function LoginFormWithParams({ searchParams }: { searchParams: SearchParams }) {
   const params = await searchParams;
-  const next = typeof params.next === "string" ? params.next : "/";
+  const next = safeNext(typeof params.next === "string" ? params.next : "/");
   const notice: LoginNotice | null =
     params.error === "removed" || params.error === "inactive" ? "removed" : params.reset === "1" ? "reset" : null;
-  return <LoginForm next={next} notice={notice} />;
+
+  // 053: a password-verified session that still owes its authenticator code resumes at the code step; a fully
+  // signed-in user sent here (e.g. ?mfa=1 after verifying) continues into the portal.
+  let mfaStep = false;
+  if (params.mfa === "1") {
+    const supabase = await createClient();
+    const { data } = await supabase.auth.getUser();
+    if (data.user) {
+      const { data: me } = await supabase.rpc("get_my_crm_status");
+      const status = me as CrmMyStatus | null;
+      if (status?.status === "active" && !mfaPending(status)) redirect(next);
+      mfaStep = status?.status === "active";
+    }
+  }
+  return <LoginForm next={next} notice={notice} mfaStep={mfaStep} />;
 }
 
 export default function LoginPage({ searchParams }: { searchParams: SearchParams }) {

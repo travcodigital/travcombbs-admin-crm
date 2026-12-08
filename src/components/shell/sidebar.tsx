@@ -6,15 +6,16 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { ChevronLeft, LogOut, X } from "lucide-react";
 import { signOut } from "@/app/actions/auth";
 import type { AppRole } from "@/types/database";
-import { cn, initials, ROLE_LABELS } from "@/lib/utils";
+import { cn, initials } from "@/lib/utils";
 import { BrandMark } from "./brand";
-import { MOBILE_NAV_GROUPS, NAV_GROUPS, isActiveItem, type NavItem } from "./nav";
+import { isActiveItem, mobileNavGroupsFor, navGroupsFor, type NavItem } from "./nav";
 import { pushOverlay } from "@/components/ui/overlay-stack";
 import { useShell } from "./shell-context";
 import { useVecoShortcut } from "@/components/veco/veco-drawer";
 import { VecoOrb } from "@/components/veco/veco-orb";
 
-export type SidebarProfile = { fullName: string | null; email: string; role: AppRole };
+/** `isOwner` comes from the server (database role); it only decides which links are shown. */
+export type SidebarProfile = { fullName: string | null; email: string; role: AppRole; isOwner: boolean };
 
 const EASE = "duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]";
 /** Labels fade + collapse width (no wrapping glitch mid-animation). */
@@ -191,7 +192,7 @@ function SidebarBody({ profile, collapsible, onNavigate }: { profile: SidebarPro
 
       {/* Navigation */}
       <nav aria-label="Primary" className={cn("min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-3 py-2 [scrollbar-color:#2a3150_transparent]", c("rail-collapsed:overflow-visible"))}>
-        {(collapsible ? NAV_GROUPS : MOBILE_NAV_GROUPS).map((group) => {
+        {(collapsible ? navGroupsFor(profile.isOwner) : mobileNavGroupsFor(profile.isOwner)).map((group) => {
           const items = group.items;
           if (!items.length) return null;
           return (
@@ -214,16 +215,17 @@ function SidebarBody({ profile, collapsible, onNavigate }: { profile: SidebarPro
       {/* User + sign out */}
       <div className={cn("shrink-0 border-t border-white/[0.08] p-3", c("rail-collapsed:px-0"))}>
         <div className={cn("flex items-center gap-2.5", c("rail-collapsed:flex-col rail-collapsed:gap-2"))}>
-          <span className="grid size-9 shrink-0 place-items-center rounded-full bg-gradient-to-br from-blue-600 to-indigo-600 text-[11.5px] font-bold text-white ring-2 ring-white/10" title={name}>
+          <span className="grid size-9 shrink-0 place-items-center rounded-full bg-gradient-to-br from-blue-600 to-indigo-600 text-[11.5px] font-bold text-white ring-2 ring-white/10" title={`${name} · ${profile.email}`}>
             {initials(name)}
           </span>
           <div className={cn("min-w-0 max-w-[150px] flex-1 opacity-100", FADE, c("rail-collapsed:max-w-0 rail-collapsed:flex-none rail-collapsed:opacity-0"), !collapsible && "max-w-none")}>
-            <p className="truncate text-[13px] font-semibold text-white" title={name}>
-              {name}
+            <p className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate text-[13px] font-semibold text-white" title={name}>{name}</span>
+              {profile.isOwner ? (
+                <span className="shrink-0 rounded-full border border-amber-300/25 bg-amber-400/15 px-1.5 text-[10px] font-semibold leading-[16px] text-amber-200">Owner</span>
+              ) : null}
             </p>
-            <p className="mt-0.5 inline-flex max-w-full rounded-full border border-indigo-400/20 bg-indigo-500/20 px-1.5 text-[10.5px] font-semibold leading-[18px] text-indigo-200">
-              <span className="truncate">{ROLE_LABELS[profile.role]}</span>
-            </p>
+            <p className="mt-0.5 truncate text-[11.5px] text-slate-400" title={profile.email}>{profile.email}</p>
           </div>
           <form action={signOut}>
             <button type="submit" aria-label="Sign out" title="Sign out" className={cn("grid size-9 place-items-center rounded-lg bg-white/[0.08] text-white transition-colors duration-150 hover:bg-white/[0.15]", !collapsible && "size-10")}>

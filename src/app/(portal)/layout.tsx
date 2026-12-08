@@ -33,7 +33,7 @@ export default async function PortalLayout({ children }: { children: ReactNode }
 
   const counts = await loadNavCounts();
   return (
-    <PortalShell profile={{ fullName: ctx.profile.fullName, email: ctx.profile.email, role: ctx.profile.role }} counts={counts}>
+    <PortalShell profile={{ fullName: ctx.profile.fullName, email: ctx.profile.email, role: ctx.profile.role, isOwner: ctx.profile.isOwner }} counts={counts}>
       {children}
     </PortalShell>
   );

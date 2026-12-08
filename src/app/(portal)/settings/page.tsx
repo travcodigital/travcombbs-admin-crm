@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { CatalogEditor } from "@/components/settings/catalog-editor";
 import { catalogSections, type CatalogTable } from "@/lib/settings";
 import { Settings } from "lucide-react";
+import { redirect } from "next/navigation";
 import { requireStaff } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { Card, CardHeader } from "@/components/ui/card";
@@ -19,10 +20,13 @@ import { loadRefundRegister } from "@/lib/refunds";
 export const metadata: Metadata = { title: "Settings" };
 
 export default async function SettingsPage({searchParams}:{searchParams:Promise<{tab?:string}>}) {
-  await requireStaff();
+  const staff = await requireStaff();
+  const sp = await searchParams;
+  // Old-style link to the Owner tab → its own (proxy- and server-guarded) route.
+  if (sp.tab === "users") redirect("/settings/users");
   const supabase = await createClient();
-  const tab = settingsTab((await searchParams).tab);
-  const tabs = <SettingsTabs active={tab} />;
+  const tab = settingsTab(sp.tab);
+  const tabs = <SettingsTabs active={tab} isOwner={staff.isOwner} />;
   // Forex Calculator and Refunds Register reuse their own components and loaders (moved here from the sidebar).
   if (tab === "forex") return <div className="space-y-5"><h1 className="text-[22px] font-semibold">Settings</h1>{tabs}<ForexCalculator embedded /></div>;
   if (tab === "refunds") {

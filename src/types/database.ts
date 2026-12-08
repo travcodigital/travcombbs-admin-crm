@@ -95,6 +95,8 @@ export type CrmUserSummary = {
 };
 export type CrmMyStatus = {
   id: string; email: string; full_name: string | null; role: CrmRole; status: CrmUserStatus; legacy_role: AppRole; created_at: string;
+  /** 053: a verified TOTP factor exists / the session meets it (aal2, or no factor). Absent before 053. */
+  mfa_enrolled?: boolean; mfa_satisfied?: boolean;
 };
 export type LoginAttemptState = { allowed: boolean; failures: number; retry_after_seconds: number };
 

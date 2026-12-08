@@ -18,6 +18,8 @@ type ShellState = {
   enrollmentOpen: boolean;
   setEnrollmentOpen: Dispatch<SetStateAction<boolean>>;
   role: AppRole;
+  /** Server-verified (database role) — navigation visibility only; Owner features re-check on the server. */
+  isOwner: boolean;
   counts: NavCounts;
   commandOpen: boolean;
   setCommandOpen: (open: boolean | ((prev: boolean) => boolean)) => void;
@@ -30,7 +32,7 @@ type ShellState = {
 
 const ShellContext = createContext<ShellState | null>(null);
 
-export function ShellProvider({ role, counts, children }: { role: AppRole; counts: NavCounts; children: ReactNode }) {
+export function ShellProvider({ role, isOwner = false, counts, children }: { role: AppRole; isOwner?: boolean; counts: NavCounts; children: ReactNode }) {
   const [headerContent, setHeaderContent] = useState<HeaderContent | null>(null);
   const [enrollmentOpen, setEnrollmentOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
@@ -47,8 +49,8 @@ export function ShellProvider({ role, counts, children }: { role: AppRole; count
     }
   }, []);
   const value = useMemo(
-    () => ({ role, counts, headerContent, setHeaderContent, enrollmentOpen, setEnrollmentOpen, commandOpen, setCommandOpen, mobileNavOpen, setMobileNavOpen, toggleRail, vecoOpen, setVecoOpen }),
-    [role, counts, headerContent, enrollmentOpen, commandOpen, mobileNavOpen, toggleRail, vecoOpen],
+    () => ({ role, isOwner, counts, headerContent, setHeaderContent, enrollmentOpen, setEnrollmentOpen, commandOpen, setCommandOpen, mobileNavOpen, setMobileNavOpen, toggleRail, vecoOpen, setVecoOpen }),
+    [role, isOwner, counts, headerContent, enrollmentOpen, commandOpen, mobileNavOpen, toggleRail, vecoOpen],
   );
   return <ShellContext value={value}>{children}</ShellContext>;
 }
