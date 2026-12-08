@@ -25,7 +25,7 @@ function DetailList({ rows }: { rows: [string, ReactNode][] }) {
   return (
     <dl className="divide-y divide-line-soft rounded-lg border border-line">
       {rows.map(([k, v]) => (
-        <div key={k} className="grid grid-cols-[120px_minmax(0,1fr)] items-center gap-3 px-3 py-2.5 text-[13px]">
+        <div key={k} className="grid grid-cols-[96px_minmax(0,1fr)] items-center gap-3 px-3 py-2.5 text-[13px] sm:grid-cols-[120px_minmax(0,1fr)]">
           <dt className="text-ink-3">{k}</dt>
           <dd className="min-w-0 text-ink-2">{v}</dd>
         </div>
@@ -301,7 +301,7 @@ export function ScheduleInterviewDrawer({
             ]}
           />
         </div>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 min-[400px]:grid-cols-2">
           <Field label="Date" htmlFor="iv-date" required>
             <IndianDateInput id="iv-date" value={date} min={today} onChange={setDate} />
           </Field>
@@ -309,7 +309,7 @@ export function ScheduleInterviewDrawer({
             <Input id="iv-time" type="time" value={time} onChange={(e) => setTime(e.target.value)} />
           </Field>
         </div>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 min-[400px]:grid-cols-2">
           <Field label="Duration" htmlFor="iv-duration">
             <Select id="iv-duration" value={duration} onChange={(e) => setDuration(e.target.value)}>
               {[15, 30, 45, 60, 90].map((m) => (
@@ -330,7 +330,7 @@ export function ScheduleInterviewDrawer({
           </Field>
         </div>
         <Field label={mode === "in_person" ? "Venue" : "Meeting link / phone"} htmlFor="iv-location">
-          <Input id="iv-location" value={location} onChange={(e) => setLocation(e.target.value)} placeholder={mode === "online" ? "https://meet.google.com/…" : ""} />
+          <Input id="iv-location" inputMode={mode === "online" ? "url" : mode === "phone" ? "tel" : undefined} value={location} onChange={(e) => setLocation(e.target.value)} placeholder={mode === "online" ? "https://meet.google.com/…" : ""} />
         </Field>
         <Field label="Notes" htmlFor="iv-notes">
           <Textarea id="iv-notes" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Panel, preparation notes…" />

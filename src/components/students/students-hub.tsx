@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, CheckCircle2, Search, X, Clock, GraduationCap, Layers, Plus, ShieldCheck, Users } from "lucide-react";
@@ -8,11 +9,14 @@ import type { CountryOption, OnboardingOptions, UniversityOption } from "@/lib/s
 import { isPending, isProcessing, isVisaApproved } from "@/lib/roster-metrics";
 import { stageLabel } from "@/lib/dms";
 import { cn, includesQuery } from "@/lib/utils";
+import { DesktopOnly, MobileOnly } from "@/components/ui/table";
 import { AddStudentModal } from "./add-student-modal";
 
 type Kpi = "all" | "pending" | "processing" | "visa";
 
 const CARD = "rounded-2xl bg-white ring-1 ring-slate-900/[0.05] shadow-[0_4px_20px_rgba(15,23,42,0.04)]";
+/** Phones: the filters share rows (two per row, Stage full width) and never exceed the screen. */
+const MOBILE_SELECT = "max-sm:h-10 max-sm:max-w-none max-sm:flex-1 max-sm:basis-[8rem]";
 const SELECT = "h-9 rounded-xl border border-slate-200/80 bg-white px-3 text-[13px] text-slate-700 outline-none transition-shadow focus:ring-2 focus:ring-blue-500/20";
 
 // KPI predicates are the same ones the roster summaries use, so a card number always equals its filtered rows.
@@ -58,6 +62,54 @@ const PILL = {
   amber: "bg-amber-50 text-amber-700 ring-amber-200/70",
   rose: "bg-rose-50 text-rose-700 ring-rose-200/70",
 } as const;
+
+/** NEXT STEP cell content — shared by the desktop table and the mobile cards. */
+function NextStep({ s }: { s: RosterStudent }) {
+  const na = s.nextAction;
+  const done = s.status === "completed" || s.allStagesComplete;
+  const nextLabel = na ? (na.newStage ? `${stageLabel(na.stageNumber)} · ${na.title}` : na.title) : "";
+  if (na) {
+    return (
+      <span className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-slate-200/70 bg-slate-100/80 px-2.5 py-1 text-[12px] font-medium text-slate-700" title={nextLabel}>
+        <ArrowRight className="size-3 shrink-0 text-slate-400" /><span className="truncate">{nextLabel}</span>
+      </span>
+    );
+  }
+  if (done) return <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200/70 bg-emerald-50 px-2.5 py-1 text-[12px] font-medium text-emerald-700"><CheckCircle2 className="size-3.5" />Completed</span>;
+  if (s.currentStage && s.activated && s.status !== "on_hold" && s.status !== "withdrawn") {
+    return <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200/70 bg-emerald-50 px-2.5 py-1 text-[12px] font-medium text-emerald-700"><CheckCircle2 className="size-3.5" />Final Step</span>;
+  }
+  return <span className="text-slate-300">—</span>;
+}
+
+/** Below md: one tappable card per student (same rows, order and filters as the table). */
+function StudentCard({ s, university: u, view }: { s: RosterStudent; university: UniversityOption | undefined; view: StageView }) {
+  const meta = [u?.shortName, u?.country, s.intakeShort, s.course].filter(Boolean).join(" · ");
+  return (
+    <li>
+      <Link href={`/students/${s.id}`} className="flex min-w-0 flex-col gap-2 px-3.5 py-3 transition-colors active:bg-slate-50">
+        <span className="flex min-w-0 items-start justify-between gap-3">
+          <span className="min-w-0">
+            <span className="block truncate text-[14px] font-semibold text-slate-900">{s.fullName}</span>
+            <span className="block truncate text-[12px] tabular-nums text-slate-400">{s.studentCode}</span>
+          </span>
+          <span className="flex min-w-0 max-w-[55%] shrink-0 flex-col items-end text-right">
+            {view.pill
+              ? <span title={view.title ?? view.label} className={cn("inline-flex max-w-full items-center rounded-md px-2 py-0.5 text-[12px] font-medium ring-1", PILL[view.pill])}><span className="truncate">{view.label}</span></span>
+              : <span className="max-w-full truncate text-[12.5px] font-medium text-slate-900" title={view.label}>{view.label}</span>}
+            {view.sub ? <span className="max-w-full truncate text-[11.5px] text-slate-500" title={view.title ?? view.sub}>{view.sub}</span> : null}
+          </span>
+        </span>
+        {meta ? <span className="block truncate text-[12.5px] text-slate-600" title={u?.name}>{meta}</span> : null}
+        <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-[12px] tabular-nums text-slate-500">
+          <NextStep s={s} />
+          {s.phone ? <span className="truncate">{s.phone}</span> : null}
+          {s.passportNumber ? <span className="truncate">{s.passportNumber}</span> : null}
+        </span>
+      </Link>
+    </li>
+  );
+}
 
 export function StudentsHub({
   countries,
@@ -128,10 +180,10 @@ export function StudentsHub({
   return (
     <div className="space-y-2.5">
       <div className="flex items-center justify-between gap-3">
-        <h1 className="text-lg font-semibold tracking-tight text-slate-900">Student Management</h1>
+        <h1 className="min-w-0 truncate text-lg font-semibold tracking-tight text-slate-900">Student Management</h1>
         <button type="button" onClick={() => setEnrolling(true)}
-          className="inline-flex h-9 items-center gap-1.5 rounded-full bg-blue-600 px-4 text-[13px] font-semibold text-white shadow-[0_4px_14px_rgba(37,99,235,0.28)] transition-colors hover:bg-blue-700 [&_svg]:size-4">
-          <Plus /> Enroll Student
+          className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-blue-600 px-4 sm:h-9 text-[13px] font-semibold text-white shadow-[0_4px_14px_rgba(37,99,235,0.28)] transition-colors hover:bg-blue-700 [&_svg]:size-4">
+          <Plus /> <span className="max-[359px]:hidden">Enroll </span>Student
         </button>
       </div>
 
@@ -140,7 +192,7 @@ export function StudentsHub({
           const on = kpi === k.key;
           return (
             <button key={k.key} type="button" aria-pressed={on} onClick={() => setKpi(on || k.key === "all" ? "all" : k.key)}
-              className={cn("flex min-w-0 items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left shadow-[0_4px_24px_rgba(15,23,42,0.05)] transition-all duration-150 hover:-translate-y-px",
+              className={cn("flex min-w-0 items-center gap-2.5 rounded-xl px-3 py-2.5 text-left sm:px-3.5 shadow-[0_4px_24px_rgba(15,23,42,0.05)] transition-all duration-150 hover:-translate-y-px",
                 on ? cn(k.tint, "ring-2 ring-blue-500/50") : "bg-white ring-1 ring-slate-900/[0.05]")}>
               <span className={cn("grid size-8 shrink-0 place-items-center rounded-lg [&_svg]:size-4", k.icon)}><k.Icon /></span>
               <span className="min-w-0">
@@ -153,29 +205,29 @@ export function StudentsHub({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2.5 lg:flex-nowrap">
-        <div className="flex min-w-0 flex-wrap items-center gap-2 lg:flex-nowrap">
-          <label className={cn("flex h-9 w-52 shrink-0 items-center gap-2 overflow-hidden rounded-xl border border-slate-200/80 bg-white px-3 transition-shadow focus-within:ring-2 focus-within:ring-blue-500/20")}>
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto lg:flex-nowrap">
+          <label className={cn("flex h-10 w-full shrink-0 items-center sm:h-9 sm:w-52 gap-2 overflow-hidden rounded-xl border border-slate-200/80 bg-white px-3 transition-shadow focus-within:ring-2 focus-within:ring-blue-500/20")}>
             <Search className="size-4 shrink-0 text-slate-400" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search..." aria-label="Search students by name, TRV ID, phone, passport"
+            <input type="search" enterKeyHint="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search..." aria-label="Search students by name, TRV ID, phone, passport"
               title="Name, TRV ID, phone, passport, email or partner ID"
-              className="min-w-0 flex-1 bg-transparent text-[13px] text-slate-700 outline-none placeholder:text-slate-400" />
+              className="min-w-0 flex-1 bg-transparent text-[13px] text-slate-700 outline-none placeholder:text-slate-400 [&::-webkit-search-cancel-button]:hidden" />
             {q ? <button type="button" onClick={() => setQ("")} aria-label="Clear search" className="grid size-5 shrink-0 place-items-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700"><X className="size-3.5" /></button> : null}
           </label>
-          <select value={country} onChange={(e) => { setCountry(e.target.value); setUni("all"); }} aria-label="Country" className={cn(SELECT, "min-w-0 max-w-[9.5rem]")}>
+          <select value={country} onChange={(e) => { setCountry(e.target.value); setUni("all"); }} aria-label="Country" className={cn(SELECT, "min-w-0 max-w-[9.5rem]", MOBILE_SELECT)}>
             <option value="all">All Countries</option>
             {activeCountries.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
-          <select value={uni} onChange={(e) => setUni(e.target.value)} aria-label="University" className={cn(SELECT, "min-w-0 max-w-[11rem]")}>
+          <select value={uni} onChange={(e) => setUni(e.target.value)} aria-label="University" className={cn(SELECT, "min-w-0 max-w-[11rem]", MOBILE_SELECT)}>
             <option value="all">All Universities</option>
             {uniChoices.map((u) => <option key={u.id} value={u.id}>{u.shortName}</option>)}
           </select>
           <select value={stage} onChange={(e) => setStage(e.target.value)} aria-label="Stage" title="Filter by the stage shown in the Stage column"
-            className={cn(SELECT, "min-w-0 max-w-[12.5rem]", stage !== "all" && "border-blue-300 bg-blue-50/40 text-blue-800")}>
+            className={cn(SELECT, "min-w-0 max-w-[12.5rem]", MOBILE_SELECT, "max-sm:basis-full", stage !== "all" && "border-blue-300 bg-blue-50/40 text-blue-800")}>
             <option value="all">All Stages</option>
             {stageOptions.map(({ view, count }) => <option key={view.key} value={view.key}>{view.label} ({count})</option>)}
           </select>
         </div>
-        <p className="shrink-0 whitespace-nowrap text-[12.5px] text-slate-500">
+        <p className="shrink-0 whitespace-nowrap text-[12.5px] text-slate-500 max-sm:leading-8">
           Showing <span className="tabular font-medium text-slate-700">{rows.length}</span> {rows.length === 1 ? "student" : "students"}
           {filtered ? <button type="button" onClick={reset} className="ml-2 font-medium text-blue-600 hover:text-blue-700">Reset filters</button> : null}
         </p>
@@ -191,7 +243,13 @@ export function StudentsHub({
             {filtered ? <button type="button" onClick={reset} className="mt-3 text-[12.5px] font-medium text-blue-600 hover:text-blue-700">Reset filters</button> : null}
           </div>
         ) : (
-          <div className="max-h-[calc(100dvh-12.5rem)] overflow-y-auto overflow-x-hidden">
+          <>
+          <MobileOnly>
+            <ul className="divide-y divide-slate-100">
+              {rows.map((s) => <StudentCard key={s.id} s={s} university={uniById.get(s.universityId)} view={views.get(s.id)!} />)}
+            </ul>
+          </MobileOnly>
+          <DesktopOnly className="max-h-[calc(100dvh-12.5rem)] overflow-y-auto overflow-x-hidden">
             <table className="w-full table-fixed text-left">
               <colgroup><col className="w-[15%]" /><col className="w-[10%]" /><col className="w-[9%]" /><col className="w-[11%]" /><col className="w-[8%]" /><col className="w-[8%]" /><col className="w-[17%]" /><col className="w-[22%]" /></colgroup>
               <thead className="sticky top-0 z-10 bg-slate-50/80 backdrop-blur-sm">
@@ -206,9 +264,6 @@ export function StudentsHub({
                   const u = uniById.get(s.universityId);
                   const view = views.get(s.id)!;
                   const dash = <span className="text-slate-300">—</span>;
-                  const na = s.nextAction;
-                  const done = s.status === "completed" || s.allStagesComplete;
-                  const nextLabel = na ? (na.newStage ? `${stageLabel(na.stageNumber)} · ${na.title}` : na.title) : "";
                   const cell = "min-w-0 px-2.5 py-3.5";
                   const plain = "truncate text-[13px] font-normal tabular-nums text-slate-700";
                   return (
@@ -231,22 +286,15 @@ export function StudentsHub({
                         {view.sub ? <p className="truncate text-[12px] text-slate-500" title={view.title ?? view.sub}>{view.sub}</p> : null}
                       </td>
                       <td className="min-w-0 py-3.5 pl-2.5 pr-4">
-                        {na ? (
-                          <span className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-slate-200/70 bg-slate-100/80 px-2.5 py-1 text-[12px] font-medium text-slate-700" title={nextLabel}>
-                            <ArrowRight className="size-3 shrink-0 text-slate-400" /><span className="truncate">{nextLabel}</span>
-                          </span>
-                        ) : done ? (
-                          <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200/70 bg-emerald-50 px-2.5 py-1 text-[12px] font-medium text-emerald-700"><CheckCircle2 className="size-3.5" />Completed</span>
-                        ) : s.currentStage && s.activated && s.status !== "on_hold" && s.status !== "withdrawn" ? (
-                          <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200/70 bg-emerald-50 px-2.5 py-1 text-[12px] font-medium text-emerald-700"><CheckCircle2 className="size-3.5" />Final Step</span>
-                        ) : dash}
+                        <NextStep s={s} />
                       </td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
-          </div>
+          </DesktopOnly>
+          </>
         )}
       </section>
 

@@ -13,6 +13,7 @@ import { formatDate, includesQuery } from "@/lib/utils";
 import { KpiCard } from "@/components/ui/kpi-drilldown-drawer";
 import { refundKpiStudent } from "@/lib/kpi";
 import type { RefundRow } from "@/types/database";
+import { DesktopOnly, MobileOnly } from "@/components/ui/table";
 
 function exportCsv(rows: RefundRow[]) {
   const values = [
@@ -54,27 +55,48 @@ export function RefundRegister({rows, month, embedded = false}:{rows:(RefundRow 
   ];
   return <div className="space-y-5">
     <header className="flex flex-wrap justify-between gap-3">
-      <div><Heading className="text-[26px] font-bold tracking-tight">Refunds</Heading><p className="mt-1 text-sm text-ink-3">{rows.length} refunded {rows.length === 1 ? "student" : "students"}</p></div>
-      <div className="flex gap-2"><Button variant="secondary" onClick={() => exportCsv(filtered)}><Download/>Export CSV</Button>
+      <div className="min-w-0"><Heading className="text-[22px] font-bold tracking-tight sm:text-[26px]">Refunds</Heading><p className="mt-1 text-sm text-ink-3">{rows.length} refunded {rows.length === 1 ? "student" : "students"}</p></div>
+      <div className="flex gap-2 max-sm:w-full [&>button]:max-sm:h-10 [&>button]:max-sm:flex-1"><Button variant="secondary" onClick={() => exportCsv(filtered)}><Download/>Export CSV</Button>
         <Button variant="secondary" disabled={refreshing} onClick={() => start(() => router.refresh())}><RefreshCw className={refreshing ? "animate-spin" : ""}/>Refresh</Button></div>
     </header>
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+    <div className="grid grid-cols-1 gap-3 min-[375px]:grid-cols-2 xl:grid-cols-4">
       {metrics.map(metric => (
         <KpiCard key={metric.title} title={metric.title} scope="All Universities" rows={metric.rows.map(refundKpiStudent)}
-          className="rounded-xl border-line py-4 pl-4 shadow-card">
+          className="min-w-0 rounded-xl border-line py-3.5 pl-3.5 shadow-card sm:py-4 sm:pl-4">
           <span className="block text-[13px] font-semibold text-ink-3">{metric.title}</span>
-          <span className="figure mt-3 block break-words text-2xl font-bold">{metric.value ?? metric.rows.length}</span>
+          <span className="figure mt-2 block break-words text-xl font-bold tabular-nums sm:mt-3 sm:text-2xl">{metric.value ?? metric.rows.length}</span>
         </KpiCard>
       ))}
     </div>
     <section className="rounded-xl border border-line bg-surface shadow-card">
-      <div className="grid gap-3 border-b border-line p-4 md:grid-cols-[2fr_1fr_1fr]">
-        <SearchInput value={query} onChange={setQuery} placeholder="Name, TRV code, phone or reference"/>
+      <div className="grid grid-cols-2 gap-2 border-b border-line p-3 sm:gap-3 sm:p-4 md:grid-cols-[2fr_1fr_1fr]">
+        <SearchInput value={query} onChange={setQuery} placeholder="Name, TRV code, phone or reference" className="col-span-2 h-10 sm:h-8 md:col-span-1"/>
         <Select aria-label="Country filter" value={country} onChange={e => {setCountry(e.target.value);setUniversity("");}}><option value="">All countries</option>
           {Array.from(new Map(rows.map(r => [r.country_code,r.country_name]))).map(([id,name]) => <option key={id} value={id}>{name}</option>)}</Select>
         <Select aria-label="University filter" value={university} onChange={e => setUniversity(e.target.value)}><option value="">All universities</option>
           {Array.from(new Map(byCountry.map(r => [r.university_id,r.university_name]))).map(([id,name]) => <option key={id} value={id}>{name}</option>)}</Select>
       </div>
+      <MobileOnly>
+        <ul className="divide-y divide-line-soft">{filtered.map(r => <li key={r.id} className="space-y-2 px-3.5 py-3">
+          <div className="flex min-w-0 items-start justify-between gap-3">
+            <Link href={"/students/"+r.student_id} className="min-w-0"><p className="truncate text-[14px] font-semibold text-ink">{r.full_name}</p>
+              <p className="figure truncate text-[12px] text-ink-3">{r.student_code}</p></Link>
+            <span className="figure shrink-0 text-right text-[14px] font-semibold text-ink">{formatCurrency(r.refund_amount,r.currency)}</span>
+          </div>
+          <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-ink-3">
+            <span title={r.university_name} className="max-w-full truncate rounded bg-subtle px-2 py-0.5 font-medium text-ink-2">{r.university_short_name}</span>
+            <span className="tabular-nums">{formatDate(r.refund_date)}</span>
+            <span className="min-w-0 truncate">{r.refund_method} · {r.reference_no || "—"}</span>
+          </p>
+          {r.reason ? <p className="text-[12.5px] text-ink-2">{r.reason}</p> : null}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px]">
+            <span className="min-w-0 flex-1 truncate text-ink-3">By {r.processed_by}</span>
+            <Link className="inline-flex h-9 items-center font-medium text-accent" href={"/students/"+r.student_id}>View Profile →</Link>
+            {r.receipt_path && <a className="inline-flex h-9 items-center font-medium text-accent" href={"/refunds/"+r.id+"/receipt"} target="_blank" rel="noreferrer">View Receipt</a>}
+          </div>
+        </li>)}</ul>
+      </MobileOnly>
+      <DesktopOnly>
       <table className="w-full table-fixed text-left text-[12px] [&_td]:px-2 [&_td]:py-3 [&_th]:px-2 [&_th]:py-2">
         <thead className="bg-subtle text-ink-3"><tr>{["Student","University","Amount","Date","Reason · Method / Ref","Processed by","Actions"].map((label,i) =>
           <th key={label} style={{width:[20,10,14,11,19,12,14][i]+"%"}}>{label}</th>)}</tr></thead>
@@ -88,6 +110,7 @@ export function RefundRegister({rows, month, embedded = false}:{rows:(RefundRow 
             {r.receipt_path && <a className="text-accent" href={"/refunds/"+r.id+"/receipt"} target="_blank" rel="noreferrer">View Receipt</a>}</td>
         </tr>)}</tbody>
       </table>
+      </DesktopOnly>
       {!filtered.length && <p className="p-8 text-center text-sm text-ink-3">{rows.length ? "No refunds match these filters." : "No refunds processed."}</p>}
     </section>
   </div>;

@@ -59,7 +59,7 @@ export function FilterPill({
               type="button"
               aria-label={`Clear ${label} filter`}
               onClick={() => onChange(new Set())}
-              className="mr-1 grid size-5 place-items-center rounded hover:bg-blue-100"
+              className="mr-1 grid size-7 place-items-center rounded hover:bg-blue-100 sm:size-5"
             >
               <X className="size-3.5" />
             </button>
@@ -68,19 +68,19 @@ export function FilterPill({
       )}
     >
       {() => (
-        <div className="w-60">
+        <div className="w-full sm:w-60">
           {options.length > 7 ? (
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder={`Filter ${label.toLowerCase()}…`}
-              className="mb-1 h-8 w-full rounded-md border border-line px-2.5 text-[12.5px] outline-none focus:border-accent"
+              className="mb-1 h-10 w-full rounded-md border sm:h-8 border-line px-2.5 text-[12.5px] outline-none focus:border-accent"
             />
           ) : null}
-          <ul className="max-h-64 overflow-y-auto">
+          <ul className="max-h-[60dvh] overflow-y-auto overscroll-contain sm:max-h-64">
             {options.filter((o) => includesQuery(q, o.label)).map((o) => (
               <li key={o.value}>
-                <label className="flex h-8 cursor-pointer items-center gap-2.5 rounded-md px-2 text-[13px] text-ink-2 hover:bg-hover">
+                <label className="flex h-11 cursor-pointer items-center sm:h-8 gap-2.5 rounded-md px-2 text-[13px] text-ink-2 hover:bg-hover">
                   <Checkbox checked={selected.has(o.value)} onChange={() => toggle(o.value)} />
                   <span className="min-w-0 flex-1 truncate">{o.label}</span>
                   {o.count !== undefined ? <span className="tabular text-[12px] text-ink-4">{o.count}</span> : null}

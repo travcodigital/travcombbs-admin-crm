@@ -21,9 +21,9 @@ export function FormCard({ icon, tone, title, description, aside, children }: {
   icon: ReactNode; tone: keyof typeof TILE; title: string; description?: string; aside?: ReactNode; children: ReactNode;
 }) {
   return (
-    <section className="rounded-2xl bg-white p-5 shadow-[0_4px_24px_rgba(15,23,42,0.05)] ring-1 ring-slate-900/[0.04]">
+    <section className="rounded-2xl bg-white p-3.5 shadow-[0_4px_24px_rgba(15,23,42,0.05)] ring-1 ring-slate-900/[0.04] sm:p-5">
       <header className="mb-4 flex items-center gap-3">
-        <span className={cn("grid size-10 shrink-0 place-items-center rounded-xl [&_svg]:size-5", TILE[tone])}>{icon}</span>
+        <span className={cn("grid size-9 shrink-0 sm:size-10 place-items-center rounded-xl [&_svg]:size-5", TILE[tone])}>{icon}</span>
         <div className="min-w-0 flex-1">
           <h3 className="text-[15px] font-semibold text-ink">{title}</h3>
           {description ? <p className="text-[12.5px] text-ink-3">{description}</p> : null}
@@ -41,12 +41,12 @@ export function NeetToggle({ value, onChange }: { value: NeetQualification; onCh
   return (
     <div className="space-y-1.5">
       <p className="text-[12.5px] font-medium text-ink">NEET qualification status<span className="ml-0.5 text-crimson">*</span></p>
-      <div role="radiogroup" aria-label="NEET qualification status" className="inline-flex h-10 max-w-full rounded-xl bg-slate-100 p-1">
+      <div role="radiogroup" aria-label="NEET qualification status" className="flex min-h-10 w-full rounded-xl bg-slate-100 p-1 sm:inline-flex sm:h-10 sm:w-auto sm:max-w-full">
         {(["MD", "DMD"] as const).map((key) => {
           const active = value === key;
           return (
             <button key={key} type="button" role="radio" aria-checked={active} onClick={() => onChange(key)}
-              className={cn("whitespace-nowrap rounded-lg px-3.5 text-[13px] transition-[background-color,color,box-shadow] duration-150",
+              className={cn("min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-[12.5px] leading-4 transition-[background-color,color,box-shadow] duration-150 sm:flex-none sm:whitespace-nowrap sm:px-3.5 sm:py-0 sm:text-[13px]",
                 active ? cn("bg-white font-medium shadow-sm", key === "MD" ? "text-emerald-700" : "text-amber-700") : "text-ink-3 hover:text-ink")}>
               {NEET_OPTIONS[key].label} · {NEET_OPTIONS[key].caption}
             </button>
@@ -99,10 +99,10 @@ export function ParentContactFields({ idPrefix, value, onChange, errors = {} }: 
       </div>
       {PARENT_ROWS.map((row) => (
         <div key={row.relation} className="grid grid-cols-1 items-start gap-2 sm:grid-cols-[76px_minmax(0,1fr)_minmax(0,1fr)] sm:gap-3">
-          <span className="inline-flex h-9 items-center text-[12.5px] font-semibold text-ink-2">{row.relation}</span>
+          <span className="inline-flex items-center text-[12.5px] font-semibold text-ink-2 sm:h-9">{row.relation}</span>
           {([[row.name, "text", `${row.relation}'s name`], [row.phone, "tel", "+91 98765 43210"]] as const).map(([key, type, placeholder]) => (
             <div key={key} className="min-w-0 space-y-1">
-              <Input id={`${idPrefix}-${key}`} type={type} inputMode={type === "tel" ? "tel" : undefined} value={value[key]}
+              <Input id={`${idPrefix}-${key}`} type={type} inputMode={type === "tel" ? "tel" : undefined} autoCapitalize={type === "tel" ? undefined : "words"} value={value[key]}
                 aria-label={`${row.relation} ${type === "tel" ? "phone" : "name"}`} placeholder={placeholder}
                 aria-invalid={Boolean(errors[key]) || undefined} className={cn(type === "tel" && "figure")}
                 onChange={(e) => onChange(key, e.target.value)} />
@@ -112,7 +112,7 @@ export function ParentContactFields({ idPrefix, value, onChange, errors = {} }: 
         </div>
       ))}
       <div className="grid grid-cols-1 items-start gap-2 sm:grid-cols-[76px_minmax(0,1fr)_minmax(0,1fr)] sm:gap-3">
-        <label htmlFor={`${idPrefix}-alternatePhone`} className="inline-flex h-9 items-center text-[12.5px] font-semibold leading-4 text-ink-2">Alternative Number</label>
+        <label htmlFor={`${idPrefix}-alternatePhone`} className="inline-flex items-center text-[12.5px] font-semibold leading-4 text-ink-2 sm:h-9">Alternative Number</label>
         <div className="min-w-0 space-y-1 sm:col-span-2">
           <Input id={`${idPrefix}-alternatePhone`} type="tel" inputMode="tel" value={value.alternatePhone} placeholder="+91 98765 43210"
             aria-invalid={Boolean(errors.alternatePhone) || undefined} className="figure"

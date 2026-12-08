@@ -1,30 +1,35 @@
 import { Skeleton } from "@/components/ui/skeleton";
 
+/** Mirrors the Students hub: title + Enroll, 4 KPI tiles, filter toolbar, then table rows (md+) / cards (phones). */
 export default function Loading() {
   return (
-    <div aria-busy="true" aria-label="Loading students">
-      <div className="mb-5 flex items-end justify-between">
-        <div className="space-y-2">
-          <Skeleton className="h-7 w-56" />
-          <Skeleton className="h-4 w-72" />
-        </div>
-        <Skeleton className="h-9 w-64 rounded-lg" />
+    <div className="space-y-2.5" aria-busy="true" aria-label="Loading students">
+      <div className="flex items-center justify-between gap-3">
+        <Skeleton className="h-6 w-full max-w-56" />
+        <Skeleton className="h-10 w-28 shrink-0 rounded-full sm:h-9 sm:w-36" />
       </div>
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        {Array.from({ length: 3 }, (_, i) => (
-          <div key={i} className="h-[280px] rounded-xl border border-line p-5">
-            <div className="flex gap-3">
-              <Skeleton className="size-11 rounded-xl" />
-              <div className="flex-1 space-y-2">
-                <Skeleton className="h-4 w-32" />
-                <Skeleton className="h-3 w-44" />
-              </div>
-            </div>
-            <Skeleton className="mt-8 h-10 w-full" />
-            <Skeleton className="mt-6 h-2 w-full rounded-full" />
-            <Skeleton className="mt-4 h-12 w-full" />
-          </div>
+      <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+        {Array.from({ length: 4 }, (_, i) => (
+          <Skeleton key={i} className="h-[60px] rounded-xl" />
         ))}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Skeleton className="h-10 w-full rounded-xl sm:h-9 sm:w-52" />
+        {Array.from({ length: 3 }, (_, i) => (
+          <Skeleton key={i} className="h-10 min-w-0 flex-1 basis-32 rounded-xl sm:h-9 sm:max-w-40" />
+        ))}
+      </div>
+      <div className="overflow-hidden rounded-2xl bg-white ring-1 ring-slate-900/[0.05]">
+        <Skeleton className="hidden h-10 rounded-none md:block" />
+        <div className="divide-y divide-slate-100">
+          {Array.from({ length: 6 }, (_, i) => (
+            <div key={i} className="space-y-2 px-3.5 py-3 md:flex md:items-center md:gap-4 md:space-y-0 md:px-4">
+              <Skeleton className="h-4 w-40 max-w-full" />
+              <Skeleton className="h-3 w-56 max-w-full md:flex-1" />
+              <Skeleton className="h-6 w-32 max-w-full rounded-lg" />
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );

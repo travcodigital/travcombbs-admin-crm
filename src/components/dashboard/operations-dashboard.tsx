@@ -51,9 +51,9 @@ export function OperationsDashboard({ data, commandCenter }: {
     <div>
       <HeaderDetails pathname="/" syncedAt={data.generated_at} />
       <div className="mb-3 flex min-w-0 items-center justify-between gap-2 border-b border-line">
-        <UnderlineTabs className="min-w-0 gap-3 [&>button]:h-8" value={tab} onChange={changeTab}
+        <UnderlineTabs className="min-w-0 flex-1 gap-3 [&>button]:h-10 sm:[&>button]:h-8" value={tab} onChange={changeTab}
           items={DASHBOARD_TABS.map(t => ({ value: t.value, label: t.label, count: counts[t.value] || undefined }))} />
-        <Link href="/finance" className="inline-flex h-8 shrink-0 items-center gap-1 text-[13px] font-semibold text-accent">
+        <Link href="/finance" className="inline-flex h-10 shrink-0 items-center gap-1 sm:h-8 text-[13px] font-semibold text-accent">
           Finance <ArrowUpRight className="size-3.5" />
         </Link>
       </div>

@@ -74,7 +74,7 @@ function Doughnut({ countries, hover, onHover, onPick }: { countries: CcCountry[
 function CountriesLevel({ countries, onPick }: { countries: CcCountry[]; onPick: (code: string) => void }) {
   const [hover, setHover] = useState<string | null>(null);
   return (
-    <div className="flex min-h-0 flex-1 items-center gap-5 px-4 pb-3 max-sm:flex-col">
+    <div className="flex min-h-0 flex-1 items-center gap-4 px-3.5 pb-3 max-sm:flex-col sm:gap-5 sm:px-4">
       <Doughnut countries={countries} hover={hover} onHover={setHover} onPick={onPick} />
       <ul className="min-h-0 w-full min-w-0 flex-1 space-y-1 self-stretch overflow-y-auto py-1">
         {countries.map((c) => (
@@ -107,9 +107,10 @@ function CountriesLevel({ countries, onPick }: { countries: CcCountry[]; onPick:
 // ---------------------------------------------------------------- universities
 
 function UniversitiesLevel({ universities, onPick }: { universities: CcUniversity[]; onPick: (id: string) => void }) {
-  const cols = "grid grid-cols-[minmax(0,1fr)_repeat(5,2.75rem)_4.5rem] items-center gap-x-1";
+  // Phones drop the Mix bar and tighten the count columns so the university name keeps ~100px at 320px.
+  const cols = "grid grid-cols-[minmax(0,1fr)_repeat(5,2.1rem)] items-center gap-x-1 sm:grid-cols-[minmax(0,1fr)_repeat(5,2.75rem)_4.5rem]";
   return (
-    <div className="flex min-h-0 flex-1 flex-col px-4 pb-2">
+    <div className="flex min-h-0 flex-1 flex-col px-3 pb-2 sm:px-4">
       <div className={cn(cols, "shrink-0 border-b border-line-soft px-2 pb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.05em] text-ink-4")}>
         <span>University</span>
         <span className="text-right">Total</span>
@@ -117,13 +118,13 @@ function UniversitiesLevel({ universities, onPick }: { universities: CcUniversit
         <span className="text-right">Done</span>
         <span className="text-right">Hold</span>
         <span className="text-right">Visa</span>
-        <span className="text-right">Mix</span>
+        <span className="text-right max-sm:hidden">Mix</span>
       </div>
       <ul className="min-h-0 flex-1 overflow-y-auto py-1">
         {universities.map((u) => (
           <li key={u.id}>
             <button type="button" onClick={() => onPick(u.id)} title={u.name}
-              className={cn(cols, "group w-full rounded-lg px-2 py-1.5 text-left tabular-nums text-[12.5px] transition-colors duration-150 hover:bg-slate-50")}>
+              className={cn(cols, "group w-full rounded-lg px-2 py-2 text-left sm:py-1.5 tabular-nums text-[12.5px] transition-colors duration-150 hover:bg-slate-50")}>
               <span className="flex min-w-0 items-center gap-1.5">
                 <span className="truncate font-semibold text-ink group-hover:text-accent">{u.shortName}</span>
                 <span className="hidden truncate text-[11px] text-ink-4 xl:inline">{u.name !== u.shortName ? u.name : ""}</span>
@@ -133,13 +134,13 @@ function UniversitiesLevel({ universities, onPick }: { universities: CcUniversit
               <span className="text-right text-ink-2">{u.completed}</span>
               <span className={cn("text-right", u.onHold ? "font-semibold text-amber-700" : "text-ink-4")}>{u.onHold}</span>
               <span className={cn("text-right", u.visaApproved ? "font-semibold text-indigo-700" : "text-ink-4")}>{u.visaApproved}</span>
-              <span className="pl-2">{u.total ? <MixBar mix={u} /> : <span className="block text-right text-[11px] text-ink-4">—</span>}</span>
+              <span className="pl-2 max-sm:hidden">{u.total ? <MixBar mix={u} /> : <span className="block text-right text-[11px] text-ink-4">—</span>}</span>
             </button>
           </li>
         ))}
         {!universities.length ? <li className="px-2 py-4 text-[12.5px] text-ink-3">No universities for this country.</li> : null}
       </ul>
-      <div className="flex shrink-0 flex-wrap gap-x-3 gap-y-1 border-t border-line-soft pt-1.5 text-[10.5px] text-ink-3">
+      <div className="flex shrink-0 flex-wrap gap-x-3 gap-y-1 border-t border-line-soft pt-1.5 text-[10.5px] text-ink-3 max-sm:hidden">
         {MIX_SEGMENTS.map((s) => <span key={s.key} className="inline-flex items-center gap-1"><span className={cn("size-1.5 rounded-full", s.bar)} />{s.label}</span>)}
       </div>
     </div>
@@ -163,8 +164,8 @@ function UniversityLevel({ university: u, stages }: { university: CcUniversity; 
   const max = Math.max(1, ...stages.map((s) => s.count));
   const rate = pct(u.visaApproved, u.total - u.withdrawn);
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2.5 px-4 pb-3">
-      <div className="grid shrink-0 grid-cols-3 gap-2 xl:grid-cols-6">
+    <div className="flex min-h-0 flex-1 flex-col gap-2.5 px-3.5 pb-3 sm:px-4">
+      <div className="grid shrink-0 grid-cols-2 gap-2 min-[400px]:grid-cols-3 xl:grid-cols-6">
         <Tile label="Enrolled" value={u.total} hint={u.withdrawn ? `${u.withdrawn} withdrawn` : undefined} />
         <Tile label="Processing" value={u.processing} hint={`${u.pendingActivation} pending activation`} />
         <Tile label="Completed" value={u.completed} tone={u.completed ? "emerald" : undefined} />
@@ -176,7 +177,7 @@ function UniversityLevel({ university: u, stages }: { university: CcUniversity; 
         <p className="mb-1 shrink-0 text-[10.5px] font-semibold uppercase tracking-[0.05em] text-ink-4">Stage distribution · {u.shortName} workflow</p>
         <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto">
           {stages.map((s) => (
-            <li key={s.key} className="grid grid-cols-[minmax(0,9.5rem)_minmax(0,1fr)_2rem] items-center gap-2 text-[12px]" title={`${s.label}: ${s.count}`}>
+            <li key={s.key} className="grid grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)_2rem] sm:grid-cols-[minmax(0,9.5rem)_minmax(0,1fr)_2rem] items-center gap-2 text-[12px]" title={`${s.label}: ${s.count}`}>
               <span className="flex min-w-0 items-center gap-1 truncate text-ink-2">
                 <span className="truncate">{s.label}</span>
                 {s.kind === "visa" ? <Pill tone="indigo" className="h-4 px-1 text-[9.5px]">VISA</Pill> : null}
@@ -216,11 +217,11 @@ export function OperationalAnalytics({ countries, universities, stageMix, scope,
 
   return (
     <section className={cn(CC_CARD, "flex min-h-[20rem] min-w-0 flex-col overflow-hidden lg:min-h-0 lg:flex-[55]")}>
-      <header className="flex shrink-0 items-center gap-2 px-4 pt-3 pb-2">
+      <header className="flex shrink-0 items-center gap-2 px-3.5 pt-3 pb-2 sm:px-4">
         {back ? (
           <button type="button" onClick={back.go} aria-label={`Back to ${back.label}`}
-            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-[12px] font-semibold text-ink-2 ring-1 ring-inset ring-line transition-colors hover:bg-slate-50 hover:text-ink">
-            <ArrowLeft className="size-3.5" /> {back.label}
+            className="inline-flex h-9 max-w-[40%] shrink-0 items-center gap-1 rounded-lg px-2 text-[12px] sm:h-7 sm:max-w-none font-semibold text-ink-2 ring-1 ring-inset ring-line transition-colors hover:bg-slate-50 hover:text-ink">
+            <ArrowLeft className="size-3.5 shrink-0" /> <span className="truncate">{back.label}</span>
           </button>
         ) : (
           <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-blue-50 text-blue-600"><Globe2 className="size-4" /></span>

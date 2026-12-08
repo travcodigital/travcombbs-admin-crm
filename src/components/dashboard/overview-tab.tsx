@@ -24,10 +24,10 @@ function MetricCard({ icon, iconClass, title, rows, tab, secondary, children }: 
       className="flex flex-col rounded-2xl border-line px-3.5 py-3 pr-7 shadow-card">
       <span className="flex items-center gap-2.5">
         <span className={cn("grid size-7 shrink-0 place-items-center rounded-lg [&_svg]:size-4", iconClass)}>{icon}</span>
-        <span className="min-w-0 text-[13px] font-semibold text-ink-2">{title}</span>
+        <span className="min-w-0 text-[13px] font-semibold leading-4 text-ink-2">{title}</span>
       </span>
-      <span className="mt-1.5 block text-[26px] font-bold leading-none tracking-[-0.03em] text-ink">{rows.length.toLocaleString("en-IN")}</span>
-      <span className="mt-1.5 block text-xs leading-4 text-ink-3">{children}</span>
+      <span className="mt-1.5 block text-[22px] font-bold leading-none tracking-[-0.03em] tabular-nums text-ink sm:text-[26px]">{rows.length.toLocaleString("en-IN")}</span>
+      <span className="mt-1.5 block min-w-0 break-words text-xs leading-4 text-ink-3">{children}</span>
     </KpiCard>
   );
 }
@@ -50,7 +50,7 @@ export function MetricRow({ kpis, students, roster }: { kpis: DashboardKpis; stu
   }));
 
   return (
-    <div className="grid shrink-0 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+    <div className="grid shrink-0 grid-cols-1 gap-2.5 min-[375px]:grid-cols-2 sm:gap-3.5 lg:grid-cols-4">
       <MetricCard icon={<GraduationCap />} iconClass="bg-blue-50 text-blue-600" title="Total Students" rows={roster}>
         <span className="flex h-1.5 w-full gap-0.5 overflow-hidden rounded-full bg-subtle">
           {pipeTotal > 0 && PIPELINE.map(p => sum[p.key] > 0 && <span key={p.key} className={p.bar} style={{ width: `${sum[p.key] / pipeTotal * 100}%` }} />)}
@@ -73,7 +73,7 @@ export function MetricRow({ kpis, students, roster }: { kpis: DashboardKpis; stu
 
 export function EmptyNotice() {
   return (
-    <div className="flex items-center gap-3 rounded-xl border border-dashed border-line-strong bg-surface/60 px-4 py-2 text-[13px] text-ink-3">
+    <div className="flex items-start gap-3 rounded-xl border border-dashed sm:items-center border-line-strong bg-surface/60 px-4 py-2 text-[13px] text-ink-3">
       <Inbox className="size-4 shrink-0 text-ink-4" />
       No students yet — enroll your first student and every panel below fills in automatically.
     </div>

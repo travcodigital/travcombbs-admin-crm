@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { CalendarClock, CalendarPlus, FileSearch, GraduationCap } from "lucide-react";
 import type { DashboardDocument, DashboardInterview } from "@/lib/dashboard";
@@ -11,12 +12,19 @@ import { SearchInput } from "@/components/ui/search-input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { SlaAgingBadge } from "@/components/ui/sla-aging-badge";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { Table, TableWrap, TBody, Td, Th, THead, Tr } from "@/components/ui/table";
+import { DesktopOnly, MobileOnly, Table, TableWrap, TBody, Td, Th, THead, Tr } from "@/components/ui/table";
 import { formatDate, formatTime, includesQuery } from "@/lib/utils";
 import { DocSummaryCell, INTERVIEW_KIND_LABEL, INTERVIEW_MODE_LABEL, StudentCell, TagBadge, UniversityCell, type StudentMap } from "./shared";
 
 function Toolbar({ children }: { children: ReactNode }) {
-  return <div className="flex flex-wrap items-center gap-2 border-b border-line-soft px-4 py-3">{children}</div>;
+  return <div className="flex flex-wrap items-center gap-2 border-b border-line-soft px-3 py-3 sm:px-4">{children}</div>;
+}
+
+/** Below md the tables render as these tappable cards (same rows, same order, same click target). */
+const MOBILE_LIST = "divide-y divide-line-soft";
+const MOBILE_CARD = "flex w-full min-w-0 flex-col gap-2 px-3 py-3 text-left transition-colors active:bg-hover";
+function CardMeta({ children }: { children: ReactNode }) {
+  return <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-ink-3">{children}</span>;
 }
 
 function Empty({ icon, title, description }: { icon: ReactNode; title: string; description: string }) {
@@ -73,11 +81,37 @@ export function InterviewsTab({
             { value: "all", label: "All", count: interviews.length },
           ]}
         />
-        <SearchInput value={q} onChange={setQ} placeholder="Search name, TRV code…" className="ml-auto w-64 max-sm:w-full" />
+        <SearchInput value={q} onChange={setQ} placeholder="Search name, TRV code…" className="ml-auto h-9 w-64 max-sm:w-full sm:h-8" />
       </Toolbar>
       {rows.length === 0 ? (
         <Empty icon={<CalendarClock />} title="No interviews" description="Schedule interviews and grammar tests for students whose enrollment is activated." />
       ) : (
+        <>
+        <MobileOnly>
+          <ul className={MOBILE_LIST}>
+            {rows.map((i) => {
+              const s = studentsById.get(i.student_id);
+              const overdue = i.status === "scheduled" && i.scheduled_at < generatedAt;
+              return (
+                <li key={i.id}>
+                  <button type="button" onClick={() => onOpen(i)} className={MOBILE_CARD}>
+                    <span className="flex min-w-0 items-start justify-between gap-2">
+                      <StudentCell student={s} link={false} className="flex-1" />
+                      {overdue ? <StatusBadge tone="amber" label="Outcome due" /> : <StatusBadge status={i.status} />}
+                    </span>
+                    <CardMeta>
+                      <span className="tabular font-semibold text-ink">{formatTime(i.scheduled_at)} · {formatDate(i.scheduled_at)}</span>
+                      <StatusBadge tone={i.kind === "interview" ? "violet" : "blue"} label={INTERVIEW_KIND_LABEL[i.kind]} size="xs" />
+                      <span>{INTERVIEW_MODE_LABEL[i.mode]}<span className="tabular text-ink-4"> · {i.duration_minutes}m</span></span>
+                      {s ? <span className="truncate" title={s.university_name}>{s.university_short_name}</span> : null}
+                    </CardMeta>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </MobileOnly>
+        <DesktopOnly>
         <TableWrap>
           <Table className="min-w-[760px]">
             <THead>
@@ -122,6 +156,8 @@ export function InterviewsTab({
             </TBody>
           </Table>
         </TableWrap>
+        </DesktopOnly>
+        </>
       )}
     </Card>
   );
@@ -168,11 +204,40 @@ export function DocumentsTab({
             { value: "all", label: "All", count: documents.length },
           ]}
         />
-        <SearchInput value={q} onChange={setQ} placeholder="Search student or document…" className="ml-auto w-64 max-sm:w-full" />
+        <SearchInput value={q} onChange={setQ} placeholder="Search student or document…" className="ml-auto h-9 w-64 max-sm:w-full sm:h-8" />
       </Toolbar>
       {rows.length === 0 ? (
         <Empty icon={<FileSearch />} title="Nothing in this queue" description="Documents unlock stage by stage after enrollment is activated." />
       ) : (
+        <>
+        <MobileOnly>
+          <ul className={MOBILE_LIST}>
+            {rows.map((d) => {
+              const since = d.status === "pending_upload" ? d.unlocked_at ?? d.created_at : d.status === "rejected" ? d.reviewed_at : d.uploaded_at;
+              return (
+                <li key={d.id}>
+                  <button type="button" onClick={() => onOpen(d)} className={MOBILE_CARD}>
+                    <span className="flex min-w-0 items-start justify-between gap-2">
+                      <span className="min-w-0">
+                        <span className="block break-words text-[13px] font-semibold text-ink">{d.name}</span>
+                        {d.kind === "additional_request" ? <span className="block text-[11.5px] text-violet-600">Additional request</span> : null}
+                      </span>
+                      <StatusBadge status={d.status} />
+                    </span>
+                    <StudentCell student={studentsById.get(d.student_id)} link={false} />
+                    <CardMeta>
+                      {d.tags.slice(0, 2).map((t) => <TagBadge key={t}>{t}</TagBadge>)}
+                      <span className="tabular">{d.stage_number ? `Stage ${d.stage_number}` : "—"}</span>
+                      {d.current_version ? <span className="tabular">v{d.current_version}</span> : null}
+                      <SlaAgingBadge since={since} now={now} />
+                    </CardMeta>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </MobileOnly>
+        <DesktopOnly>
         <TableWrap>
           <Table className="min-w-[820px]">
             <THead>
@@ -218,6 +283,8 @@ export function DocumentsTab({
             </TBody>
           </Table>
         </TableWrap>
+        </DesktopOnly>
+        </>
       )}
     </Card>
   );
@@ -248,11 +315,37 @@ export function EqeTab({ students, now }: { students: StudentOverviewRow[]; now:
             { value: "completed", label: "EQE Cleared", count: count("completed") },
           ]}
         />
-        <SearchInput value={q} onChange={setQ} placeholder="Search students…" className="ml-auto w-64 max-sm:w-full" />
+        <SearchInput value={q} onChange={setQ} placeholder="Search students…" className="ml-auto h-9 w-64 max-sm:w-full sm:h-8" />
       </Toolbar>
       {rows.length === 0 ? (
         <Empty icon={<GraduationCap />} title="No students in this view" description="Students enter Stage 3 after Enrollment Confirmed." />
       ) : (
+        <>
+        <MobileOnly>
+          <ul className={MOBILE_LIST}>
+            {rows.map((s) => (
+              <li key={s.id}>
+                <Link href={`/students/${s.id}`} className={MOBILE_CARD}>
+                  <span className="flex min-w-0 items-start justify-between gap-2">
+                    <StudentCell student={s} link={false} className="flex-1" />
+                    <StatusBadge status={s.eqe_status} label={s.eqe_status === "completed" ? "Cleared" : undefined} />
+                  </span>
+                  {s.next_step_name ? (
+                    <span className="block min-w-0 text-[12.5px] text-ink">
+                      <span className="tabular text-ink-3">{s.next_step_stage_number}.{s.next_step_number} · </span>{s.next_step_name}
+                    </span>
+                  ) : null}
+                  <CardMeta>
+                    <span className="truncate" title={s.university_name}>{s.university_short_name}</span>
+                    <DocSummaryCell student={s} />
+                    {s.next_step_unlocked_at ? <SlaAgingBadge since={s.next_step_unlocked_at} now={now} /> : null}
+                  </CardMeta>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </MobileOnly>
+        <DesktopOnly>
         <TableWrap>
           <Table className="min-w-[860px]">
             <THead>
@@ -300,6 +393,8 @@ export function EqeTab({ students, now }: { students: StudentOverviewRow[]; now:
             </TBody>
           </Table>
         </TableWrap>
+        </DesktopOnly>
+        </>
       )}
     </Card>
   );

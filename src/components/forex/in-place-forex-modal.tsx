@@ -142,20 +142,20 @@ export function InPlaceForexModal({ open, onClose, initialAmount, onApply, apply
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-[70] grid place-items-center p-4">
+    <div className="fixed inset-0 z-[70] flex items-end justify-center pt-[max(1rem,env(safe-area-inset-top))] sm:items-center sm:p-4">
       <div className="absolute inset-0 bg-slate-950/25 backdrop-blur-[2px] animate-fade-in" onClick={onClose} />
       <div ref={panel} role="dialog" aria-modal="true" aria-labelledby={titleId}
-        className="relative flex max-h-[calc(100dvh-2rem)] w-full max-w-[440px] flex-col overflow-hidden rounded-2xl bg-surface shadow-overlay ring-1 ring-slate-900/[0.08] animate-pop-in">
-        <header className="flex items-center gap-3 border-b border-line-soft px-5 py-3.5">
+        className="relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-2xl bg-surface max-sm:rounded-b-none sm:max-h-[calc(100dvh-2rem)] sm:max-w-[440px] shadow-overlay ring-1 ring-slate-900/[0.08] animate-pop-in">
+        <header className="flex shrink-0 items-center gap-3 border-b border-line-soft px-4 py-3.5 sm:px-5">
           <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-blue-50 text-blue-600 ring-1 ring-blue-100"><Calculator className="size-4" /></span>
           <div className="min-w-0 flex-1">
             <h2 id={titleId} className="text-[14.5px] font-semibold text-ink">Forex calculator</h2>
             <p className="truncate text-[12px] text-ink-3">Your payment entry stays exactly as it is</p>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close calculator" className="-mr-1.5 grid size-8 place-items-center rounded-lg text-ink-3 hover:bg-subtle hover:text-ink"><X className="size-4" /></button>
+          <button type="button" onClick={onClose} aria-label="Close calculator" className="-mr-1.5 grid size-10 shrink-0 place-items-center sm:size-8 rounded-lg text-ink-3 hover:bg-subtle hover:text-ink"><X className="size-4" /></button>
         </header>
 
-        <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-5 py-4">
+        <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
           <div className="grid grid-cols-[minmax(0,1fr)_6.5rem] gap-2">
             <label className="min-w-0 space-y-1.5">
               <span className="block text-[12.5px] font-medium text-ink">Amount</span>
@@ -176,7 +176,7 @@ export function InPlaceForexModal({ open, onClose, initialAmount, onApply, apply
 
           {/* Rate: live quote, or a custom bank rate (e.g. 93.03) */}
           <div className="space-y-1.5 rounded-xl bg-slate-50 px-3 py-2.5 ring-1 ring-slate-900/[0.05]">
-            <div className="flex items-center gap-2 text-[12.5px]">
+            <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
               <span className="font-medium text-ink">Rate</span>
               <span className="figure text-ink-3">1 {from} =</span>
               <span className="relative">
@@ -193,7 +193,7 @@ export function InPlaceForexModal({ open, onClose, initialAmount, onApply, apply
                 </button>
               ) : (
                 <button type="button" onClick={() => setNonce((n) => n + 1)} disabled={quote.loading} aria-label="Refresh live rate" title="Fetch a fresh rate"
-                  className="ml-auto grid size-7 place-items-center rounded-md text-ink-3 hover:bg-white hover:text-ink disabled:opacity-60">
+                  className="ml-auto grid size-9 place-items-center rounded-md text-ink-3 hover:bg-white sm:size-7 hover:text-ink disabled:opacity-60">
                   <RefreshCw className={cn("size-3.5", quote.loading && "animate-spin")} />
                 </button>
               )}
@@ -216,7 +216,7 @@ export function InPlaceForexModal({ open, onClose, initialAmount, onApply, apply
               <Switch checked={markupOn} onChange={setMarkupOn} label="+1 rate markup" />
               <span className="text-[12.5px] font-medium text-ink">Markup +</span>
               <input aria-label="Markup per unit" inputMode="decimal" value={markupInput} disabled={!markupOn} aria-invalid={markupInvalid || undefined}
-                onChange={(e) => setMarkupInput(e.target.value)} className={cn(inputClass, "figure ml-auto h-7 w-16 px-2 text-[12.5px]")} />
+                onChange={(e) => setMarkupInput(e.target.value)} className={cn(inputClass, "figure ml-auto h-9 w-20 px-2 text-[12.5px] sm:h-7 sm:w-16")} />
             </div>
             <label className={cn("flex cursor-pointer items-center gap-2 rounded-xl px-3 py-2 ring-1", feesOn ? "bg-blue-50/60 ring-blue-200" : "ring-slate-900/[0.06]")}>
               <Switch checked={feesOn} onChange={setFeesOn} label="Add Processing and SWIFT fees" />
@@ -247,7 +247,7 @@ export function InPlaceForexModal({ open, onClose, initialAmount, onApply, apply
             ) : null}
             <div className="flex items-center justify-between gap-3 bg-[#EEF5FF] px-3.5 py-3">
               <dt className="text-[11.5px] font-semibold uppercase tracking-wide text-ink-3">INR to apply</dt>
-              <dd className="figure truncate text-[20px] font-semibold tracking-tight text-ink">{total !== undefined ? formatMoney(total, "INR") : "—"}</dd>
+              <dd className="figure min-w-0 truncate text-[18px] font-semibold tracking-tight text-ink min-[400px]:text-[20px]">{total !== undefined ? formatMoney(total, "INR") : "—"}</dd>
             </div>
           </dl>
           <p className="text-[11.5px] leading-4 text-ink-4">
@@ -255,9 +255,9 @@ export function InPlaceForexModal({ open, onClose, initialAmount, onApply, apply
           </p>
         </div>
 
-        <footer className="flex items-center justify-end gap-2 border-t border-line-soft bg-canvas/60 px-5 py-3">
-          <Button variant="secondary" size="sm" onClick={onClose}>Cancel</Button>
-          <Button size="sm" onClick={apply} disabled={total === undefined || amountInvalid}>Apply to Payment <ArrowRight /></Button>
+        <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-line-soft bg-canvas/60 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-3">
+          <Button variant="secondary" size="sm" onClick={onClose} className="max-sm:h-10 max-sm:flex-1">Cancel</Button>
+          <Button size="sm" className="max-sm:h-10 max-sm:flex-[2]" onClick={apply} disabled={total === undefined || amountInvalid}>Apply to Payment <ArrowRight /></Button>
         </footer>
       </div>
     </div>,

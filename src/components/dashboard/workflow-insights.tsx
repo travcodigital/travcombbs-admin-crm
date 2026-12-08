@@ -25,7 +25,7 @@ export function WorkflowInsights({ insights, scopeLabel, selected, onSelect }: {
 
   return (
     <section className={cn(CC_CARD, "flex min-h-[18rem] min-w-0 flex-col overflow-hidden lg:min-h-0 lg:flex-[45]")}>
-      <header className="flex shrink-0 items-center gap-2 px-4 pt-3">
+      <header className="flex shrink-0 flex-wrap items-center gap-2 px-3.5 pt-3 sm:flex-nowrap sm:px-4">
         <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-slate-100 text-slate-600"><Activity className="size-4" /></span>
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-[14px] font-bold leading-5 text-ink">Current-Step & Next-Step Insights</h2>
@@ -33,22 +33,22 @@ export function WorkflowInsights({ insights, scopeLabel, selected, onSelect }: {
             {scopeLabel} · {data.mode === "stages" ? "grouped by major stage" : "exact workflow steps"}
           </p>
         </div>
-        <div className="hidden shrink-0 items-center gap-1.5 text-[11px] tabular-nums sm:flex">
+        <div className="flex w-full flex-wrap items-center gap-1.5 text-[11px] tabular-nums sm:w-auto sm:shrink-0 sm:flex-nowrap">
           <Pill tone="blue" title="Activated students with an open step">{data.inFlight} in flight</Pill>
           <Pill tone="slate">{data.pendingActivation} pending activation</Pill>
           <Pill tone="emerald">{data.completed} completed</Pill>
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1 gap-3 px-4 pt-2 pb-3 max-sm:flex-col">
-        <ul className="min-h-0 min-w-0 flex-1 space-y-0.5 overflow-y-auto pr-1" aria-label={`Students per ${unit}`}>
+      <div className="flex min-h-0 flex-1 gap-3 px-3.5 pt-2 pb-3 max-sm:flex-col sm:px-4">
+        <ul className="max-h-[22rem] min-h-0 min-w-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain pr-1 lg:max-h-none" aria-label={`Students per ${unit}`}>
           {data.bars.map((b) => {
             const on = selected === b.key;
             return (
               <li key={b.key}>
                 <button type="button" onClick={() => onSelect(on ? null : b)} aria-pressed={on}
-                  title={`${b.label}${b.context ? ` · ${b.context}` : ""}: ${b.count} student${b.count === 1 ? "" : "s"}${b.next ? ` · next ${b.next}` : ""} — click to filter the queue`}
-                  className={cn("grid w-full grid-cols-[2.25rem_minmax(0,11rem)_minmax(0,1fr)_1.75rem] items-center gap-2 rounded-lg px-1.5 py-1 text-left text-[12px] transition-colors duration-150",
+                  title={`${b.label}${b.context ? ` · ${b.context}` : ""}: ${b.count} student${b.count === 1 ? "" : "s"}${b.next ? ` · next ${b.next}` : ""} — tap to filter the queue`}
+                  className={cn("grid w-full grid-cols-[2.25rem_minmax(0,1fr)_minmax(0,5rem)_1.75rem] items-center gap-2 rounded-lg px-1.5 py-1.5 text-left sm:grid-cols-[2.25rem_minmax(0,11rem)_minmax(0,1fr)_1.75rem] sm:py-1 text-[12px] transition-colors duration-150",
                     on ? "bg-amber-50 ring-1 ring-inset ring-amber-200" : "hover:bg-slate-50",
                     selected && !on && "opacity-55")}>
                   <span className={cn("figure rounded-md px-1 text-center text-[10.5px] font-semibold leading-[18px]",

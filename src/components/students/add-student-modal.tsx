@@ -158,13 +158,13 @@ export function AddStudentModal({ open, onClose, options, today, defaultUniversi
   const inv = (k: string) => ({ "aria-invalid": Boolean(errors[k]) || undefined });
 
   return (
-    <Modal open={open} onClose={close} size="lg" className="rounded-2xl border-0" bodyClassName="bg-canvas px-6 py-5"
+    <Modal open={open} onClose={close} size="lg" className="rounded-2xl border-0" bodyClassName="bg-canvas px-3 py-3 sm:px-6 sm:py-5"
       title="Enroll Student"
       description="Creates the student and snapshots their workflow, documents and fee schedule."
       footer={
-        <div className="flex w-full flex-wrap items-center gap-3">
-          <div className="flex min-w-0 flex-1 items-center gap-3">
-            <span className="relative h-1.5 w-28 shrink-0 overflow-hidden rounded-full bg-slate-200/80" aria-hidden>
+        <div className="flex w-full flex-wrap items-center gap-2 sm:gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-3 max-sm:basis-full">
+            <span className="relative h-1.5 w-20 shrink-0 overflow-hidden sm:w-28 rounded-full bg-slate-200/80" aria-hidden>
               <span className={cn("absolute inset-y-0 left-0 rounded-full transition-[width,background-color] duration-300", ready ? "bg-emerald-500" : "bg-blue-600")}
                 style={{ width: `${Math.round((100 * done) / checks.length)}%` }} />
             </span>
@@ -174,14 +174,14 @@ export function AddStudentModal({ open, onClose, options, today, defaultUniversi
                 : <><span className="tabular font-semibold text-ink">{done}/{checks.length}</span> required details</>}
             </p>
           </div>
-          <button type="button" onClick={close} disabled={pending} className={cn(pill, "bg-white text-ink-2 ring-1 ring-slate-900/[0.08] hover:bg-slate-50 hover:text-ink")}>Cancel</button>
+          <button type="button" onClick={close} disabled={pending} className={cn(pill, "max-sm:h-10 max-sm:flex-1 bg-white text-ink-2 ring-1 ring-slate-900/[0.08] hover:bg-slate-50 hover:text-ink")}>Cancel</button>
           <button type="submit" form="enroll-student-form" disabled={pending}
-            className={cn(pill, "bg-blue-600 text-white shadow-[0_4px_14px_rgba(37,99,235,0.3)] hover:bg-blue-700")}>
+            className={cn(pill, "max-sm:h-10 max-sm:flex-[2] bg-blue-600 text-white shadow-[0_4px_14px_rgba(37,99,235,0.3)] hover:bg-blue-700")}>
             {pending ? <LoaderCircle className="animate-spin" /> : null} Create Student {pending ? null : <ArrowRight />}
           </button>
         </div>
       }>
-      <form id="enroll-student-form" onSubmit={submit} noValidate className="space-y-5">
+      <form id="enroll-student-form" onSubmit={submit} noValidate className="space-y-3 sm:space-y-5">
         {/* 1 · Academic placement & qualification */}
         <FormCard icon={<GraduationCap />} tone="blue" title="Academic Placement & Qualification" description="Country → university drives the workflow and fee schedule">
           <div className="grid gap-4 sm:grid-cols-2">
@@ -235,7 +235,7 @@ export function AddStudentModal({ open, onClose, options, today, defaultUniversi
         <FormCard icon={<UserRound />} tone="violet" title="Student Identity & Residential Location">
           <div className="grid gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
             <Field label="Full name" htmlFor="en-name" required error={errors.fullName}>
-              <Input id="en-name" value={form.fullName} onChange={(e) => set("fullName", e.target.value)} placeholder="e.g. Aarav Sharma" autoComplete="off" {...inv("fullName")} />
+              <Input id="en-name" value={form.fullName} onChange={(e) => set("fullName", e.target.value)} placeholder="e.g. Aarav Sharma" autoComplete="off" autoCapitalize="words" {...inv("fullName")} />
             </Field>
             <Field label="Nationality" htmlFor="en-nationality" error={errors.nationality}>
               <Input id="en-nationality" value={form.nationality} onChange={(e) => set("nationality", e.target.value)} {...inv("nationality")} />
@@ -270,10 +270,10 @@ export function AddStudentModal({ open, onClose, options, today, defaultUniversi
         <FormCard icon={<Phone />} tone="amber" title="Contact Details" description="Student numbers and parents' contacts">
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Mobile number" htmlFor="en-phone" required error={errors.phone}>
-              <Input id="en-phone" type="tel" inputMode="tel" value={form.phone} onChange={(e) => set("phone", e.target.value)} placeholder="+91 98765 43210" className="figure" {...inv("phone")} />
+              <Input id="en-phone" type="tel" inputMode="tel" autoComplete="off" value={form.phone} onChange={(e) => set("phone", e.target.value)} placeholder="+91 98765 43210" className="figure" {...inv("phone")} />
             </Field>
             <Field label="Email" htmlFor="en-email" error={errors.email}>
-              <Input id="en-email" type="email" value={form.email} onChange={(e) => set("email", e.target.value)} placeholder="student@email.com" {...inv("email")} />
+              <Input id="en-email" type="email" inputMode="email" autoCapitalize="off" autoCorrect="off" spellCheck={false} value={form.email} onChange={(e) => set("email", e.target.value)} placeholder="student@email.com" {...inv("email")} />
             </Field>
           </div>
           <div className="border-t border-slate-100 pt-4">
@@ -286,10 +286,10 @@ export function AddStudentModal({ open, onClose, options, today, defaultUniversi
         <FormCard icon={<IdCard />} tone="emerald" title="Identity Documents — Passport & Aadhaar" description="Add passport details, Aadhaar details, or both">
           {errors.identity ? <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-[12.5px] font-medium text-rose-700">{errors.identity}</p> : null}
           <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-4 rounded-xl bg-slate-50/80 p-4">
+            <div className="space-y-4 rounded-xl bg-slate-50/80 p-3 sm:p-4">
               <p className="text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-4">Student passport</p>
               <Field label="Passport number" htmlFor="en-passport" error={errors.passportNumber}>
-                <Input id="en-passport" value={form.passportNumber} onChange={(e) => set("passportNumber", e.target.value.toUpperCase())} placeholder="P1234567" className="figure uppercase bg-white" {...inv("passportNumber")} />
+                <Input id="en-passport" autoCapitalize="characters" autoCorrect="off" spellCheck={false} value={form.passportNumber} onChange={(e) => set("passportNumber", e.target.value.toUpperCase())} placeholder="P1234567" className="figure uppercase bg-white" {...inv("passportNumber")} />
               </Field>
               <Field label="Passport status" htmlFor="en-pstatus" error={errors.passportStatus}>
                 <Select id="en-pstatus" value={form.passportStatus} onChange={(e) => set("passportStatus", e.target.value as Form["passportStatus"])} className="bg-white">
@@ -298,7 +298,7 @@ export function AddStudentModal({ open, onClose, options, today, defaultUniversi
                 </Select>
               </Field>
             </div>
-            <div className="space-y-4 rounded-xl bg-slate-50/80 p-4">
+            <div className="space-y-4 rounded-xl bg-slate-50/80 p-3 sm:p-4">
               <p className="text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-4">Student Aadhaar</p>
               <Field label="Aadhaar number" htmlFor="en-aadhaar" error={errors.aadhaarNumber} hint="12 digits">
                 <Input id="en-aadhaar" inputMode="numeric" value={form.aadhaarNumber} onChange={(e) => set("aadhaarNumber", formatAadhaar(e.target.value))} placeholder="1234 5678 9012" className="figure bg-white" {...inv("aadhaarNumber")} />
@@ -309,10 +309,10 @@ export function AddStudentModal({ open, onClose, options, today, defaultUniversi
             <p className="mb-3 text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-4">Parents&apos; passports · optional</p>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Father's passport" htmlFor="en-fpass" error={errors.fatherPassportNo}>
-                <Input id="en-fpass" value={form.fatherPassportNo} onChange={(e) => set("fatherPassportNo", e.target.value.toUpperCase())} className="figure uppercase" {...inv("fatherPassportNo")} />
+                <Input id="en-fpass" autoCapitalize="characters" autoCorrect="off" spellCheck={false} value={form.fatherPassportNo} onChange={(e) => set("fatherPassportNo", e.target.value.toUpperCase())} className="figure uppercase" {...inv("fatherPassportNo")} />
               </Field>
               <Field label="Mother's passport" htmlFor="en-mpass" error={errors.motherPassportNo}>
-                <Input id="en-mpass" value={form.motherPassportNo} onChange={(e) => set("motherPassportNo", e.target.value.toUpperCase())} className="figure uppercase" {...inv("motherPassportNo")} />
+                <Input id="en-mpass" autoCapitalize="characters" autoCorrect="off" spellCheck={false} value={form.motherPassportNo} onChange={(e) => set("motherPassportNo", e.target.value.toUpperCase())} className="figure uppercase" {...inv("motherPassportNo")} />
               </Field>
             </div>
           </div>

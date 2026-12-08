@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { DocumentTemplates } from "@/components/settings/document-templates";
 import type { Metadata } from "next";
 import { CatalogEditor } from "@/components/settings/catalog-editor";
@@ -9,13 +8,13 @@ import { createClient } from "@/lib/supabase/server";
 import { Card, CardHeader } from "@/components/ui/card";
 import { CurrencyDisplay } from "@/components/ui/currency-display";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { Table, TableWrap, TBody, Td, Th, THead, Tr } from "@/components/ui/table";
+import { DesktopOnly, MobileOnly, Table, TableWrap, TBody, Td, Th, THead, Tr } from "@/components/ui/table";
 import type { CurrencyCode } from "@/types/database";
-import { SETTINGS_TABS, settingsTab } from "@/components/shell/nav";
+import { settingsTab } from "@/components/shell/nav";
+import { SettingsTabs } from "@/components/settings/settings-tabs";
 import { ForexCalculator } from "@/components/forex/forex-calculator";
 import { RefundRegister } from "@/components/students/refund-register";
 import { loadRefundRegister } from "@/lib/refunds";
-import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -23,10 +22,7 @@ export default async function SettingsPage({searchParams}:{searchParams:Promise<
   await requireStaff();
   const supabase = await createClient();
   const tab = settingsTab((await searchParams).tab);
-  const tabs = <nav aria-label="Settings sections" className="flex flex-wrap gap-2 text-sm">
-    {SETTINGS_TABS.map(t => <Link key={t.value} href={t.value === "general" ? "/settings" : `/settings?tab=${t.value}`} aria-current={tab === t.value ? "page" : undefined}
-      className={cn("rounded-lg px-3 py-2 transition-colors", tab === t.value ? "bg-white shadow-card" : "text-ink-3 hover:text-ink")}>{t.label}</Link>)}
-  </nav>;
+  const tabs = <SettingsTabs active={tab} />;
   // Forex Calculator and Refunds Register reuse their own components and loaders (moved here from the sidebar).
   if (tab === "forex") return <div className="space-y-5"><h1 className="text-[22px] font-semibold">Settings</h1>{tabs}<ForexCalculator embedded /></div>;
   if (tab === "refunds") {
@@ -57,6 +53,31 @@ export default async function SettingsPage({searchParams}:{searchParams:Promise<
       <CatalogEditor catalog={catalog}/>
       <Card>
         <CardHeader icon={<Settings />} title="Universities" description="Fee and workflow templates apply when a student is enrolled." />
+        <MobileOnly>
+          <ul className="divide-y divide-line-soft">
+            {(universities ?? []).map((u) => (
+              <li key={u.id} className="space-y-1.5 px-4 py-3">
+                <div className="flex min-w-0 items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="break-words text-[13.5px] font-medium text-ink">{u.name}</p>
+                    <p className="text-[11.5px] text-ink-3"><span className="figure">{u.code}</span> · {u.country_name}</p>
+                  </div>
+                  <StatusBadge status={u.is_active ? "active" : "inactive"} />
+                </div>
+                <p className="truncate text-[12.5px] text-ink-2" title={u.workflow_name}>{u.workflow_name}</p>
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-[12px] text-ink-3">
+                  <span className="tabular">{u.step_count} steps · {u.document_count} docs · {u.fee_item_count} fees</span>
+                  <span className="flex flex-wrap gap-x-2 font-medium">
+                    {((Array.isArray(u.fee_totals) ? u.fee_totals : []) as { currency: CurrencyCode; total: number }[]).map((t) => (
+                      <CurrencyDisplay key={t.currency} amount={Number(t.total)} currency={t.currency} className="text-ink" />
+                    ))}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </MobileOnly>
+        <DesktopOnly>
         <TableWrap>
           <Table className="min-w-[760px]">
             <THead>
@@ -100,6 +121,7 @@ export default async function SettingsPage({searchParams}:{searchParams:Promise<
             </TBody>
           </Table>
         </TableWrap>
+        </DesktopOnly>
       </Card>
     </div>
   );
