@@ -78,19 +78,19 @@ export function AuthFrame({ title, description, notice, children }: { title: str
       </aside>
 
       {/* Sign-in */}
-      <section className="flex min-w-0 flex-col px-4 py-8 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-10">
+      <section className="flex min-w-0 flex-col px-5 pt-[max(1.25rem,env(safe-area-inset-top))] sm:pt-8 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-10">
         <header className="flex items-center gap-2.5 lg:hidden">
           <BrandMark />
           <p className="text-[15px] font-bold tracking-[-0.01em] text-ink">Travco Ops</p>
         </header>
-        <div className="flex flex-1 items-center justify-center py-10">
+        <div className="flex flex-1 justify-center pb-10 pt-[min(12dvh,6rem)] sm:items-center sm:py-10">
           <div className="w-full max-w-[400px]">
             <h1 className="text-[28px] font-bold tracking-[-0.03em] text-ink">{title}</h1>
             <p className="mt-1.5 text-[14px] text-ink-3">{description}</p>
 
             {notice}
 
-            <div className="mt-7 rounded-2xl border border-line bg-surface p-6 shadow-[0_1px_3px_rgb(15_23_42/0.05),0_12px_32px_-12px_rgb(15_23_42/0.12)]">
+            <div className="mt-7 rounded-2xl border border-line bg-surface p-5 max-sm:shadow-card sm:p-6 sm:shadow-[0_1px_3px_rgb(15_23_42/0.05),0_12px_32px_-12px_rgb(15_23_42/0.12)]">
               {children}
             </div>
 

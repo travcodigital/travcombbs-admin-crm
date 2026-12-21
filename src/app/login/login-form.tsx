@@ -8,9 +8,9 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 export const inputClass =
-  "h-10 w-full min-w-0 rounded-lg border border-line bg-surface px-3 text-[14px] text-ink outline-none transition-[border-color,box-shadow] duration-150 placeholder:text-ink-4 hover:border-line-strong focus:border-accent focus:ring-4 focus:ring-accent/10 aria-[invalid=true]:border-rose-300 aria-[invalid=true]:focus:ring-rose-500/10 max-sm:h-11";
+  "h-10 w-full min-w-0 rounded-lg border border-line bg-surface px-3 text-[14px] text-ink outline-none transition-[border-color,box-shadow] duration-150 placeholder:text-ink-4 hover:border-line-strong focus:border-accent focus:ring-4 focus:ring-accent/10 aria-[invalid=true]:border-rose-300 aria-[invalid=true]:focus:ring-rose-500/10 max-sm:h-12";
 
-const primary = "h-10 w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:brightness-110 max-sm:h-11";
+const primary = "h-10 w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:brightness-110 max-sm:h-12 max-sm:bg-accent max-sm:bg-none max-sm:text-[15px]";
 
 export type LoginNotice = "removed" | "reset";
 
@@ -64,7 +64,7 @@ export function LoginForm({ next, notice, mfaStep = false }: { next: string; not
           <label htmlFor="password" className="text-[13px] font-medium text-ink">
             Password
           </label>
-          <Link href="/forgot-password" className="-my-1 rounded px-1 py-1 text-[12.5px] font-medium text-accent hover:underline">
+          <Link href="/forgot-password" className="-my-2 rounded px-1 py-2 text-[13px] sm:-my-1 sm:py-1 sm:text-[12.5px] font-medium text-accent hover:underline">
             Forgot password?
           </Link>
         </div>
@@ -78,7 +78,7 @@ export function LoginForm({ next, notice, mfaStep = false }: { next: string; not
             onClick={() => setShow((s) => !s)}
             aria-label={show ? "Hide password" : "Show password"}
             aria-pressed={show}
-            className="absolute right-1 top-1/2 grid size-8 -translate-y-1/2 place-items-center rounded-md text-ink-3 transition-colors hover:bg-subtle hover:text-ink max-sm:size-9"
+            className="absolute right-1 top-1/2 grid size-8 -translate-y-1/2 place-items-center rounded-md text-ink-3 transition-colors hover:bg-subtle hover:text-ink max-sm:size-10"
           >
             {show ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
           </button>

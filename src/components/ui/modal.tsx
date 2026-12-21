@@ -70,7 +70,7 @@ export function Modal({
   if (!mounted || !open) return null;
   return createPortal(
     <div className="fixed inset-0 z-[60] flex items-end justify-center pt-[max(1rem,env(safe-area-inset-top))] sm:items-center sm:p-4">
-      <div className="absolute inset-0 bg-slate-950/30 backdrop-blur-[3px] animate-fade-in" onClick={onClose} />
+      <div className="absolute inset-0 bg-slate-950/30 backdrop-blur-[3px] max-sm:bg-slate-950/45 animate-fade-in" onClick={onClose} />
       <div
         ref={ref}
         role="dialog"
@@ -78,7 +78,7 @@ export function Modal({
         aria-labelledby={titleId}
         tabIndex={-1}
         className={cn(
-          "relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-xl border border-line max-sm:rounded-b-none max-sm:border-b-0 sm:max-h-[calc(100dvh-2rem)] bg-surface shadow-card shadow-overlay outline-none animate-pop-in",
+          "relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-xl border border-line max-sm:rounded-t-2xl max-sm:rounded-b-none max-sm:border-x-0 max-sm:border-b-0 sm:max-h-[calc(100dvh-2rem)] bg-surface shadow-card shadow-overlay outline-none animate-pop-in",
           size === "sm" && "max-w-md",
           size === "md" && "max-w-lg",
           size === "lg" && "max-w-4xl",
@@ -86,14 +86,14 @@ export function Modal({
           className,
         )}
       >
-        <header className="flex shrink-0 items-start gap-3 border-b border-line-soft px-4 py-3.5 sm:px-5 sm:py-4">
+        <header className="flex shrink-0 items-start gap-3 border-b border-line-soft px-4 py-3 sm:px-5 sm:py-4">
           <div className="min-w-0 flex-1">
-            <h2 id={titleId} className="truncate text-[15px] font-semibold text-ink">
+            <h2 id={titleId} className="truncate text-[16px] sm:text-[15px] font-semibold text-ink">
               {title}
             </h2>
             {description ? <p className="mt-0.5 text-[12.5px] text-ink-3">{description}</p> : null}
           </div>
-          <button data-close type="button" onClick={onClose} aria-label="Close" className="-mr-1.5 -mt-1 grid size-10 shrink-0 place-items-center rounded-lg text-ink-3 hover:bg-subtle hover:text-ink sm:mt-0 sm:size-8">
+          <button data-close type="button" onClick={onClose} aria-label="Close" className="-my-1 -mr-2 grid size-10 sm:-mr-1.5 sm:mb-0 shrink-0 place-items-center rounded-lg text-ink-3 hover:bg-subtle hover:text-ink sm:mt-0 sm:size-8">
             <X className="size-4" />
           </button>
         </header>

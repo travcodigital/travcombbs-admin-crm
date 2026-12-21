@@ -100,7 +100,7 @@ function Editor({ entry, ticket, history, tickets, onDone }: {
       <div className="space-y-2.5">
         {legs.map((l, i) => (
           <fieldset key={i} className="rounded-lg border border-line px-3 pb-3 pt-2">
-            <legend className="flex w-full items-center justify-between px-1 text-[11.5px] font-semibold uppercase tracking-[0.06em] text-ink-3">
+            <legend className="flex w-full items-center justify-between px-1 text-[11.5px] font-semibold uppercase tracking-[0.06em] text-ink-3 max-sm:text-[13px] max-sm:normal-case max-sm:tracking-normal max-sm:text-ink-2">
               <span>{legs.length > 1 ? `Leg ${i + 1}` : "Flight"}</span>
             </legend>
             {legs.length > 1 ? (

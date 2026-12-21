@@ -3,17 +3,19 @@ import { Skeleton } from "@/components/ui/skeleton";
 /** Mirrors the Students hub: title + Enroll, 4 KPI tiles, filter toolbar, then table rows (md+) / cards (phones). */
 export default function Loading() {
   return (
-    <div className="space-y-2.5" aria-busy="true" aria-label="Loading students">
-      <div className="flex items-center justify-between gap-3">
+    <div className="space-y-3 sm:space-y-2.5" aria-busy="true" aria-label="Loading students">
+      <div className="flex gap-2 sm:hidden"><Skeleton className="h-10 flex-1 rounded-lg" /><Skeleton className="size-10 rounded-lg" /><Skeleton className="h-10 w-24 rounded-lg" /></div>
+      <Skeleton className="h-[66px] rounded-xl sm:hidden" />
+      <div className="hidden items-center justify-between gap-3 sm:flex">
         <Skeleton className="h-6 w-full max-w-56" />
         <Skeleton className="h-10 w-28 shrink-0 rounded-full sm:h-9 sm:w-36" />
       </div>
-      <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+      <div className="hidden grid-cols-2 gap-2.5 sm:grid lg:grid-cols-4">
         {Array.from({ length: 4 }, (_, i) => (
           <Skeleton key={i} className="h-[60px] rounded-xl" />
         ))}
       </div>
-      <div className="flex flex-wrap gap-2">
+      <div className="hidden flex-wrap gap-2 sm:flex">
         <Skeleton className="h-10 w-full rounded-xl sm:h-9 sm:w-52" />
         {Array.from({ length: 3 }, (_, i) => (
           <Skeleton key={i} className="h-10 min-w-0 flex-1 basis-32 rounded-xl sm:h-9 sm:max-w-40" />

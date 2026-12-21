@@ -2,8 +2,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 export default function Loading() {
   return (
-    <div aria-busy="true" aria-label="Loading visa management" className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
+    <div aria-busy="true" aria-label="Loading visa management" className="space-y-3 sm:space-y-2">
+      <div className="flex gap-2 sm:hidden"><Skeleton className="h-10 flex-1 rounded-lg" /><Skeleton className="h-10 w-24 rounded-lg" /></div>
+      <div className="hidden flex-wrap items-center gap-2 sm:flex">
         <Skeleton className="h-10 w-full rounded-lg sm:h-8 sm:w-64" />
         {Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-10 w-24 rounded-lg sm:h-8" />)}
         <Skeleton className="ml-auto h-4 w-28" />

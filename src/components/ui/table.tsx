@@ -46,7 +46,7 @@ export function Td({ className, ...props }: ComponentProps<"td">) {
  * when the table fits.
  */
 export function TableScroll({ className, ...props }: ComponentProps<"div">) {
-  return <div className={cn("scroll-shadow-x -mx-3 w-[calc(100%+1.5rem)] px-3 sm:mx-0 sm:w-full sm:px-0", className)} {...props} />;
+  return <div className={cn("scroll-shadow-x -mx-4 w-[calc(100%+2rem)] px-4 sm:mx-0 sm:w-full sm:px-0", className)} {...props} />;
 }
 
 /**

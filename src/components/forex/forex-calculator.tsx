@@ -188,28 +188,28 @@ export function ForexCalculator({ embedded = false }: { embedded?: boolean } = {
   const errorMessage = state.error && !loading ? state.error.message : null;
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-5 py-2">
+    <div className="mx-auto w-full max-w-3xl space-y-3 sm:space-y-5 sm:py-2">
       {/* Header */}
-      <header className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+      <header className="flex items-center justify-between gap-3 sm:flex-wrap sm:gap-4">
         <div className="flex min-w-0 items-center gap-3.5">
-          <div className="grid size-11 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-blue-50 to-emerald-50 text-blue-600 ring-1 ring-blue-100">
+          <div className="hidden size-11 shrink-0 place-items-center rounded-xl sm:grid bg-gradient-to-br from-blue-50 to-emerald-50 text-blue-600 ring-1 ring-blue-100">
             <ArrowLeftRight className="size-5" />
           </div>
           <div className="min-w-0">
             {embedded
-              ? <h2 className="text-[20px] font-semibold tracking-tight text-ink">Forex Calculator</h2>
+              ? <h2 className="text-[20px] font-semibold tracking-tight text-ink max-sm:sr-only">Forex Calculator</h2>
               : <h1 className="text-[20px] font-semibold tracking-tight text-ink">Forex Calculator</h1>}
-            <p className="text-[13px] text-ink-3">Live market reference rates with optional rate markup</p>
+            <p className="text-[13px] text-ink-3">Live market reference rates <span className="max-sm:hidden">with optional rate markup</span></p>
           </div>
         </div>
-        <Button variant="secondary" size="sm" onClick={refresh} disabled={loading} aria-label="Refresh live rate" className="max-sm:h-10 max-sm:w-full">
+        <Button variant="secondary" size="sm" onClick={refresh} disabled={loading} aria-label="Refresh live rate" className="max-sm:h-10">
           <RefreshCw className={cn(loading && "animate-spin")} />
-          {loading ? "Refreshing…" : "Refresh Rate"}
+          {loading ? "Refreshing…" : <span>Refresh<span className="max-sm:hidden"> Rate</span></span>}
         </Button>
       </header>
 
       {/* Calculator card */}
-      <section className="rounded-2xl bg-white p-4 sm:p-6 shadow-[0_4px_24px_rgba(15,23,42,0.05)] ring-1 ring-slate-900/[0.04]">
+      <section className="rounded-2xl bg-white p-4 sm:p-6 max-sm:shadow-card sm:shadow-[0_4px_24px_rgba(15,23,42,0.05)] ring-1 ring-slate-900/[0.04]">
         {/* 1. Amount & currencies */}
         <div className="space-y-4">
           <Field label="Amount" htmlFor="fx-amount" error={amountInvalid ? "Enter a valid positive amount." : undefined}>
@@ -225,12 +225,12 @@ export function ForexCalculator({ embedded = false }: { embedded?: boolean } = {
                 onChange={(e) => setAmountInput(e.target.value)}
                 aria-invalid={amountInvalid || undefined}
                 placeholder="0.00"
-                className={cn(inputClass, "figure h-11 pl-10 text-[16px] font-medium", currencySymbol(from).length > 2 && "pl-14")}
+                className={cn(inputClass, "figure h-11 pl-10 text-[16px] font-medium max-sm:h-12", currencySymbol(from).length > 2 && "pl-14")}
               />
             </div>
           </Field>
 
-          <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+          <div className="grid items-end gap-3 max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:items-center sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
             <Field label="From" htmlFor="fx-from">
               <SearchSelect id="fx-from" value={from} options={options} onChange={(v) => changePair(v, to)} placeholder="Currency" emptyText="No currency matches" />
             </Field>
@@ -239,7 +239,7 @@ export function ForexCalculator({ embedded = false }: { embedded?: boolean } = {
               onClick={swap}
               aria-label={`Swap ${from} and ${to}`}
               title="Swap currencies"
-              className="group mx-auto grid size-10 place-items-center rounded-full sm:size-9 max-sm:rotate-90 bg-white text-ink-2 shadow-[0_2px_8px_rgba(15,23,42,0.08)] ring-1 ring-slate-900/[0.08] transition-[transform,background-color,color] duration-200 hover:bg-blue-50 hover:text-blue-600 active:scale-95"
+              className="group mx-auto grid size-10 place-items-center rounded-full sm:size-9 max-sm:col-start-2 max-sm:row-span-2 max-sm:row-start-1 max-sm:rotate-90 bg-white text-ink-2 shadow-[0_2px_8px_rgba(15,23,42,0.08)] ring-1 ring-slate-900/[0.08] transition-[transform,background-color,color] duration-200 hover:bg-blue-50 hover:text-blue-600 active:scale-95"
             >
               <ArrowLeftRight className="size-4 transition-transform duration-300 group-hover:rotate-180" />
             </button>
@@ -251,7 +251,7 @@ export function ForexCalculator({ embedded = false }: { embedded?: boolean } = {
 
         {/* Market rate line: live quote with freshness, or a locked custom rate */}
         <div className="mt-4 flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1.5 text-[13px] text-ink-3">
-          <TrendingUp className={cn("size-4", overridden ? "text-blue-600" : "text-emerald-600")} />
+          <TrendingUp className={cn("size-4 max-sm:hidden", overridden ? "text-blue-600" : "text-emerald-600")} />
           <label htmlFor={overridden ? "fx-rate-override" : undefined}>Market rate</label>
           {overridden ? (
             <>
@@ -370,7 +370,8 @@ export function ForexCalculator({ embedded = false }: { embedded?: boolean } = {
         ) : null}
 
         {/* 3. Cost breakdown */}
-        <div className="mt-4 overflow-hidden rounded-2xl ring-1 ring-slate-900/[0.06]">
+        {/* Phones: the payable amount comes first, its breakdown below. */}
+        <div className="mt-4 flex flex-col overflow-hidden rounded-2xl ring-1 ring-slate-900/[0.06] max-sm:flex-col-reverse max-sm:rounded-xl">
           <dl className="divide-y divide-slate-100 bg-white">
             <BreakdownRow index={1} label="Market Exchange Rate"
               tag={overridden ? <span className="rounded-full bg-blue-100 px-1.5 py-px text-[10.5px] font-semibold text-blue-700">Custom</span> : null}
@@ -392,11 +393,11 @@ export function ForexCalculator({ embedded = false }: { embedded?: boolean } = {
           </dl>
 
           {/* 6. Final payable */}
-          <div className={cn("flex flex-wrap items-start justify-between gap-3 px-3.5 py-4 transition-colors sm:flex-nowrap sm:px-5 duration-200", adjusted ? "bg-emerald-50" : "bg-[#EEF5FF]")}>
+          <div className={cn("flex flex-wrap items-start justify-between gap-3 px-4 py-4 transition-colors sm:flex-nowrap sm:px-5 duration-200", adjusted ? "bg-emerald-50" : "bg-[#EEF5FF]")}>
             <div className="min-w-0">
               <p className="text-[11.5px] font-semibold uppercase tracking-wide text-ink-3">Final Payable Amount</p>
               {finalPayable !== undefined ? (
-                <p className="figure mt-1 break-all text-[24px] font-semibold leading-tight tracking-tight tabular-nums text-ink min-[400px]:text-[28px] sm:truncate sm:break-normal sm:text-[30px]" title={formatMoney(finalPayable, to)}>
+                <p className="figure mt-1 break-all text-[28px] font-semibold leading-tight tracking-tight tabular-nums text-ink sm:truncate sm:break-normal sm:text-[30px]" title={formatMoney(finalPayable, to)}>
                   {formatMoney(finalPayable, to)}
                 </p>
               ) : loading && !errorMessage ? (
@@ -465,10 +466,10 @@ function BreakdownRow({ index, label, value, sub, tag, loading, error }: {
   error?: string;
 }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3.5 py-3 sm:flex-nowrap sm:px-5">
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-3 sm:flex-nowrap sm:px-5">
       <dt className="flex min-w-0 items-center gap-2.5">
-        <span className="figure grid size-5 shrink-0 place-items-center rounded-full bg-slate-100 text-[10.5px] font-semibold text-ink-3">{index}</span>
-        <span className="text-[13px] font-medium text-ink-2">{label}</span>
+        <span className="figure hidden size-5 shrink-0 place-items-center sm:grid rounded-full bg-slate-100 text-[10.5px] font-semibold text-ink-3">{index}</span>
+        <span className="text-[13px] font-medium text-ink-2 max-sm:font-normal max-sm:text-ink-3">{label}</span>
         {tag}
       </dt>
       <dd className="ml-auto min-w-0 max-w-full text-right">

@@ -22,6 +22,10 @@ export type NavItem = {
   icon: LucideIcon;
   keywords?: string[];
   count?: keyof NavCounts;
+  /** Mobile drawer: paths under this item that have their own entry, so they never highlight it as well. */
+  except?: string;
+  /** Mobile drawer: sub-pages start folded unless this section is open. */
+  folded?: boolean;
   /** Nested sub-pages, shown under the item while its section is open. */
   children?: NavItem[];
 };
@@ -107,30 +111,31 @@ export function isActiveItem(item: NavItem, pathname: string, search?: URLSearch
     const want = new URLSearchParams(query).get("tab");
     return pathname === path && settingsTab(search?.get("tab")) === want;
   }
+  if (item.except && (pathname === item.except || pathname.startsWith(`${item.except}/`))) return false;
   return pathname === path || pathname.startsWith(`${path}/`);
 }
 
 const SETTINGS_TAB_ICONS: Record<SettingsTab, LucideIcon> = { general: SlidersHorizontal, documents: FileText, forex: ArrowLeftRight, refunds: Undo2 };
 
 /**
- * Mobile / tablet navigation drawer (< lg): the full hierarchy, always expanded — Command Center first, every section
- * with its sub-pages, and the Settings tabs as Settings sub-pages. Built from NAV_GROUPS so the two never drift.
+ * Mobile / tablet navigation drawer (< lg): Command Center first, every section with its sub-pages, the Settings tabs
+ * folded under Settings, and (Owner) User Management as its own row. Built from NAV_GROUPS so the two never drift.
  */
 export function mobileNavGroupsFor(isOwner: boolean): NavGroup[] {
   return navGroupsFor(isOwner).map((group, index) => ({
     label: group.label,
     items: [
       ...(index === 0 ? [EXTRA_PAGES[0]] : []),
-      ...group.items.map((item) =>
+      ...group.items.flatMap((item): NavItem[] =>
         item.href === "/settings"
-          ? {
-              ...item,
-              children: [
-                ...SETTINGS_TABS.map((t) => ({ href: `/settings?tab=${t.value}`, label: t.label, icon: SETTINGS_TAB_ICONS[t.value] })),
-                ...(isOwner ? [USER_MANAGEMENT_ITEM] : []),
-              ],
-            }
-          : item,
+          ? [
+              {
+                ...item, folded: true, except: USER_MANAGEMENT_ITEM.href,
+                children: SETTINGS_TABS.map((t) => ({ href: `/settings?tab=${t.value}`, label: t.label, icon: SETTINGS_TAB_ICONS[t.value] })),
+              },
+              ...(isOwner ? [USER_MANAGEMENT_ITEM] : []),
+            ]
+          : [item],
       ),
     ],
   }));

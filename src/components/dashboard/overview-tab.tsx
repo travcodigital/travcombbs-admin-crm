@@ -10,10 +10,12 @@ import { PIPELINE, summarize } from "@/lib/student-metrics";
 import { cn, formatDate } from "@/lib/utils";
 
 // ---------------------------------------------------------------- metric cards
-function MetricCard({ icon, iconClass, title, rows, tab, secondary, children }: {
+function MetricCard({ icon, iconClass, title, short, rows, tab, secondary, children }: {
   icon: ReactNode;
   iconClass: string;
   title: string;
+  /** Phone label when the full title would wrap in half a screen. */
+  short?: string;
   rows: KpiStudent[];
   tab?: "payments" | "documents";
   secondary?: { href: string; label: string };
@@ -21,13 +23,13 @@ function MetricCard({ icon, iconClass, title, rows, tab, secondary, children }: 
 }) {
   return (
     <KpiCard title={title} scope="All Universities" rows={rows} tab={tab} secondary={secondary}
-      className="flex flex-col rounded-2xl border-line px-3.5 py-3 pr-7 shadow-card">
+      className="flex flex-col rounded-2xl border-line px-3.5 py-3 shadow-card max-sm:rounded-xl max-sm:p-3.5 sm:pr-7">
       <span className="flex items-center gap-2.5">
         <span className={cn("grid size-7 shrink-0 place-items-center rounded-lg [&_svg]:size-4", iconClass)}>{icon}</span>
-        <span className="min-w-0 text-[13px] font-semibold leading-4 text-ink-2">{title}</span>
+        <span className="min-w-0 text-[13px] font-semibold leading-4 text-ink-2 max-sm:truncate max-sm:font-medium max-sm:text-ink-3"><span className={short ? "max-sm:hidden" : undefined}>{title}</span>{short ? <span className="sm:hidden">{short}</span> : null}</span>
       </span>
-      <span className="mt-1.5 block text-[22px] font-bold leading-none tracking-[-0.03em] tabular-nums text-ink sm:text-[26px]">{rows.length.toLocaleString("en-IN")}</span>
-      <span className="mt-1.5 block min-w-0 break-words text-xs leading-4 text-ink-3">{children}</span>
+      <span className="mt-3 block text-[26px] font-bold leading-none tracking-[-0.03em] tabular-nums text-ink sm:mt-1.5">{rows.length.toLocaleString("en-IN")}</span>
+      <span className="mt-2 block min-w-0 break-words text-xs leading-4 text-ink-3 sm:mt-1.5">{children}</span>
     </KpiCard>
   );
 }
@@ -50,15 +52,15 @@ export function MetricRow({ kpis, students, roster }: { kpis: DashboardKpis; stu
   }));
 
   return (
-    <div className="grid shrink-0 grid-cols-1 gap-2.5 min-[375px]:grid-cols-2 sm:gap-3.5 lg:grid-cols-4">
+    <div className="grid shrink-0 grid-cols-2 gap-3 sm:gap-3.5 lg:grid-cols-4">
       <MetricCard icon={<GraduationCap />} iconClass="bg-blue-50 text-blue-600" title="Total Students" rows={roster}>
         <span className="flex h-1.5 w-full gap-0.5 overflow-hidden rounded-full bg-subtle">
           {pipeTotal > 0 && PIPELINE.map(p => sum[p.key] > 0 && <span key={p.key} className={p.bar} style={{ width: `${sum[p.key] / pipeTotal * 100}%` }} />)}
         </span>
-        <span className="mt-1 block truncate">{students.length} non-refunded · {refunded.length} refunded</span>
+        <span className="mt-1.5 block sm:mt-1 sm:truncate"><span className="max-sm:hidden">{students.length} non-refunded · </span>{refunded.length} refunded</span>
       </MetricCard>
-      <MetricCard icon={<Wallet />} iconClass="bg-emerald-50 text-emerald-600" title="Total Paid First Installments" rows={paid} tab="payments">
-        {kpis.first_due} currently due or partially paid
+      <MetricCard icon={<Wallet />} iconClass="bg-emerald-50 text-emerald-600" title="Total Paid First Installments" short="1st Instalment" rows={paid} tab="payments">
+        <span className="max-sm:hidden">{kpis.first_due} currently due or partially paid</span><span className="sm:hidden">paid · {kpis.first_due} still due</span>
       </MetricCard>
       <MetricCard icon={<Stamp />} iconClass="bg-indigo-50 text-indigo-600" title="Visa Received" rows={visas}>
         {kpis.stage_four} active in Stage 4

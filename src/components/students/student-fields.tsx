@@ -21,9 +21,9 @@ export function FormCard({ icon, tone, title, description, aside, children }: {
   icon: ReactNode; tone: keyof typeof TILE; title: string; description?: string; aside?: ReactNode; children: ReactNode;
 }) {
   return (
-    <section className="rounded-2xl bg-white p-3.5 shadow-[0_4px_24px_rgba(15,23,42,0.05)] ring-1 ring-slate-900/[0.04] sm:p-5">
+    <section className="rounded-2xl bg-white p-4 ring-1 ring-slate-900/[0.04] max-sm:shadow-card sm:p-5 sm:shadow-[0_4px_24px_rgba(15,23,42,0.05)]">
       <header className="mb-4 flex items-center gap-3">
-        <span className={cn("grid size-9 shrink-0 sm:size-10 place-items-center rounded-xl [&_svg]:size-5", TILE[tone])}>{icon}</span>
+        <span className={cn("hidden size-10 shrink-0 place-items-center sm:grid rounded-xl [&_svg]:size-5", TILE[tone])}>{icon}</span>
         <div className="min-w-0 flex-1">
           <h3 className="text-[15px] font-semibold text-ink">{title}</h3>
           {description ? <p className="text-[12.5px] text-ink-3">{description}</p> : null}

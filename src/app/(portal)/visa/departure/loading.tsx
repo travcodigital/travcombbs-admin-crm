@@ -2,7 +2,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 export default function Loading() {
   return (
-    <div aria-busy="true" aria-label="Loading departures" className="space-y-2">
+    <div aria-busy="true" aria-label="Loading departures" className="space-y-2 max-sm:space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <Skeleton className="h-10 w-full rounded-lg sm:h-8 sm:w-72" />
         <Skeleton className="h-8 w-36 rounded-lg" />

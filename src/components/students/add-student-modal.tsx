@@ -158,7 +158,7 @@ export function AddStudentModal({ open, onClose, options, today, defaultUniversi
   const inv = (k: string) => ({ "aria-invalid": Boolean(errors[k]) || undefined });
 
   return (
-    <Modal open={open} onClose={close} size="lg" className="rounded-2xl border-0" bodyClassName="bg-canvas px-3 py-3 sm:px-6 sm:py-5"
+    <Modal open={open} onClose={close} size="lg" className="rounded-2xl border-0" bodyClassName="bg-canvas px-4 py-4 sm:px-6 sm:py-5"
       title="Enroll Student"
       description="Creates the student and snapshots their workflow, documents and fee schedule."
       footer={
@@ -174,9 +174,9 @@ export function AddStudentModal({ open, onClose, options, today, defaultUniversi
                 : <><span className="tabular font-semibold text-ink">{done}/{checks.length}</span> required details</>}
             </p>
           </div>
-          <button type="button" onClick={close} disabled={pending} className={cn(pill, "max-sm:h-10 max-sm:flex-1 bg-white text-ink-2 ring-1 ring-slate-900/[0.08] hover:bg-slate-50 hover:text-ink")}>Cancel</button>
+          <button type="button" onClick={close} disabled={pending} className={cn(pill, "max-sm:h-11 max-sm:rounded-lg max-sm:text-[14px] max-sm:flex-1 bg-white text-ink-2 ring-1 ring-slate-900/[0.08] hover:bg-slate-50 hover:text-ink")}>Cancel</button>
           <button type="submit" form="enroll-student-form" disabled={pending}
-            className={cn(pill, "max-sm:h-10 max-sm:flex-[2] bg-blue-600 text-white shadow-[0_4px_14px_rgba(37,99,235,0.3)] hover:bg-blue-700")}>
+            className={cn(pill, "max-sm:h-11 max-sm:rounded-lg max-sm:text-[14px] max-sm:shadow-none max-sm:flex-[2] bg-blue-600 text-white shadow-[0_4px_14px_rgba(37,99,235,0.3)] hover:bg-blue-700")}>
             {pending ? <LoaderCircle className="animate-spin" /> : null} Create Student {pending ? null : <ArrowRight />}
           </button>
         </div>
@@ -259,7 +259,7 @@ export function AddStudentModal({ open, onClose, options, today, defaultUniversi
             </Field>
           </div>
           <div className="border-t border-slate-100 pt-4">
-            <p className="mb-3 text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-4">Residential location</p>
+            <p className="mb-3 text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-4 max-sm:text-[13px] max-sm:normal-case max-sm:tracking-normal max-sm:text-ink-2">Residential location</p>
             <LocationFields idPrefix="en-res" value={form.residence} onStatesKnown={setHasStates}
               errors={{ country: errors.residentialCountry, state: errors.residentialState, city: errors.residentialCity }}
               onChange={(residence) => { setForm((f) => ({ ...f, residence })); clear("residentialCountry", "residentialState", "residentialCity"); }} />
@@ -277,7 +277,7 @@ export function AddStudentModal({ open, onClose, options, today, defaultUniversi
             </Field>
           </div>
           <div className="border-t border-slate-100 pt-4">
-            <p className="mb-3 text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-4">Parents&apos; contact &amp; alternative number · optional</p>
+            <p className="mb-3 text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-4 max-sm:text-[13px] max-sm:normal-case max-sm:tracking-normal max-sm:text-ink-2">Parents&apos; contact &amp; alternative number · optional</p>
             <ParentContactFields idPrefix="en" value={form} errors={errors} onChange={(k, v) => set(k, v)} />
           </div>
         </FormCard>
@@ -286,8 +286,8 @@ export function AddStudentModal({ open, onClose, options, today, defaultUniversi
         <FormCard icon={<IdCard />} tone="emerald" title="Identity Documents — Passport & Aadhaar" description="Add passport details, Aadhaar details, or both">
           {errors.identity ? <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-[12.5px] font-medium text-rose-700">{errors.identity}</p> : null}
           <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-4 rounded-xl bg-slate-50/80 p-3 sm:p-4">
-              <p className="text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-4">Student passport</p>
+            <div className="space-y-4 rounded-xl bg-slate-50/80 sm:p-4 max-sm:bg-transparent">
+              <p className="text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-4 max-sm:text-[13px] max-sm:normal-case max-sm:tracking-normal max-sm:text-ink-2">Student passport</p>
               <Field label="Passport number" htmlFor="en-passport" error={errors.passportNumber}>
                 <Input id="en-passport" autoCapitalize="characters" autoCorrect="off" spellCheck={false} value={form.passportNumber} onChange={(e) => set("passportNumber", e.target.value.toUpperCase())} placeholder="P1234567" className="figure uppercase bg-white" {...inv("passportNumber")} />
               </Field>
@@ -298,15 +298,15 @@ export function AddStudentModal({ open, onClose, options, today, defaultUniversi
                 </Select>
               </Field>
             </div>
-            <div className="space-y-4 rounded-xl bg-slate-50/80 p-3 sm:p-4">
-              <p className="text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-4">Student Aadhaar</p>
+            <div className="space-y-4 rounded-xl bg-slate-50/80 sm:p-4 max-sm:bg-transparent">
+              <p className="text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-4 max-sm:text-[13px] max-sm:normal-case max-sm:tracking-normal max-sm:text-ink-2">Student Aadhaar</p>
               <Field label="Aadhaar number" htmlFor="en-aadhaar" error={errors.aadhaarNumber} hint="12 digits">
                 <Input id="en-aadhaar" inputMode="numeric" value={form.aadhaarNumber} onChange={(e) => set("aadhaarNumber", formatAadhaar(e.target.value))} placeholder="1234 5678 9012" className="figure bg-white" {...inv("aadhaarNumber")} />
               </Field>
             </div>
           </div>
           <div className="border-t border-slate-100 pt-4">
-            <p className="mb-3 text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-4">Parents&apos; passports · optional</p>
+            <p className="mb-3 text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-4 max-sm:text-[13px] max-sm:normal-case max-sm:tracking-normal max-sm:text-ink-2">Parents&apos; passports · optional</p>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Father's passport" htmlFor="en-fpass" error={errors.fatherPassportNo}>
                 <Input id="en-fpass" autoCapitalize="characters" autoCorrect="off" spellCheck={false} value={form.fatherPassportNo} onChange={(e) => set("fatherPassportNo", e.target.value.toUpperCase())} className="figure uppercase" {...inv("fatherPassportNo")} />

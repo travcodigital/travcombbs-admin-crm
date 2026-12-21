@@ -76,17 +76,16 @@ export function UserManagement({ users }: { users: CrmUserListItem[] }) {
           <MobileOnly>
             <ul className="divide-y divide-line-soft">
               {users.map((u) => (
-                <li key={u.id} className="space-y-2 px-4 py-3">
+                <li key={u.id} className="px-4 py-3.5">
                   <div className="flex min-w-0 items-start justify-between gap-3">
-                    <UserName user={u} />
+                    <UserName user={u} detail={u.email} />
                     <AccountStatus user={u} />
                   </div>
-                  <p className="break-all text-[12.5px] text-ink-2">{u.email}</p>
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-[11.5px] text-ink-3">
+                  <div className="mt-1.5 flex min-h-9 items-center justify-between gap-3 pl-[2.625rem]">
+                    <span className="text-[12.5px] tabular-nums text-ink-3">
                       {u.status === "removed" && u.removed_at ? `Removed ${formatDateIN(u.removed_at)}` : `Added ${formatDateIN(u.created_at)}`}
                     </span>
-                    <RowAction user={u} onRemove={() => setRemoving(u)} />
+                    {u.status === "removed" ? null : <RowAction user={u} onRemove={() => setRemoving(u)} />}
                   </div>
                 </li>
               ))}
@@ -100,7 +99,8 @@ export function UserManagement({ users }: { users: CrmUserListItem[] }) {
   );
 }
 
-function UserName({ user }: { user: CrmUserListItem }) {
+/** `detail`: second line under the name (phone cards show the email here). */
+function UserName({ user, detail }: { user: CrmUserListItem; detail?: string }) {
   const name = user.full_name?.trim() || user.email;
   return (
     <span className="flex min-w-0 items-center gap-2.5">
@@ -115,6 +115,7 @@ function UserName({ user }: { user: CrmUserListItem }) {
       </span>
       <span className={cn("min-w-0 truncate font-medium", user.status === "active" ? "text-ink" : "text-ink-3")} title={name}>
         {name}
+        {detail ? <span className="mt-0.5 block truncate text-[12.5px] font-normal text-ink-3" title={detail}>{detail}</span> : null}
       </span>
     </span>
   );
@@ -122,7 +123,7 @@ function UserName({ user }: { user: CrmUserListItem }) {
 
 function AccountStatus({ user }: { user: CrmUserListItem }) {
   return (
-    <span className="inline-flex flex-wrap items-center gap-1.5">
+    <span className="inline-flex flex-wrap items-center gap-1.5 max-md:shrink-0 max-md:flex-nowrap">
       {user.status === "active" ? <StatusBadge tone="emerald" label="Active" /> : <StatusBadge tone="slate" label="Removed" />}
       {user.role === "owner" ? <StatusBadge tone="violet" label="Owner" dot={false} /> : null}
     </span>

@@ -40,7 +40,7 @@ export default async function DeletedStudentsPage({ searchParams }: { searchPara
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-[22px] font-semibold leading-7 text-ink">Deleted Students Log</h1>
+        <h1 className="text-[22px] font-semibold leading-7 text-ink max-sm:sr-only">Deleted Students Log</h1>
         <p className="mt-0.5 text-[13px] text-ink-3">Permanent record of every student deletion · Owner only</p>
       </div>
 
@@ -91,13 +91,13 @@ export default async function DeletedStudentsPage({ searchParams }: { searchPara
             <MobileOnly until="lg">
               <ul className="divide-y divide-line-soft">
                 {log.rows.map((r) => (
-                  <li key={r.id} className="space-y-2 px-4 py-3">
+                  <li key={r.id} className="space-y-2 px-4 py-3.5">
                     <div className="flex min-w-0 items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <p className="break-words text-[13.5px] font-medium text-ink">{r.student_name}</p>
-                        <p className="figure text-[11.5px] text-ink-3">{r.trv_id ?? "—"}</p>
+                        <p className="break-words text-[15px] font-semibold tracking-[-0.01em] text-ink">{r.student_name}</p>
+                        <p className="mt-0.5 text-[12.5px] tabular-nums text-ink-3">{r.trv_id ?? "—"}</p>
                       </div>
-                      <p className="shrink-0 text-right text-[12px] leading-4 text-ink-2">
+                      <p className="shrink-0 text-right text-[12.5px] leading-[18px] text-ink-2">
                         <span className="tabular block">{formatDateIN(r.deleted_at)}</span>
                         <span className="tabular block text-ink-3">{formatTimeIST(r.deleted_at)}</span>
                       </p>
@@ -105,7 +105,7 @@ export default async function DeletedStudentsPage({ searchParams }: { searchPara
                     <p className="text-[12.5px] text-ink-2">
                       {[r.country_name, r.university_name].filter(Boolean).join(" · ") || "—"}
                     </p>
-                    <div className="rounded-lg bg-hover px-2.5 py-1.5 text-[12px]">
+                    <div className="text-[12.5px]">
                       <span className="text-ink-3">Deleted by </span><DeletedBy row={r} inline />
                     </div>
                   </li>

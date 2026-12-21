@@ -36,8 +36,8 @@ export function CatalogEditor({ catalog }: { catalog: Partial<Record<CatalogTabl
         <Field label="Amount" htmlFor="fee-amount" className="min-w-0 flex-1 sm:flex-none"><Input required id="fee-amount" name="amount" type="number" inputMode="decimal" min="0.01" step="0.01" defaultValue={row.amount} className="figure"/></Field>
         <Field label="Currency" htmlFor="fee-currency" className="max-sm:w-28 max-sm:shrink-0"><Select id="fee-currency" name="currency" defaultValue={row.currency}>{["INR","USD","EUR","GEL","RUB"].map(c => <option key={c}>{c}</option>)}</Select></Field>
       </>}
-      {row.is_active !== undefined && <label className="flex h-10 items-center gap-2 text-sm sm:h-9"><input type="checkbox" name="active" defaultChecked={row.is_active} className="size-4"/>Active</label>}
-      <Button type="submit" disabled={pending} className="max-sm:h-10 max-sm:w-full">{pending ? "Saving…" : "Save changes"}</Button>
+      {row.is_active !== undefined && <label className="flex h-10 items-center max-sm:h-6 max-sm:w-full gap-2 text-sm sm:h-9"><input type="checkbox" name="active" defaultChecked={row.is_active} className="size-4"/>Active</label>}
+      <Button type="submit" disabled={pending} className="max-sm:h-11 max-sm:w-full">{pending ? "Saving…" : "Save changes"}</Button>
     </form>}
   </section>;
 }

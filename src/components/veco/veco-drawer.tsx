@@ -182,7 +182,7 @@ export function VecoDrawer() {
         className={cn(
           "fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l border-slate-200/90 bg-white text-slate-900 shadow-[-8px_0_32px_rgba(15,23,42,0.06)] sm:w-[420px]",
           "transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]",
-          vecoOpen ? "translate-x-0" : "pointer-events-none translate-x-full",
+          vecoOpen ? "translate-x-0" : "pointer-events-none translate-x-full max-lg:shadow-none",
         )}
       >
         <header className="flex h-13 shrink-0 items-center justify-between border-b border-slate-100 px-4 sm:px-5 max-sm:box-content max-sm:pt-[env(safe-area-inset-top)]">

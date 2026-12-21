@@ -2,7 +2,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 export const inputClass =
-  "h-9 w-full min-w-0 rounded-lg border border-line bg-surface px-3 text-[13.5px] text-ink outline-none transition-[border-color,box-shadow] duration-150 placeholder:text-ink-4 hover:border-line-strong focus:border-accent focus:ring-3 focus:ring-accent/10 disabled:cursor-not-allowed disabled:bg-hover disabled:text-ink-3 aria-[invalid=true]:border-rose-300 aria-[invalid=true]:focus:ring-rose-500/10";
+  "h-9 max-sm:h-11 w-full min-w-0 rounded-lg border border-line bg-surface px-3 text-[13.5px] text-ink outline-none transition-[border-color,box-shadow] duration-150 placeholder:text-ink-4 hover:border-line-strong focus:border-accent focus:ring-3 focus:ring-accent/10 disabled:cursor-not-allowed disabled:bg-hover disabled:text-ink-3 aria-[invalid=true]:border-rose-300 aria-[invalid=true]:focus:ring-rose-500/10";
 
 export function Field({
   label,

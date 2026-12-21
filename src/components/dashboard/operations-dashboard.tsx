@@ -50,10 +50,10 @@ export function OperationsDashboard({ data, commandCenter }: {
   return (
     <div>
       <HeaderDetails pathname="/" syncedAt={data.generated_at} />
-      <div className="mb-3 flex min-w-0 items-center justify-between gap-2 border-b border-line">
-        <UnderlineTabs className="min-w-0 flex-1 gap-3 [&>button]:h-10 sm:[&>button]:h-8" value={tab} onChange={changeTab}
+      <div className="mb-4 flex min-w-0 items-center justify-between gap-2 border-b border-line max-sm:-mx-4 max-sm:-mt-2 max-sm:px-4 sm:mb-3">
+        <UnderlineTabs className="min-w-0 flex-1 gap-5 sm:gap-3 [&>button]:h-11 max-sm:[&>button]:text-[14px] sm:[&>button]:h-8" value={tab} onChange={changeTab}
           items={DASHBOARD_TABS.map(t => ({ value: t.value, label: t.label, count: counts[t.value] || undefined }))} />
-        <Link href="/finance" className="inline-flex h-10 shrink-0 items-center gap-1 sm:h-8 text-[13px] font-semibold text-accent">
+        <Link href="/finance" className="inline-flex h-10 shrink-0 items-center gap-1 max-sm:hidden sm:h-8 text-[13px] font-semibold text-accent">
           Finance <ArrowUpRight className="size-3.5" />
         </Link>
       </div>
@@ -61,7 +61,7 @@ export function OperationsDashboard({ data, commandCenter }: {
       <div role="tabpanel" aria-label={tab} key={tab} className="animate-fade-in">
         {tab === "overview" ? (
           // One-view workspace: fills the viewport below the tab strip at lg+ (topbar 4.75rem + gutters + tabs ≈ 10rem).
-          <div className="flex flex-col gap-3.5 lg:h-[calc(100dvh-10rem)] lg:min-h-[34rem] lg:overflow-hidden">
+          <div className="flex flex-col gap-4 sm:gap-3.5 lg:h-[calc(100dvh-10rem)] lg:min-h-[34rem] lg:overflow-hidden">
             {data.kpis.students_added === 0 ? <EmptyNotice /> : null}
             <MetricRow kpis={data.kpis} students={data.students} roster={data.kpi_roster} />
             {commandCenter.ok ? <CommandCenter data={commandCenter.data} /> : (

@@ -26,7 +26,7 @@ export function SegmentedControl<T extends string>({
     <div
       role="tablist"
       aria-label={ariaLabel}
-      className={cn("rounded-lg bg-subtle p-1", fullWidth ? "flex w-full" : "inline-flex max-w-full overflow-x-auto", className)}
+      className={cn("rounded-lg bg-subtle p-1", fullWidth ? "flex w-full" : "inline-flex max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden", className)}
     >
       {items.map((item) => {
         const active = item.value === value;
@@ -39,7 +39,7 @@ export function SegmentedControl<T extends string>({
             onClick={() => onChange(item.value)}
             className={cn(
               "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium transition-[background-color,color,box-shadow] duration-150",
-              size === "sm" ? "h-7 px-2.5 text-[12.5px]" : "h-8 px-3.5 text-[13px]",
+              size === "sm" ? "h-8 px-3 text-[12.5px] sm:h-7 sm:px-2.5" : "h-8 px-3.5 text-[13px]",
               fullWidth && "flex-1",
               active ? "bg-surface text-ink shadow-pill" : "text-ink-3 hover:text-ink",
             )}
@@ -68,7 +68,7 @@ export function UnderlineTabs<T extends string>({
   className?: string;
 }) {
   return (
-    <div role="tablist" className={cn("flex items-center gap-4 overflow-x-auto", className)}>
+    <div role="tablist" className={cn("flex items-center gap-4 overflow-x-auto max-lg:[scrollbar-width:none] max-lg:[&::-webkit-scrollbar]:hidden", className)}>
       {items.map((item) => {
         const active = item.value === value;
         return (

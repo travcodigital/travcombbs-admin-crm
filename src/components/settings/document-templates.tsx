@@ -12,7 +12,7 @@ import { Input, Select } from "@/components/ui/form";
 type Edit = {kind:"stage";row?:StageTemplate} | {kind:"item";row?:ItemTemplate;parent?:string};
 function Move({kind,id,label}:{kind:"stage"|"item";id:string;label:string}) {
   const [pending,start]=useTransition();
-  return <span className="inline-flex gap-1">{([-1,1] as const).map(direction=>{
+  return <span className="inline-flex text-ink-3 sm:gap-1 sm:text-inherit">{([-1,1] as const).map(direction=>{
     const Icon=direction===1?ArrowDown:ArrowUp;
     return <button key={direction} type="button" disabled={pending} className="grid size-9 place-items-center rounded hover:bg-indigo-50 sm:size-auto sm:p-1" aria-label={`Move ${label} ${direction===1?"down":"up"}`} onClick={()=>start(async ()=>{
       const err=await reorderTemplate(kind,id,direction);
@@ -30,7 +30,7 @@ function TemplateForm({edit,stages,items,stageId,category,layout,close}:{edit:Ed
   const [parent,setParent]=useState(item?.parent_template_id ?? (edit.kind==="item"?edit.parent:"") ?? "");
   const [pending,start]=useTransition();
   return <Modal open onClose={close} title={`${edit.row?"Edit":"Add"} ${edit.kind==="stage"?"stage":"checklist item"}`}>
-    <form className="grid gap-4 text-sm" onSubmit={e=>{
+    <form className="grid gap-4 text-sm max-sm:[&>label]:text-[13px] max-sm:[&>label>:is(input:not([type=checkbox]),select)]:mt-1.5" onSubmit={e=>{
       e.preventDefault();
       const f=new FormData(e.currentTarget);
       const number=stage?.stage_number ?? Math.max(0,...stages.map(s=>s.stage_number))+1;
@@ -55,7 +55,7 @@ function TemplateForm({edit,stages,items,stageId,category,layout,close}:{edit:Ed
         </>}
       </>}
       <label><input type="checkbox" name="active" defaultChecked={edit.row?.is_active ?? true}/> Active for future enrollments</label>
-      <Button disabled={pending} type="submit">{pending?"Saving…":"Save template"}</Button>
+      <Button disabled={pending} type="submit" className="max-sm:h-11">{pending?"Saving…":"Save template"}</Button>
     </form>
   </Modal>;
 }
@@ -71,21 +71,21 @@ export function DocumentTemplates({stages,items}:{stages:StageTemplate[];items:I
   const stage=admissionStages.find(s=>s.id===selected) ?? admissionStages[0];
   const rows=items.filter(i=>i.layout===layout && i.stage_template_id===stage?.id && (georgia ? true : i.tab_category===tab && (i.is_active || !((stage?.stage_number===6 && tab!=="university") || (stage?.stage_number===4 && i.title==="Affidavit")))));
   function row(i:ItemTemplate) {
-    return <div key={i.id} className={`flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line-soft py-2 ${i.parent_template_id?"ml-3 sm:ml-5":""}`}>
-      {i.is_folder && <Folder size={16}/>}<span className="min-w-0 basis-full break-words text-sm min-[400px]:basis-auto min-[400px]:min-w-32 min-[400px]:flex-1">{i.title}{!i.is_active && " · Inactive"}</span>
-      <Move kind="item" id={i.id} label={i.title}/>{i.is_folder && <Button size="xs" variant="ghost" onClick={()=>setEdit({kind:"item",parent:i.id})}>Add sub-item</Button>}
-      <Button size="xs" variant="secondary" onClick={()=>setEdit({kind:"item",row:i})}>Edit</Button>
+    return <div key={i.id} className={`flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line-soft py-2 max-sm:gap-x-1 max-sm:last:border-0 ${i.parent_template_id?"ml-3 sm:ml-5":""}`}>
+      {i.is_folder && <Folder size={16}/>}<span className="min-w-0 flex-1 break-words text-sm sm:min-w-32">{i.title}{!i.is_active && " · Inactive"}</span>
+      <Move kind="item" id={i.id} label={i.title}/>{i.is_folder && <Button size="xs" variant="ghost" className="max-sm:order-last max-sm:h-9 max-sm:basis-full max-sm:justify-start max-sm:px-6 max-sm:text-accent" onClick={()=>setEdit({kind:"item",parent:i.id})}>Add sub-item</Button>}
+      <Button size="xs" variant="secondary" className="max-sm:h-9" onClick={()=>setEdit({kind:"item",row:i})}>Edit</Button>
     </div>;
   }
   return <section className="space-y-4 rounded-xl border border-line bg-surface p-4 shadow-card sm:p-5">
     <header><h2 className="font-semibold">Document Templates</h2><p className="mt-1 text-sm text-ink-3">Changes apply to future enrollments. Existing students keep their checklists, files and version history. Admission follows the numbered sequence.</p></header>
-    <div className="flex flex-wrap items-center gap-2"><select aria-label="Checklist layout" className="min-w-0 max-w-full rounded-lg border border-line p-2 text-sm max-sm:h-10 max-sm:flex-1 max-sm:basis-full" value={layout} onChange={e=>setLayout(e.target.value as DmsLayout)}>
+    <div className="flex flex-wrap items-center gap-2"><select aria-label="Checklist layout" className="min-w-0 max-w-full rounded-lg border border-line p-2 text-sm text-ellipsis max-sm:h-11 max-sm:flex-1 max-sm:basis-full max-sm:pr-7" value={layout} onChange={e=>setLayout(e.target.value as DmsLayout)}>
         {(Object.keys(DMS_LAYOUTS) as DmsLayout[]).map(k=><option key={k} value={k}>{DMS_LAYOUTS[k]}</option>)}</select>
-      <select aria-label="Document stage" className="min-w-0 max-w-full rounded-lg border border-line p-2 text-sm max-sm:h-10 max-sm:flex-1" value={stage?.id ?? ""} onChange={e=>setSelected(e.target.value)}>{admissionStages.map(s=><option key={s.id} value={s.id}>{s.stage_number} · {s.full_name}{s.is_active?"":" · Inactive"}</option>)}</select>
-      {stage && <Button size="sm" variant="secondary" onClick={()=>setEdit({kind:"stage",row:stage})}>Edit stage</Button>}
+      <select aria-label="Document stage" className="min-w-0 max-w-full rounded-lg border border-line p-2 text-sm text-ellipsis max-sm:h-11 max-sm:flex-1 max-sm:pr-7" value={stage?.id ?? ""} onChange={e=>setSelected(e.target.value)}>{admissionStages.map(s=><option key={s.id} value={s.id}>{s.stage_number} · {s.full_name}{s.is_active?"":" · Inactive"}</option>)}</select>
+      {stage && <Button size="sm" variant="secondary" className="max-sm:h-11" onClick={()=>setEdit({kind:"stage",row:stage})}>Edit stage</Button>}
     </div>
     {stage && <><div className="flex flex-wrap items-center gap-2">{!georgia && Object.entries(categories).map(([k,v])=><button key={k} type="button" aria-pressed={tab===k} className={`rounded-md px-3 py-2.5 text-xs sm:py-2 ${tab===k?"bg-indigo-50 text-indigo-700":"text-ink-3"}`} onClick={()=>setTab(k as Category)}>{v}</button>)}
-      <Button className="ml-auto" size="sm" onClick={()=>setEdit({kind:"item"})}>Add item</Button></div>
+      <Button className="ml-auto max-sm:h-10 max-sm:w-full" size="sm" onClick={()=>setEdit({kind:"item"})}>Add item</Button></div>
       {rows.length?rows.filter(i=>!i.parent_template_id).flatMap(i=>[row(i),...rows.filter(c=>c.parent_template_id===i.id).map(row)]):<p className="py-5 text-center text-sm text-ink-3">No documents added yet</p>}</>}
     {edit && <TemplateForm edit={edit} stages={admissionStages} items={items} stageId={stage?.id ?? ""} category={tab} layout={edit.kind==="item" && edit.row ? edit.row.layout : layout} close={()=>setEdit(null)}/>}
   </section>;

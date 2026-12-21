@@ -74,13 +74,13 @@ function Checklist({ items, sheet = false }: { items: VisaChecklistEntry[]; shee
   return (
     <ul className={sheet ? "divide-y divide-slate-100" : "space-y-0.5"}>
       {items.map((d) => (
-        <li key={d.key} className={cn("flex min-w-0 items-center gap-1.5", sheet && "gap-2.5 py-2.5 text-[13px]",
+        <li key={d.key} className={cn("flex min-w-0 items-center gap-1.5", sheet && "gap-3 py-3 text-[14px]",
           d.state === "uploaded" ? (sheet ? "text-ink" : "text-white") : d.state === "missing" ? (sheet ? "text-ink-3" : "text-white/55") : (sheet ? "text-amber-800" : "text-amber-300"))}>
           {d.state === "uploaded" ? <Check aria-hidden className={cn("shrink-0", sheet ? "size-4 text-emerald-600" : "size-3 text-emerald-300")} strokeWidth={3} />
             : d.state === "missing" ? <Circle aria-hidden className={cn("shrink-0", sheet ? "size-4 text-slate-300" : "size-3 text-white/35")} />
             : <TriangleAlert aria-hidden className={cn("shrink-0", sheet ? "size-4 text-amber-500" : "size-3 text-amber-300")} />}
           <span className={sheet ? "min-w-0 flex-1 break-words" : "truncate"}>{d.label}</span>
-          {sheet ? <span className="shrink-0 text-[11.5px] text-ink-4">{d.stateLabel}</span> : <span className="sr-only">{d.stateLabel}</span>}
+          {sheet ? <span className="shrink-0 text-[12px] text-ink-4">{d.stateLabel}</span> : <span className="sr-only">{d.stateLabel}</span>}
         </li>
       ))}
     </ul>
@@ -100,11 +100,11 @@ function DocsSheet({ view, ready, onClose }: { view: VisaDocsDisplay; ready: boo
   }, []);
   return (
     <div className="fixed inset-0 z-[80]" onClick={(e) => e.stopPropagation()}>
-      <div aria-hidden onClick={onClose} className="absolute inset-0 bg-slate-950/30 animate-fade-in" />
+      <div aria-hidden onClick={onClose} className="absolute inset-0 bg-slate-950/45 animate-fade-in" />
       <div ref={panel} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId}
-        className="absolute inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] flex max-h-[80dvh] flex-col rounded-2xl bg-surface shadow-overlay outline-none animate-pop-in sm:inset-x-auto sm:left-1/2 sm:w-[24rem] sm:-translate-x-1/2">
+        className="absolute inset-x-0 bottom-0 flex max-h-[80dvh] flex-col rounded-t-2xl bg-surface pb-[env(safe-area-inset-bottom)] shadow-overlay outline-none animate-pop-in sm:bottom-2 sm:rounded-2xl sm:inset-x-auto sm:left-1/2 sm:w-[24rem] sm:-translate-x-1/2">
         <header className="flex items-center gap-2 border-b border-slate-100 px-4 py-3">
-          <p id={titleId} className="min-w-0 flex-1 text-[14px] font-semibold text-ink">Visa documents</p>
+          <p id={titleId} className="min-w-0 flex-1 text-[16px] font-semibold text-ink sm:text-[14px]">Visa documents</p>
           <span className={cn("tabular-nums text-[13px] font-semibold", ready ? "text-emerald-700" : "text-ink-3")}>{view.counter}</span>
           <button type="button" onClick={onClose} aria-label="Close" className="-mr-1 grid size-10 place-items-center rounded-full text-ink-3 hover:bg-slate-100"><X className="size-4" /></button>
         </header>

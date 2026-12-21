@@ -24,12 +24,12 @@ export function WorkflowInsights({ insights, scopeLabel, selected, onSelect }: {
   const unit = data.mode === "stages" ? "stage" : "step";
 
   return (
-    <section className={cn(CC_CARD, "flex min-h-[18rem] min-w-0 flex-col overflow-hidden lg:min-h-0 lg:flex-[45]")}>
-      <header className="flex shrink-0 flex-wrap items-center gap-2 px-3.5 pt-3 sm:flex-nowrap sm:px-4">
-        <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-slate-100 text-slate-600"><Activity className="size-4" /></span>
+    <section className={cn(CC_CARD, "flex min-w-0 sm:min-h-[18rem] flex-col overflow-hidden lg:min-h-0 lg:flex-[45]")}>
+      <header className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-3 px-4 pt-4 sm:flex-nowrap sm:gap-2 sm:pt-3">
+        <span className="hidden size-7 shrink-0 place-items-center rounded-lg sm:grid bg-slate-100 text-slate-600"><Activity className="size-4" /></span>
         <div className="min-w-0 flex-1">
-          <h2 className="truncate text-[14px] font-bold leading-5 text-ink">Current-Step & Next-Step Insights</h2>
-          <p className="truncate text-[11.5px] leading-4 text-ink-3">
+          <h2 className="truncate text-[15px] font-semibold leading-5 text-ink sm:text-[14px] sm:font-bold"><span className="sm:hidden">Workflow load</span><span className="max-sm:hidden">Current-Step & Next-Step Insights</span></h2>
+          <p className="truncate text-[12.5px] leading-[18px] text-ink-3 sm:text-[11.5px] sm:leading-4">
             {scopeLabel} · {data.mode === "stages" ? "grouped by major stage" : "exact workflow steps"}
           </p>
         </div>
@@ -40,24 +40,24 @@ export function WorkflowInsights({ insights, scopeLabel, selected, onSelect }: {
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1 gap-3 px-3.5 pt-2 pb-3 max-sm:flex-col sm:px-4">
-        <ul className="max-h-[22rem] min-h-0 min-w-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain pr-1 lg:max-h-none" aria-label={`Students per ${unit}`}>
+      <div className="flex min-h-0 flex-1 gap-4 px-4 pt-3 pb-4 max-sm:flex-col sm:gap-3 sm:pt-2 sm:pb-3">
+        <ul className="min-h-0 min-w-0 flex-1 space-y-0.5 max-sm:-mx-2 sm:max-h-[22rem] sm:overflow-y-auto sm:overscroll-contain sm:pr-1 lg:max-h-none" aria-label={`Students per ${unit}`}>
           {data.bars.map((b) => {
             const on = selected === b.key;
             return (
               <li key={b.key}>
                 <button type="button" onClick={() => onSelect(on ? null : b)} aria-pressed={on}
                   title={`${b.label}${b.context ? ` · ${b.context}` : ""}: ${b.count} student${b.count === 1 ? "" : "s"}${b.next ? ` · next ${b.next}` : ""} — tap to filter the queue`}
-                  className={cn("grid w-full grid-cols-[2.25rem_minmax(0,1fr)_minmax(0,5rem)_1.75rem] items-center gap-2 rounded-lg px-1.5 py-1.5 text-left sm:grid-cols-[2.25rem_minmax(0,11rem)_minmax(0,1fr)_1.75rem] sm:py-1 text-[12px] transition-colors duration-150",
+                  className={cn("grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5 rounded-lg px-2 py-2.5 text-left active:bg-slate-50 sm:grid-cols-[2.25rem_minmax(0,11rem)_minmax(0,1fr)_1.75rem] sm:gap-2 sm:px-1.5 sm:py-1 text-[13px] sm:text-[12px] transition-colors duration-150",
                     on ? "bg-amber-50 ring-1 ring-inset ring-amber-200" : "hover:bg-slate-50",
                     selected && !on && "opacity-55")}>
-                  <span className={cn("figure rounded-md px-1 text-center text-[10.5px] font-semibold leading-[18px]",
+                  <span className={cn("figure rounded-md px-1 text-center text-[10.5px] font-semibold leading-[18px] max-sm:hidden",
                     b.visa ? "bg-indigo-50 text-indigo-700" : "bg-slate-100 text-slate-600")}>{b.marker}</span>
                   <span className="min-w-0 leading-tight">
                     <span className="block truncate font-medium text-ink">{b.label}</span>
-                    {b.context ? <span className="block truncate text-[10.5px] text-ink-4">{b.context}</span> : null}
+                    {b.context ? <span className="block truncate text-[10.5px] text-ink-4 max-sm:mt-0.5 max-sm:text-[11.5px]">{b.context}</span> : null}
                   </span>
-                  <span className="relative h-2 overflow-hidden rounded-full bg-slate-100">
+                  <span className="relative h-2 overflow-hidden rounded-full bg-slate-100 max-sm:order-last max-sm:col-span-2 max-sm:h-1.5">
                     <span className={cn("absolute inset-y-0 left-0 rounded-full transition-[width] duration-500 ease-out", BAR[b.tier])} style={{ width: `${(b.count / max) * 100}%` }} />
                   </span>
                   <span className="flex items-center justify-end gap-0.5 tabular-nums font-semibold text-ink">
@@ -71,7 +71,7 @@ export function WorkflowInsights({ insights, scopeLabel, selected, onSelect }: {
           {!data.bars.length ? <li className="px-1.5 py-4 text-[12.5px] text-ink-3">No activated students with an open {unit} in this scope.</li> : null}
         </ul>
 
-        <aside className="flex w-full shrink-0 flex-col gap-2 sm:w-52 xl:w-56">
+        <aside className="grid w-full shrink-0 grid-cols-2 gap-2 sm:flex sm:w-52 sm:flex-col xl:w-56">
           {focus ? (
             <>
               <div className={cn("rounded-xl px-3 py-2 ring-1 ring-inset",
@@ -94,7 +94,7 @@ export function WorkflowInsights({ insights, scopeLabel, selected, onSelect }: {
               </div>
             </>
           ) : (
-            <p className="rounded-xl bg-slate-50 px-3 py-3 text-[12px] text-ink-3">Nothing in flight here yet.</p>
+            <p className="col-span-2 rounded-xl bg-slate-50 px-3 py-3 text-[12px] text-ink-3">Nothing in flight here yet.</p>
           )}
         </aside>
       </div>

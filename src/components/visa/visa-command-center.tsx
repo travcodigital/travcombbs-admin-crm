@@ -8,6 +8,7 @@ import type { AppRole } from "@/types/database";
 import type { CockpitData } from "@/lib/cockpit";
 import { PHASES, phaseLabel, type VisaPhase, type VisaStudent } from "@/lib/visa-model";
 import { cn, includesQuery } from "@/lib/utils";
+import { FilterButton, FilterChips, FilterSheet, SheetChoices, SheetField } from "@/components/ui/filter-sheet";
 import { Avatar } from "@/components/ui/avatar";
 import { CountryFlag } from "@/components/ui/country-flag";
 import { SearchInput } from "@/components/ui/search-input";
@@ -22,8 +23,7 @@ import { VISA_TABLES } from "@/lib/realtime-sync";
 
 const PAGE = 60;
 const PRIORITY: Record<VisaPhase, number> = { awaiting: 0, preparing: 1, not_started: 2, pending_activation: 3, approved: 4 };
-// Below md each row is a card: name + status on top, then university, journey and visa docs full width.
-const ROW_GRID = "grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1.35fr)_5rem_8.5rem] md:gap-x-4";
+const ROW_GRID = "md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1.35fr)_5rem_8.5rem] md:gap-x-4";
 
 const stageKey = (s: VisaStudent) => s.derived.currentStage?.shortName ?? (s.derived.approved ? "Visa complete" : "Not started");
 // Pending docs = the SAME per-student checklist as the X/N counter (visa-readiness.ts), never another document list.
@@ -43,13 +43,14 @@ function PhaseChips({ scope, phases, onPhase }: { scope: VisaStudent[]; phases: 
     return c;
   }, [scope]);
   return (
-    <div role="group" aria-label="Filter by visa status" className="flex items-center gap-1 max-sm:-mx-3 max-sm:overflow-x-auto max-sm:overscroll-x-contain max-sm:px-3 max-sm:[scrollbar-width:none] sm:flex-wrap max-sm:[&::-webkit-scrollbar]:hidden">
+    <div role="group" aria-label="Filter by visa status" className="flex items-center gap-1 max-sm:-mx-4 max-sm:gap-1.5 max-sm:overflow-x-auto max-sm:overscroll-x-contain max-sm:px-4 max-sm:[scrollbar-width:none] sm:flex-wrap max-sm:[&::-webkit-scrollbar]:hidden">
       {PHASES.map((p) => {
         const on = phases.has(p.key);
         return (
           <button key={p.key} type="button" aria-pressed={on} onClick={() => onPhase(p.key)} title={p.hint}
             className={cn("inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-[12px] font-medium transition-colors sm:h-7 duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40",
-              on ? "bg-slate-900 text-white" : "text-ink-2 hover:bg-slate-100")}>
+              "max-sm:border max-sm:px-3 max-sm:text-[12.5px]",
+              on ? "bg-slate-900 text-white max-sm:border-slate-900" : "text-ink-2 hover:bg-slate-100 max-sm:border-line max-sm:bg-white")}>
             <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", PHASE_STYLE[p.key].dot)} />
             {p.short}
             <span className={cn("tabular text-[11.5px]", on ? "text-white/70" : "text-ink-4")}>{counts[p.key]}</span>
@@ -65,14 +66,31 @@ function PhaseChips({ scope, phases, onPhase }: { scope: VisaStudent[]; phases: 
 function Row({ s, index, active, onOpen }: { s: VisaStudent; index: number; active: boolean; onOpen: () => void }) {
   const d = s.derived;
   const locked = d.phase === "pending_activation";
+  const status = PHASES.find((p) => p.key === d.phase)!.short;
+  const step = locked ? "Awaiting activation"
+    : d.currentStage ? `${d.currentStage.shortName}${d.currentStep ? ` · Step ${d.currentStep.number}/${d.currentStep.of}` : ""}`
+    : d.approved ? "Visa journey complete" : "—";
   return (
     <li className="visa-rise" style={{ animationDelay: `${Math.min(index, 14) * 22}ms` }}>
+      {/* Below md: name + status, one identity line, then where the visa stands and its X/N documents. */}
+      <div onClick={onOpen} className={cn("cursor-pointer px-4 py-3.5 transition-colors active:bg-slate-50 md:hidden", active && "bg-blue-50/70")}>
+        <div className="flex min-w-0 items-center justify-between gap-2.5">
+          <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(); }} aria-label={`Open visa file for ${s.name}`}
+            className="min-w-0 truncate rounded-sm text-left text-[15px] font-semibold tracking-[-0.01em] text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40">{s.name}</button>
+          <PhasePill phase={d.phase} label={status} />
+        </div>
+        <p className="mt-1 truncate text-[12.5px] tabular-nums text-ink-3">{[s.code, s.university, s.intake].filter(Boolean).join(" · ")}</p>
+        <div className="mt-2 flex min-w-0 items-center justify-between gap-3">
+          <span className="min-w-0 truncate text-[13px] font-medium text-ink-2">{step}</span>
+          <span className="flex shrink-0 items-center gap-1.5 text-[12.5px] text-ink-3">Docs <VisaDocsCell readiness={s.readiness} /></span>
+        </div>
+      </div>
       {/* Row click opens the visa file (mouse convenience); the name links to the Student Profile and the status
           button is the keyboard path to the visa file. */}
       <div onClick={onOpen}
-        className={cn("group grid w-full cursor-pointer items-center px-3.5 py-3 text-left sm:px-4 md:py-2 transition-colors duration-150", ROW_GRID,
+        className={cn("group hidden w-full cursor-pointer items-center gap-y-1.5 px-4 py-2 text-left transition-colors duration-150 md:grid", ROW_GRID,
           active ? "bg-blue-50/70" : "hover:bg-slate-50/80")}>
-        <span className="col-start-1 row-start-1 flex min-w-0 items-center gap-2.5 md:col-auto md:row-auto">
+        <span className="flex min-w-0 items-center gap-2.5">
           <Avatar name={s.name} size="sm" />
           <span className="min-w-0">
             <Link href={`/students/${s.id}`} onClick={(e) => e.stopPropagation()} title={`Open ${s.name}'s Student Profile`}
@@ -83,12 +101,12 @@ function Row({ s, index, active, onOpen }: { s: VisaStudent; index: number; acti
           </span>
         </span>
 
-        <span className="col-span-2 min-w-0 max-md:pl-[2.6rem] md:col-span-1">
+        <span className="min-w-0">
           <span className="flex min-w-0 items-center gap-1.5 text-[12.5px] font-medium text-ink-2"><FlagBadge code={s.countryCode} /><span className="truncate">{s.university}</span></span>
           <span className="block truncate text-[11.5px] text-ink-3">{[s.course, s.intake].filter(Boolean).join(" · ") || s.country}</span>
         </span>
 
-        <span className="col-span-2 min-w-0 space-y-1 max-md:pl-[2.6rem] md:col-span-1">
+        <span className="min-w-0 space-y-1">
           <MiniTrack nodes={d.nodes} approved={d.approved} />
           <span className="block truncate text-[11.5px] text-ink-3">
             {locked ? "Awaiting activation" : d.currentStage ? <><span className="font-medium text-ink-2">{d.currentStage.shortName}</span>{d.currentStep ? <> · Step <span className="tabular">{d.currentStep.number}/{d.currentStep.of}</span> {d.currentStep.title}</> : null}</>
@@ -96,14 +114,13 @@ function Row({ s, index, active, onOpen }: { s: VisaStudent; index: number; acti
           </span>
         </span>
 
-        <span className="col-span-2 flex items-center gap-1.5 max-md:pl-[2.6rem] md:col-span-1 md:block">
-          <span className="text-[11.5px] text-ink-3 md:hidden">Visa docs</span>
+        <span className="block">
           <VisaDocsCell readiness={s.readiness} />
         </span>
 
         <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(); }} aria-label={`Open visa file for ${s.name}`}
-          className="col-start-2 row-start-1 -my-1 flex min-h-10 items-center justify-end gap-1 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 md:col-auto md:row-auto md:my-0 md:min-h-0 md:gap-2">
-          <PhasePill phase={d.phase} label={PHASES.find((p) => p.key === d.phase)!.short} />
+          className="flex items-center justify-end gap-2 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40">
+          <PhasePill phase={d.phase} label={status} />
           <ChevronRight className="size-4 text-ink-4 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-ink-2" />
         </button>
       </div>
@@ -133,6 +150,7 @@ export function VisaCommandCenter({ students, countries, universities, today, se
   const [phase, setPhase] = useState(new Set<string>());
   const [docs, setDocs] = useState(new Set<string>());
   const [limit, setLimit] = useState(PAGE);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [openId, setOpenId] = useState<string | null>(selectedId);
 
   const open = (id: string | null) => {
@@ -174,24 +192,45 @@ export function VisaCommandCenter({ students, countries, universities, today, se
   const shown = rows.slice(0, limit);
   const current = openId ? students.find((s) => s.id === openId) : null;
 
+  // One definition per filter: the desktop pills, the phone sheet and the applied chips all read it.
+  const filters = [
+    { key: "country", label: "Country", options: options.country, selected: country, onChange: (n: Set<string>) => { setCountry(n); setUni(new Set()); setLimit(PAGE); } },
+    { key: "uni", label: "University", options: options.uni, selected: uni, onChange: (n: Set<string>) => { setUni(n); setLimit(PAGE); } },
+    { key: "stage", label: "Visa stage", options: options.stage, selected: stage, onChange: (n: Set<string>) => { setStage(n); setLimit(PAGE); } },
+    { key: "docs", label: "Pending docs", options: options.docs, selected: docs, onChange: (n: Set<string>) => { setDocs(n); setLimit(PAGE); } },
+  ];
+  const chips = filters.flatMap((f) => [...f.selected].map((v) => ({
+    key: `${f.key}:${v}`, label: f.options.find((o) => o.value === v)?.label ?? v, onRemove: () => f.onChange(toggleSet(f.selected, v)),
+  })));
+  const pickPhase = (p: VisaPhase) => { setPhase((prev) => toggleSet(prev, p)); setLimit(PAGE); };
+
   return (
     // The page title lives in the shell's command bar (crumbsFor('/visa')); the page itself opens on its toolbar.
-    <div className="space-y-2">
-      <div role="toolbar" aria-label="Search and filter visa students" className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-        <SearchInput value={q} onChange={(v) => { setQ(v); setLimit(PAGE); }} placeholder="Search name, TRV ID, university…" className="w-full sm:w-64" />
-        <FilterPill label="Country" options={options.country} selected={country} onChange={(next) => { setCountry(next); setUni(new Set()); setLimit(PAGE); }} />
-        <FilterPill label="University" options={options.uni} selected={uni} onChange={(n) => { setUni(n); setLimit(PAGE); }} />
-        <FilterPill label="Visa stage" options={options.stage} selected={stage} onChange={(n) => { setStage(n); setLimit(PAGE); }} />
-        <FilterPill label="Pending docs" options={options.docs} selected={docs} onChange={(n) => { setDocs(n); setLimit(PAGE); }} />
-        {filtered ? <button type="button" onClick={reset} className="inline-flex h-10 items-center gap-1 rounded-lg px-2 sm:h-8 text-[12.5px] font-medium text-blue-600 hover:bg-blue-50"><X className="size-3.5" /> Reset</button> : null}
-        <p className="ml-auto whitespace-nowrap text-[12.5px] text-ink-3 max-sm:w-full max-sm:text-right" aria-live="polite">
+    <div className="space-y-3 sm:space-y-2">
+      <div className="space-y-3 sm:hidden">
+        <div className="flex items-center gap-2">
+          <SearchInput value={q} onChange={(v) => { setQ(v); setLimit(PAGE); }} placeholder="Name, TRV, university" className="h-10 flex-1" />
+          <FilterButton count={chips.length} onClick={() => setFiltersOpen(true)} />
+        </div>
+        <FilterChips items={chips} />
+        <PhaseChips scope={scope} phases={phase} onPhase={pickPhase} />
+        <p className="flex items-center text-[12.5px] text-ink-3">
+          <span className="tabular font-semibold text-ink">{rows.length}</span><span className="whitespace-pre"> of {students.length} students</span>
+          {filtered ? <button type="button" onClick={reset} className="ml-auto py-1 font-medium text-accent">Reset</button> : null}
+        </p>
+      </div>
+      <div role="toolbar" aria-label="Search and filter visa students" className="hidden flex-wrap items-center gap-2 sm:flex">
+        <SearchInput value={q} onChange={(v) => { setQ(v); setLimit(PAGE); }} placeholder="Search name, TRV ID, university…" className="w-64" />
+        {filters.map((f) => <FilterPill key={f.key} label={f.label} options={f.options} selected={f.selected} onChange={f.onChange} />)}
+        {filtered ? <button type="button" onClick={reset} className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[12.5px] font-medium text-blue-600 hover:bg-blue-50"><X className="size-3.5" /> Reset</button> : null}
+        <p className="ml-auto whitespace-nowrap text-[12.5px] text-ink-3" aria-live="polite">
           <span className="tabular font-semibold text-ink">{rows.length}</span> of <span className="tabular">{students.length}</span> students
         </p>
       </div>
 
       <section aria-label="Visa Management" className="overflow-hidden rounded-xl bg-white shadow-card ring-1 ring-slate-900/[0.04]">
-        <div className="border-b border-slate-100 px-3 py-1.5">
-          <PhaseChips scope={scope} phases={phase} onPhase={(p) => { setPhase((prev) => toggleSet(prev, p)); setLimit(PAGE); }} />
+        <div className="border-b border-slate-100 px-3 py-1.5 max-sm:hidden">
+          <PhaseChips scope={scope} phases={phase} onPhase={pickPhase} />
         </div>
         <div className={cn("hidden border-b border-slate-100 bg-slate-50/70 px-4 py-1.5 text-[10.5px] font-semibold uppercase tracking-[0.07em] text-ink-4 md:grid", ROW_GRID)}>
           <span>Student</span><span>University · Course</span><span>Journey · Current step</span><span title="Required visa documents uploaded, of the student's own workflow checklist">Visa docs</span><span className="text-right">Status</span>
@@ -209,11 +248,20 @@ export function VisaCommandCenter({ students, countries, universities, today, se
           </div>
         )}
         {rows.length > shown.length ? (
-          <button type="button" onClick={() => setLimit((l) => l + PAGE)} className="flex w-full items-center justify-center gap-1.5 border-t border-slate-100 py-2.5 text-[12.5px] font-medium text-blue-600 hover:bg-blue-50/60">
+          <button type="button" onClick={() => setLimit((l) => l + PAGE)} className="flex w-full items-center justify-center gap-1.5 border-t border-slate-100 py-2.5 text-[12.5px] max-sm:h-12 font-medium text-blue-600 hover:bg-blue-50/60">
             Show {Math.min(PAGE, rows.length - shown.length)} more <span className="tabular text-ink-4">({rows.length - shown.length} remaining)</span>
           </button>
         ) : null}
       </section>
+
+      <FilterSheet open={filtersOpen} onClose={() => setFiltersOpen(false)} count={chips.length} results={`Show ${rows.length} students`}
+        onClear={() => { for (const f of filters) f.onChange(new Set()); }}>
+        {filters.map((f) => (
+          <SheetField key={f.key} label={f.label}>
+            <SheetChoices options={f.options} selected={f.selected} onToggle={(v) => f.onChange(toggleSet(f.selected, v))} />
+          </SheetField>
+        ))}
+      </FilterSheet>
 
       <SlideOverDrawer open={Boolean(openId)} onClose={() => open(null)} width="lg"
         title={current ? <span className="flex items-center gap-2">Visa file <PhasePill phase={current.derived.phase} label={phaseLabel(current.derived.phase)} /></span> : "Visa file"}

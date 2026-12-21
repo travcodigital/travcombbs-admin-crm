@@ -17,12 +17,12 @@ import { formatDate, formatTime, includesQuery } from "@/lib/utils";
 import { DocSummaryCell, INTERVIEW_KIND_LABEL, INTERVIEW_MODE_LABEL, StudentCell, TagBadge, UniversityCell, type StudentMap } from "./shared";
 
 function Toolbar({ children }: { children: ReactNode }) {
-  return <div className="flex flex-wrap items-center gap-2 border-b border-line-soft px-3 py-3 sm:px-4">{children}</div>;
+  return <div className="flex flex-wrap items-center gap-2.5 border-b border-line-soft px-4 py-3 sm:gap-2">{children}</div>;
 }
 
 /** Below md the tables render as these tappable cards (same rows, same order, same click target). */
 const MOBILE_LIST = "divide-y divide-line-soft";
-const MOBILE_CARD = "flex w-full min-w-0 flex-col gap-2 px-3 py-3 text-left transition-colors active:bg-hover";
+const MOBILE_CARD = "flex w-full min-w-0 flex-col gap-2 px-4 py-3.5 text-left transition-colors active:bg-hover";
 function CardMeta({ children }: { children: ReactNode }) {
   return <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-ink-3">{children}</span>;
 }
@@ -81,7 +81,7 @@ export function InterviewsTab({
             { value: "all", label: "All", count: interviews.length },
           ]}
         />
-        <SearchInput value={q} onChange={setQ} placeholder="Search name, TRV code…" className="ml-auto h-9 w-64 max-sm:w-full sm:h-8" />
+        <SearchInput value={q} onChange={setQ} placeholder="Search name, TRV code…" className="ml-auto h-10 w-64 max-sm:w-full sm:h-8" />
       </Toolbar>
       {rows.length === 0 ? (
         <Empty icon={<CalendarClock />} title="No interviews" description="Schedule interviews and grammar tests for students whose enrollment is activated." />
@@ -99,12 +99,12 @@ export function InterviewsTab({
                       <StudentCell student={s} link={false} className="flex-1" />
                       {overdue ? <StatusBadge tone="amber" label="Outcome due" /> : <StatusBadge status={i.status} />}
                     </span>
-                    <CardMeta>
-                      <span className="tabular font-semibold text-ink">{formatTime(i.scheduled_at)} · {formatDate(i.scheduled_at)}</span>
-                      <StatusBadge tone={i.kind === "interview" ? "violet" : "blue"} label={INTERVIEW_KIND_LABEL[i.kind]} size="xs" />
-                      <span>{INTERVIEW_MODE_LABEL[i.mode]}<span className="tabular text-ink-4"> · {i.duration_minutes}m</span></span>
-                      {s ? <span className="truncate" title={s.university_name}>{s.university_short_name}</span> : null}
-                    </CardMeta>
+                    <span className="block text-[13px]">
+                      <span className="tabular block font-semibold text-ink">{formatDate(i.scheduled_at)} · {formatTime(i.scheduled_at)}</span>
+                      <span className="tabular mt-0.5 block truncate text-[12.5px] text-ink-3" title={s?.university_name}>
+                        {[INTERVIEW_KIND_LABEL[i.kind], INTERVIEW_MODE_LABEL[i.mode], `${i.duration_minutes} min`, s?.university_short_name].filter(Boolean).join(" · ")}
+                      </span>
+                    </span>
                   </button>
                 </li>
               );
@@ -204,7 +204,7 @@ export function DocumentsTab({
             { value: "all", label: "All", count: documents.length },
           ]}
         />
-        <SearchInput value={q} onChange={setQ} placeholder="Search student or document…" className="ml-auto h-9 w-64 max-sm:w-full sm:h-8" />
+        <SearchInput value={q} onChange={setQ} placeholder="Search student or document…" className="ml-auto h-10 w-64 max-sm:w-full sm:h-8" />
       </Toolbar>
       {rows.length === 0 ? (
         <Empty icon={<FileSearch />} title="Nothing in this queue" description="Documents unlock stage by stage after enrollment is activated." />
@@ -219,12 +219,12 @@ export function DocumentsTab({
                   <button type="button" onClick={() => onOpen(d)} className={MOBILE_CARD}>
                     <span className="flex min-w-0 items-start justify-between gap-2">
                       <span className="min-w-0">
-                        <span className="block break-words text-[13px] font-semibold text-ink">{d.name}</span>
+                        <span className="block break-words text-[14px] font-semibold text-ink">{d.name}</span>
                         {d.kind === "additional_request" ? <span className="block text-[11.5px] text-violet-600">Additional request</span> : null}
                       </span>
                       <StatusBadge status={d.status} />
                     </span>
-                    <StudentCell student={studentsById.get(d.student_id)} link={false} />
+                    <span className="block truncate text-[13px] text-ink-2">{studentsById.get(d.student_id)?.full_name ?? "Unknown student"}<span className="figure text-[11.5px] text-ink-4"> · {studentsById.get(d.student_id)?.student_code}</span></span>
                     <CardMeta>
                       {d.tags.slice(0, 2).map((t) => <TagBadge key={t}>{t}</TagBadge>)}
                       <span className="tabular">{d.stage_number ? `Stage ${d.stage_number}` : "—"}</span>
@@ -315,7 +315,7 @@ export function EqeTab({ students, now }: { students: StudentOverviewRow[]; now:
             { value: "completed", label: "EQE Cleared", count: count("completed") },
           ]}
         />
-        <SearchInput value={q} onChange={setQ} placeholder="Search students…" className="ml-auto h-9 w-64 max-sm:w-full sm:h-8" />
+        <SearchInput value={q} onChange={setQ} placeholder="Search students…" className="ml-auto h-10 w-64 max-sm:w-full sm:h-8" />
       </Toolbar>
       {rows.length === 0 ? (
         <Empty icon={<GraduationCap />} title="No students in this view" description="Students enter Stage 3 after Enrollment Confirmed." />

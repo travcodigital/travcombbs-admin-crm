@@ -22,7 +22,7 @@ export function CardHeader({
   className?: string;
 }) {
   return (
-    <header className={cn("flex min-h-[52px] items-center gap-3 border-b border-line-soft px-4 py-3", className)}>
+    <header className={cn("flex min-h-[52px] items-center gap-3 max-sm:items-start border-b border-line-soft px-4 py-3", className)}>
       {icon ? (
         <span className="grid size-7 shrink-0 place-items-center rounded-md border border-line bg-surface text-ink-3 [&_svg]:size-[15px]">
           {icon}
@@ -33,7 +33,7 @@ export function CardHeader({
           <h2 className="truncate text-[14px] font-semibold text-ink">{title}</h2>
           {meta}
         </div>
-        {description ? <p className="mt-0.5 truncate text-[12.5px] text-ink-3">{description}</p> : null}
+        {description ? <p className="mt-0.5 truncate text-[12.5px] max-sm:whitespace-normal max-sm:leading-[18px] text-ink-3">{description}</p> : null}
       </div>
       {action ? <div className="flex shrink-0 items-center gap-2">{action}</div> : null}
     </header>

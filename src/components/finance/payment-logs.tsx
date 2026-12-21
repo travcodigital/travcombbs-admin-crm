@@ -23,7 +23,7 @@ import {
 import { cn, formatDateIN, formatDateTimeIN } from "@/lib/utils";
 import { useCrmRealtime } from "@/hooks/use-crm-realtime";
 import { FINANCE_TABLES } from "@/lib/realtime-sync";
-import { FilterField, FilterPopover, FilterSearch, FilterSelect } from "./filter-popover";
+import { FilterField, FilterPopover, FilterSelect, ToolbarSearch } from "./filter-popover";
 
 // Payment Logs (/finance/logs): every actual logged transaction, newest first — one row per transaction (combined
 // payments once), never a synthetic Pending row. Read-only; the student's Payments tab stays the only place to edit.
@@ -90,27 +90,28 @@ export function PaymentLogs({ data }: { data: PaymentLogsData }) {
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="text-[12.5px] text-slate-500">
+      <div className="flex flex-wrap items-center gap-2 max-sm:gap-3">
+        <p className="text-[12.5px] text-slate-500 max-sm:order-last">
           <span className="font-semibold tabular-nums text-ink">{rows.length}</span> of <span className="tabular-nums">{logs.length}</span> transactions
         </p>
-        <div className="ml-auto flex items-center gap-2 max-sm:w-full max-sm:[&>*]:flex-1">
-          <FilterPopover active={activeLogFilters(f)} onClear={reset}>
-            <FilterSearch value={f.search} onChange={(search) => set({ search })} />
+        <div className="ml-auto flex items-center gap-2 max-sm:w-full">
+          <ToolbarSearch value={f.search} onChange={(search) => set({ search })} />
+          <FilterPopover active={activeLogFilters(f)} search={f.search} onSearch={(search) => set({ search })} onClear={reset}
+            results={`Show ${rows.length} ${rows.length === 1 ? "payment" : "payments"}`}>
             <FilterSelect label="Country" value={f.country} onChange={(country) => set({ country, university: "" })} options={options.countries} all="All countries" />
             <FilterSelect label="University" value={f.university} onChange={(university) => set({ university })} options={options.universities} all="All universities" />
             <FilterSelect label="Payment category" value={f.category} onChange={(category) => set({ category })} options={options.categories} all="All categories" />
-            <div className="grid grid-cols-1 gap-2.5 min-[360px]:grid-cols-2">
+            <div className="grid grid-cols-2 gap-2.5">
               <FilterSelect label="Payment mode" value={f.mode} onChange={(mode) => set({ mode })} options={options.modes} all="All modes" />
               <FilterField label="Payment date">
-                <IndianDateInput value={f.date} onChange={(date) => set({ date })} aria-label="Payment date" className="w-full" inputClassName="h-8 text-[12.5px]" />
+                <IndianDateInput value={f.date} onChange={(date) => set({ date })} aria-label="Payment date" className="w-full" inputClassName="h-11 text-[12.5px] sm:h-8" />
               </FilterField>
             </div>
           </FilterPopover>
           <button type="button" onClick={exportExcel} disabled={exporting || !rows.length}
             title={rows.length ? `Download the ${rows.length} filtered transactions as .xlsx` : "Nothing to export"}
-            className={cn(buttonClasses("secondary", "xs"), "h-10 justify-center sm:h-8")}>
-            {exporting ? <LoaderCircle className="animate-spin" /> : <FileSpreadsheet className="text-emerald-600" />} Export
+            aria-label="Export to Excel" className={cn(buttonClasses("secondary", "xs"), "h-10 justify-center max-sm:w-10 max-sm:px-0 max-sm:[&_svg]:size-[18px] sm:h-8")}>
+            {exporting ? <LoaderCircle className="animate-spin" /> : <FileSpreadsheet className="text-emerald-600" />} <span className="max-sm:hidden">Export</span>
           </button>
         </div>
       </div>
@@ -121,26 +122,26 @@ export function PaymentLogs({ data }: { data: PaymentLogsData }) {
           className="group/scroll min-h-[260px] md:max-h-[calc(100dvh-14rem)] md:overflow-auto">
           {shown.length ? (<>
             {/* Phones: one tappable card per transaction (opens the same detail drawer). */}
-            <ul className="space-y-2 bg-slate-50/60 p-2 md:hidden">
+            <ul className="divide-y divide-line-soft md:hidden">
               {shown.map((l) => (
                 <li key={l.key}>
                   <div role="button" tabIndex={0} onClick={() => open(l.key)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(l.key); } }}
                     aria-label={`Open payment ${l.components[0]?.paymentRef ?? ""} of ${l.student.name}`}
-                    className={cn("block rounded-xl bg-white p-3 ring-1 ring-slate-900/[0.06] outline-none focus-visible:ring-2 focus-visible:ring-accent/40", openKey === l.key && drawerOpen && "ring-2 ring-blue-300")}>
+                    className={cn("block px-4 py-3.5 outline-none transition-colors active:bg-slate-50 focus-visible:bg-accent-tint/40", openKey === l.key && drawerOpen && "bg-blue-50/60")}>
                     <div className="flex min-w-0 items-start gap-3">
                       <div className="min-w-0 flex-1">
-                        <Link href={`/students/${l.student.id}`} onClick={(e) => e.stopPropagation()} className="block break-words text-[13.5px] font-semibold text-ink hover:text-accent">{l.student.name}</Link>
-                        <p className="text-[11.5px] text-slate-500"><span className="figure">{l.student.code}</span>{l.student.universityShort || l.student.university ? ` · ${l.student.universityShort || l.student.university}` : ""}</p>
+                        <Link href={`/students/${l.student.id}`} onClick={(e) => e.stopPropagation()} className="block truncate text-[15px] font-semibold tracking-[-0.01em] text-ink hover:text-accent">{l.student.name}</Link>
+                        <p className="mt-0.5 truncate text-[12.5px] tabular-nums text-ink-3">{l.student.code}{l.student.universityShort || l.student.university ? ` · ${l.student.universityShort || l.student.university}` : ""}</p>
                       </div>
                       <div className="shrink-0 text-right tabular-nums">
-                        {l.usd > 0 ? <p className="text-[13px] font-semibold text-ink">{usd(l.usd)}</p> : null}
-                        {l.inr > 0 ? <p className={l.usd > 0 ? "text-[12px] text-slate-600" : "text-[13px] font-semibold text-ink"}>{inr(l.inr)}</p> : null}
+                        {l.usd > 0 ? <p className="text-[15px] font-semibold text-ink">{usd(l.usd)}</p> : null}
+                        {l.inr > 0 ? <p className={l.usd > 0 ? "text-[13px] text-slate-600" : "text-[15px] font-semibold text-ink"}>{inr(l.inr)}</p> : null}
                         {l.usd <= 0 && l.inr <= 0 ? <Dash /> : null}
                       </div>
                     </div>
-                    <p className="mt-1.5 break-words text-[12px] text-ink-2">{logComponentsLabel(l)}{l.bundled ? <span className="text-slate-400"> · combined</span> : null}</p>
-                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-slate-500">
-                      <span className="tabular-nums">{formatDateIN(l.paidOn)}</span><span aria-hidden>·</span><span>{l.mode}</span>
+                    <p className="mt-2 break-words text-[13px] leading-[18px] text-ink-2">{logComponentsLabel(l)}{l.bundled ? <span className="text-slate-400"> · combined</span> : null}</p>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-ink-3">
+                      <span className="tabular-nums">{formatDateIN(l.paidOn)}</span><span aria-hidden>·</span><span className="min-w-0 truncate">{l.mode}</span>
                       <span className={cn("ml-auto font-medium", l.status === "verified" ? "text-emerald-700" : "text-amber-700")}>{LOG_STATUS_LABELS[l.status]}</span>
                     </div>
                   </div>
@@ -213,19 +214,19 @@ function Pager({ total, page, pages, size, onPage, onSize }: {
   const from = total ? (page - 1) * size + 1 : 0;
   const to = Math.min(total, page * size);
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 px-3 py-2 text-[12px] text-slate-500">
-      <label className="flex items-center gap-2 max-[399px]:hidden">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 px-3 py-2 text-[12px] text-slate-500 max-sm:px-4 max-sm:text-[12.5px]">
+      <label className="flex items-center gap-2 max-sm:hidden">
         Rows per page
         <Select aria-label="Rows per page" value={String(size)} onChange={(e) => onSize(Number(e.target.value))} className="h-7 w-[72px] pr-7 text-[12px]">
           {PAGE_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
         </Select>
       </label>
-      <div className="flex items-center gap-3 max-[399px]:w-full max-[399px]:justify-between">
+      <div className="flex items-center gap-3 max-sm:w-full max-sm:justify-between">
         <span className="tabular-nums">{from}–{to} of {total}</span>
         <span className="tabular-nums text-slate-400 max-sm:hidden">Page {page} / {pages}</span>
         <div className="flex items-center gap-1">
-          <button type="button" disabled={page <= 1} onClick={() => onPage(page - 1)} className={cn(buttonClasses("secondary", "xs"), "h-9 px-2.5 sm:h-7 sm:px-2")}><ChevronLeft /> Prev</button>
-          <button type="button" disabled={page >= pages} onClick={() => onPage(page + 1)} className={cn(buttonClasses("secondary", "xs"), "h-9 px-2.5 sm:h-7 sm:px-2")}>Next <ChevronRight /></button>
+          <button type="button" disabled={page <= 1} onClick={() => onPage(page - 1)} className={cn(buttonClasses("secondary", "xs"), "h-10 px-3 sm:h-7 sm:px-2")}><ChevronLeft /> Prev</button>
+          <button type="button" disabled={page >= pages} onClick={() => onPage(page + 1)} className={cn(buttonClasses("secondary", "xs"), "h-10 px-3 sm:h-7 sm:px-2")}>Next <ChevronRight /></button>
         </div>
       </div>
     </div>
@@ -235,8 +236,8 @@ function Pager({ total, page, pages, size, onPage, onSize }: {
 // ---------------------------------------------------------------- transaction detail (actual records only)
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-1 gap-0.5 py-2 min-[400px]:grid-cols-[132px_minmax(0,1fr)] min-[400px]:gap-3">
-      <dt className="text-[11px] font-semibold uppercase tracking-[0.05em] text-slate-400">{label}</dt>
+    <div className="grid grid-cols-[7rem_minmax(0,1fr)] gap-3 py-2.5 sm:grid-cols-[132px_minmax(0,1fr)] sm:py-2">
+      <dt className="text-[11px] font-semibold uppercase tracking-[0.05em] text-slate-400 max-sm:text-[12.5px] max-sm:font-normal max-sm:normal-case max-sm:leading-5 max-sm:tracking-normal max-sm:text-ink-3">{label}</dt>
       <dd className="min-w-0 break-words text-[13px] text-ink">{children}</dd>
     </div>
   );

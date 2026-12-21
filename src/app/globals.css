@@ -65,9 +65,24 @@
     color-scheme: light;
   }
   html {
-    font-size: 14.4px; /* 90% UI scale: every rem-based size follows */
+    font-size: 16px; /* phones / tablets: full scale, so touch targets and gutters are the size they say */
     -webkit-text-size-adjust: 100%;
     text-rendering: optimizeLegibility;
+  }
+  @media (min-width: 1024px) {
+    html {
+      font-size: 14.4px; /* desktop: 90% UI scale — every rem-based size follows */
+    }
+  }
+  @media (max-width: 1023.98px) {
+    :root {
+      --color-canvas: #f6f7fb;
+      --color-line: #e5e9f0;
+      --shadow-card: 0 1px 2px rgb(15 23 42 / 0.04);
+    }
+    * {
+      -webkit-tap-highlight-color: transparent;
+    }
   }
   body {
     background: var(--color-canvas);
@@ -103,8 +118,8 @@ body {
 }
 
 /*
- * iOS Safari zooms into any focused field under 16px. The UI runs at a 90% root (14.4px), so even `text-base` is too
- * small: on touch phones only, fields render at 16px. Unlayered on purpose — it must beat the text-[13px] utilities.
+ * iOS Safari zooms into any focused field under 16px, and fields use the 13px utilities: on touch phones only, they
+ * render at 16px. Unlayered on purpose — it must beat the text-[13px] utilities.
  */
 @media (pointer: coarse) and (max-width: 639.98px) {
   input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="hidden"]),

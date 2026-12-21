@@ -40,8 +40,8 @@ export function KpiDrilldownDrawer({ title, scope, rows, tab, secondary, open, o
         </div>
       }
       stickyContent={
-        <div className="shrink-0 border-b border-line-soft bg-canvas/65 px-5 py-3">
-          <SearchInput value={query} onChange={setQuery} placeholder="Name, TRV, passport, university or phone" />
+        <div className="shrink-0 border-b border-line-soft bg-canvas/65 px-4 py-3 sm:px-5">
+          <SearchInput value={query} onChange={setQuery} placeholder="Name, TRV, passport, university or phone" className="max-sm:h-10" />
         </div>
       }
     >

@@ -3,28 +3,28 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, CheckCircle2, Search, X, Clock, GraduationCap, Layers, Plus, ShieldCheck, Users } from "lucide-react";
+import { ArrowRight, CheckCircle2, ChevronRight, Search, X, Clock, GraduationCap, Layers, Plus, ShieldCheck, Users } from "lucide-react";
 import type { RosterStudent } from "@/lib/roster";
 import type { CountryOption, OnboardingOptions, UniversityOption } from "@/lib/students";
 import { isPending, isProcessing, isVisaApproved } from "@/lib/roster-metrics";
 import { stageLabel } from "@/lib/dms";
 import { cn, includesQuery } from "@/lib/utils";
+import { SearchInput } from "@/components/ui/search-input";
 import { DesktopOnly, MobileOnly } from "@/components/ui/table";
+import { FilterButton, FilterChips, FilterSheet, SheetChoices, SheetField } from "@/components/ui/filter-sheet";
 import { AddStudentModal } from "./add-student-modal";
 
 type Kpi = "all" | "pending" | "processing" | "visa";
 
 const CARD = "rounded-2xl bg-white ring-1 ring-slate-900/[0.05] shadow-[0_4px_20px_rgba(15,23,42,0.04)]";
-/** Phones: the filters share rows (two per row, Stage full width) and never exceed the screen. */
-const MOBILE_SELECT = "max-sm:h-10 max-sm:max-w-none max-sm:flex-1 max-sm:basis-[8rem]";
 const SELECT = "h-9 rounded-xl border border-slate-200/80 bg-white px-3 text-[13px] text-slate-700 outline-none transition-shadow focus:ring-2 focus:ring-blue-500/20";
 
 // KPI predicates are the same ones the roster summaries use, so a card number always equals its filtered rows.
-const KPIS: { key: Kpi; label: string; test: (s: RosterStudent) => boolean; Icon: typeof Users; icon: string; tint: string }[] = [
-  { key: "all", label: "Total Students", test: () => true, Icon: Users, icon: "bg-blue-100 text-blue-600", tint: "bg-blue-50/70" },
-  { key: "pending", label: "Pending Activation", test: isPending, Icon: Clock, icon: "bg-amber-100 text-amber-600", tint: "bg-amber-50/70" },
-  { key: "processing", label: "Student Processing", test: isProcessing, Icon: Layers, icon: "bg-indigo-100 text-indigo-600", tint: "bg-indigo-50/70" },
-  { key: "visa", label: "Visa Approved", test: isVisaApproved, Icon: ShieldCheck, icon: "bg-emerald-100 text-emerald-600", tint: "bg-emerald-50/70" },
+const KPIS: { key: Kpi; label: string; /** Phone strip */ short: string; test: (s: RosterStudent) => boolean; Icon: typeof Users; icon: string; tint: string }[] = [
+  { key: "all", label: "Total Students", short: "Total", test: () => true, Icon: Users, icon: "bg-blue-100 text-blue-600", tint: "bg-blue-50/70" },
+  { key: "pending", label: "Pending Activation", short: "Pending", test: isPending, Icon: Clock, icon: "bg-amber-100 text-amber-600", tint: "bg-amber-50/70" },
+  { key: "processing", label: "Student Processing", short: "Processing", test: isProcessing, Icon: Layers, icon: "bg-indigo-100 text-indigo-600", tint: "bg-indigo-50/70" },
+  { key: "visa", label: "Visa Approved", short: "Visa", test: isVisaApproved, Icon: ShieldCheck, icon: "bg-emerald-100 text-emerald-600", tint: "bg-emerald-50/70" },
 ];
 
 type StageView = {
@@ -82,30 +82,45 @@ function NextStep({ s }: { s: RosterStudent }) {
   return <span className="text-slate-300">—</span>;
 }
 
-/** Below md: one tappable card per student (same rows, order and filters as the table). */
+/** Phone chip for the student's place in the workflow — same view as the desktop STAGE column. */
+const CHIP = {
+  amber: "bg-amber-50 text-amber-800",
+  rose: "bg-rose-50 text-rose-700",
+  blue: "bg-blue-50 text-blue-700",
+  emerald: "bg-emerald-50 text-emerald-700",
+  slate: "bg-slate-100 text-slate-600",
+} as const;
+const DOT = { amber: "bg-amber-500", rose: "bg-rose-500", blue: "bg-blue-500", emerald: "bg-emerald-500", slate: "bg-slate-400" } as const;
+const chipTone = (v: StageView): keyof typeof CHIP =>
+  v.pill ?? (v.key === "completed" ? "emerald" : v.key.startsWith("stage:") ? "blue" : "slate");
+
+/**
+ * Below md: one tappable row per student (same rows, order and filters as the table). Name + stage chip, one muted
+ * identity line, then the single thing to do next; contact and passport details are one tap away on the profile.
+ */
 function StudentCard({ s, university: u, view }: { s: RosterStudent; university: UniversityOption | undefined; view: StageView }) {
-  const meta = [u?.shortName, u?.country, s.intakeShort, s.course].filter(Boolean).join(" · ");
+  const tone = chipTone(view);
+  const next = s.nextAction?.title ?? (view.pill ? view.sub : null);
   return (
     <li>
-      <Link href={`/students/${s.id}`} className="flex min-w-0 flex-col gap-2 px-3.5 py-3 transition-colors active:bg-slate-50">
-        <span className="flex min-w-0 items-start justify-between gap-3">
-          <span className="min-w-0">
-            <span className="block truncate text-[14px] font-semibold text-slate-900">{s.fullName}</span>
-            <span className="block truncate text-[12px] tabular-nums text-slate-400">{s.studentCode}</span>
+      <Link href={`/students/${s.id}`} className="flex min-w-0 items-center gap-3 px-4 py-3.5 transition-colors active:bg-slate-50">
+        <span className="min-w-0 flex-1">
+          <span className="flex min-w-0 items-center justify-between gap-2.5">
+            <span className="truncate text-[15px] font-semibold tracking-[-0.01em] text-slate-900">{s.fullName}</span>
+            <span title={view.title ?? view.label} className={cn("inline-flex h-6 max-w-[50%] shrink-0 items-center gap-1.5 rounded-md px-2 text-[11.5px] font-semibold", CHIP[tone])}>
+              <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", DOT[tone])} /><span className="truncate">{view.label}</span>
+            </span>
           </span>
-          <span className="flex min-w-0 max-w-[55%] shrink-0 flex-col items-end text-right">
-            {view.pill
-              ? <span title={view.title ?? view.label} className={cn("inline-flex max-w-full items-center rounded-md px-2 py-0.5 text-[12px] font-medium ring-1", PILL[view.pill])}><span className="truncate">{view.label}</span></span>
-              : <span className="max-w-full truncate text-[12.5px] font-medium text-slate-900" title={view.label}>{view.label}</span>}
-            {view.sub ? <span className="max-w-full truncate text-[11.5px] text-slate-500" title={view.title ?? view.sub}>{view.sub}</span> : null}
+          <span className="mt-1 block truncate text-[12.5px] tabular-nums text-slate-500" title={u?.name}>
+            {[s.studentCode, u?.shortName, s.intakeShort].filter(Boolean).join(" · ")}
           </span>
+          {next ? (
+            <span className="mt-1.5 flex min-w-0 items-center gap-1.5 text-[13px] text-slate-700">
+              <span className="shrink-0 text-slate-400">Next</span><span className="truncate font-medium">{next}</span>
+            </span>
+          ) : null}
         </span>
-        {meta ? <span className="block truncate text-[12.5px] text-slate-600" title={u?.name}>{meta}</span> : null}
-        <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-[12px] tabular-nums text-slate-500">
-          <NextStep s={s} />
-          {s.phone ? <span className="truncate">{s.phone}</span> : null}
-          {s.passportNumber ? <span className="truncate">{s.passportNumber}</span> : null}
-        </span>
+        <ChevronRight aria-hidden className="size-4 shrink-0 text-slate-300" />
       </Link>
     </li>
   );
@@ -128,6 +143,7 @@ export function StudentsHub({
 }) {
   const router = useRouter();
   const [enrolling, setEnrolling] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const activeCountries = countries.filter((c) => c.isActive);
   const activeUnis = universities.filter((u) => u.isActive);
 
@@ -177,27 +193,46 @@ export function StudentsHub({
   const filtered = country !== "all" || uni !== "all" || stage !== "all" || kpi !== "all" || Boolean(q.trim());
   const reset = () => { setCountry("all"); setUni("all"); setStage("all"); setKpi("all"); setQ(""); };
 
+  // Phones: country / university / stage live in one sheet; each applied one is a removable chip.
+  const chips = [
+    country !== "all" && { key: "country", label: activeCountries.find((c) => c.id === country)?.name ?? "Country", onRemove: () => { setCountry("all"); setUni("all"); } },
+    uni !== "all" && { key: "uni", label: uniById.get(uni)?.shortName ?? "University", onRemove: () => setUni("all") },
+    stage !== "all" && { key: "stage", label: stageOptions.find((o) => o.view.key === stage)?.view.label ?? "Stage", onRemove: () => setStage("all") },
+  ].filter((c) => c !== false);
+  const countLabel = `${rows.length} ${rows.length === 1 ? "student" : "students"}`;
+
   return (
-    <div className="space-y-2.5">
-      <div className="flex items-center justify-between gap-3">
+    <div className="space-y-3 sm:space-y-2.5">
+      {/* Phones: search · Filters · Enroll in one row (the page title is the top bar's). */}
+      <div className="flex items-center gap-2 sm:hidden">
+        <SearchInput value={q} onChange={setQ} placeholder="Search students" className="h-10 flex-1" />
+        <FilterButton iconOnly count={chips.length} onClick={() => setFiltersOpen(true)} />
+        <button type="button" onClick={() => setEnrolling(true)} aria-label="Enroll Student"
+          className="inline-flex h-10 shrink-0 items-center gap-1 rounded-lg bg-accent pl-2.5 pr-3.5 text-[13.5px] font-semibold text-white active:bg-accent-hover [&_svg]:size-4">
+          <Plus /> Enroll
+        </button>
+      </div>
+      <FilterChips items={chips} className="sm:hidden" />
+
+      <div className="hidden items-center justify-between gap-3 sm:flex">
         <h1 className="min-w-0 truncate text-lg font-semibold tracking-tight text-slate-900">Student Management</h1>
         <button type="button" onClick={() => setEnrolling(true)}
-          className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-blue-600 px-4 sm:h-9 text-[13px] font-semibold text-white shadow-[0_4px_14px_rgba(37,99,235,0.28)] transition-colors hover:bg-blue-700 [&_svg]:size-4">
-          <Plus /> <span className="max-[359px]:hidden">Enroll </span>Student
+          className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-blue-600 px-4 lg:h-9 text-[13px] font-semibold text-white shadow-[0_4px_14px_rgba(37,99,235,0.28)] transition-colors hover:bg-blue-700 [&_svg]:size-4">
+          <Plus /> <span>Enroll </span>Student
         </button>
       </div>
 
-      <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+      <div className="grid grid-cols-4 max-sm:divide-x max-sm:divide-line-soft max-sm:overflow-hidden max-sm:rounded-xl max-sm:border max-sm:border-line max-sm:bg-white max-sm:shadow-card sm:grid-cols-2 sm:gap-2.5 lg:grid-cols-4">
         {KPIS.map((k) => {
           const on = kpi === k.key;
           return (
             <button key={k.key} type="button" aria-pressed={on} onClick={() => setKpi(on || k.key === "all" ? "all" : k.key)}
-              className={cn("flex min-w-0 items-center gap-2.5 rounded-xl px-3 py-2.5 text-left sm:px-3.5 shadow-[0_4px_24px_rgba(15,23,42,0.05)] transition-all duration-150 hover:-translate-y-px",
-                on ? cn(k.tint, "ring-2 ring-blue-500/50") : "bg-white ring-1 ring-slate-900/[0.05]")}>
-              <span className={cn("grid size-8 shrink-0 place-items-center rounded-lg [&_svg]:size-4", k.icon)}><k.Icon /></span>
+              className={cn("flex min-w-0 items-center gap-2.5 px-2.5 py-2.5 text-left transition-all min-[390px]:px-3 duration-150 max-sm:active:bg-slate-50 sm:rounded-xl sm:px-3.5 sm:shadow-[0_4px_24px_rgba(15,23,42,0.05)] sm:hover:-translate-y-px",
+                on ? cn("max-sm:shadow-[inset_0_-2px_0_var(--color-accent)]", k.tint, "sm:ring-2 sm:ring-blue-500/50") : "bg-white sm:ring-1 sm:ring-slate-900/[0.05]")}>
+              <span className={cn("hidden size-8 shrink-0 place-items-center rounded-lg sm:grid [&_svg]:size-4", k.icon)}><k.Icon /></span>
               <span className="min-w-0">
                 <span className="tabular block text-[20px] font-bold leading-6 tracking-[-0.02em] text-ink">{kpiCounts[k.key].toLocaleString("en-IN")}</span>
-                <span className="block truncate text-[12px] font-medium text-ink-3">{k.label}</span>
+                <span className="block truncate text-[12px] font-medium text-ink-3 max-sm:text-[11.5px] max-sm:tracking-tight"><span className="sm:hidden">{k.short}</span><span className="max-sm:hidden">{k.label}</span></span>
               </span>
             </button>
           );
@@ -205,31 +240,31 @@ export function StudentsHub({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2.5 lg:flex-nowrap">
-        <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto lg:flex-nowrap">
-          <label className={cn("flex h-10 w-full shrink-0 items-center sm:h-9 sm:w-52 gap-2 overflow-hidden rounded-xl border border-slate-200/80 bg-white px-3 transition-shadow focus-within:ring-2 focus-within:ring-blue-500/20")}>
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-2 max-sm:hidden sm:w-auto lg:flex-nowrap">
+          <label className={cn("flex h-9 w-52 shrink-0 items-center gap-2 overflow-hidden rounded-xl border border-slate-200/80 bg-white px-3 transition-shadow focus-within:ring-2 focus-within:ring-blue-500/20")}>
             <Search className="size-4 shrink-0 text-slate-400" />
             <input type="search" enterKeyHint="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search..." aria-label="Search students by name, TRV ID, phone, passport"
               title="Name, TRV ID, phone, passport, email or partner ID"
               className="min-w-0 flex-1 bg-transparent text-[13px] text-slate-700 outline-none placeholder:text-slate-400 [&::-webkit-search-cancel-button]:hidden" />
             {q ? <button type="button" onClick={() => setQ("")} aria-label="Clear search" className="grid size-5 shrink-0 place-items-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700"><X className="size-3.5" /></button> : null}
           </label>
-          <select value={country} onChange={(e) => { setCountry(e.target.value); setUni("all"); }} aria-label="Country" className={cn(SELECT, "min-w-0 max-w-[9.5rem]", MOBILE_SELECT)}>
+          <select value={country} onChange={(e) => { setCountry(e.target.value); setUni("all"); }} aria-label="Country" className={cn(SELECT, "min-w-0 max-w-[9.5rem]")}>
             <option value="all">All Countries</option>
             {activeCountries.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
-          <select value={uni} onChange={(e) => setUni(e.target.value)} aria-label="University" className={cn(SELECT, "min-w-0 max-w-[11rem]", MOBILE_SELECT)}>
+          <select value={uni} onChange={(e) => setUni(e.target.value)} aria-label="University" className={cn(SELECT, "min-w-0 max-w-[11rem]")}>
             <option value="all">All Universities</option>
             {uniChoices.map((u) => <option key={u.id} value={u.id}>{u.shortName}</option>)}
           </select>
           <select value={stage} onChange={(e) => setStage(e.target.value)} aria-label="Stage" title="Filter by the stage shown in the Stage column"
-            className={cn(SELECT, "min-w-0 max-w-[12.5rem]", MOBILE_SELECT, "max-sm:basis-full", stage !== "all" && "border-blue-300 bg-blue-50/40 text-blue-800")}>
+            className={cn(SELECT, "min-w-0 max-w-[12.5rem]", stage !== "all" && "border-blue-300 bg-blue-50/40 text-blue-800")}>
             <option value="all">All Stages</option>
             {stageOptions.map(({ view, count }) => <option key={view.key} value={view.key}>{view.label} ({count})</option>)}
           </select>
         </div>
-        <p className="shrink-0 whitespace-nowrap text-[12.5px] text-slate-500 max-sm:leading-8">
-          Showing <span className="tabular font-medium text-slate-700">{rows.length}</span> {rows.length === 1 ? "student" : "students"}
-          {filtered ? <button type="button" onClick={reset} className="ml-2 font-medium text-blue-600 hover:text-blue-700">Reset filters</button> : null}
+        <p className="shrink-0 whitespace-nowrap text-[12.5px] text-slate-500 max-sm:flex max-sm:w-full max-sm:items-center">
+          <span className="max-sm:hidden">Showing </span><span className="tabular font-medium text-slate-700">{rows.length}</span><span className="whitespace-pre"> {rows.length === 1 ? "student" : "students"}</span>
+          {filtered ? <button type="button" onClick={reset} className="ml-2 font-medium text-blue-600 hover:text-blue-700 max-sm:ml-auto max-sm:py-1">Reset filters</button> : null}
         </p>
       </div>
 
@@ -297,6 +332,20 @@ export function StudentsHub({
           </>
         )}
       </section>
+
+      <FilterSheet open={filtersOpen} onClose={() => setFiltersOpen(false)} count={chips.length}
+        onClear={() => { setCountry("all"); setUni("all"); setStage("all"); }} results={`Show ${countLabel}`}>
+        <SheetField label="Country">
+          <SheetChoices options={activeCountries.map((c) => ({ value: c.id, label: c.name }))} selected={new Set([country])}
+            onToggle={(v) => { setCountry(v === country ? "all" : v); setUni("all"); }} />
+        </SheetField>
+        <SheetField label="University">
+          <SheetChoices options={uniChoices.map((u) => ({ value: u.id, label: u.shortName }))} selected={new Set([uni])} onToggle={(v) => setUni(v === uni ? "all" : v)} />
+        </SheetField>
+        <SheetField label="Stage">
+          <SheetChoices options={stageOptions.map(({ view, count }) => ({ value: view.key, label: view.label, count }))} selected={new Set([stage])} onToggle={(v) => setStage(v === stage ? "all" : v)} />
+        </SheetField>
+      </FilterSheet>
 
       <AddStudentModal open={enrolling} onClose={() => setEnrolling(false)} options={options} today={today} />
     </div>

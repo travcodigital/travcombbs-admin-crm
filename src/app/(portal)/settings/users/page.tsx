@@ -15,8 +15,8 @@ export default async function UserManagementPage() {
   if (!users.ok) throw new Error(users.error.message);
 
   return (
-    <div className="space-y-5">
-      <div>
+    <div className="space-y-4 sm:space-y-5">
+      <div className="max-sm:sr-only">
         <h1 className="text-[22px] font-semibold leading-7 text-ink">Settings</h1>
         <p className="mt-0.5 text-[13px] text-ink-3">Team access · Owner only</p>
       </div>

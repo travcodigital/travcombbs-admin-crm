@@ -4,7 +4,7 @@ import { useMemo, useRef, useState, type ReactNode } from "react";
 import { useRevealActiveTab } from "@/hooks/use-reveal-active-tab";
 import Link from "next/link";
 import { ArrowUpRight, ChevronLeft, ChevronRight, FileSpreadsheet, LoaderCircle, RotateCcw } from "lucide-react";
-import { FilterField, FilterPopover, FilterSearch, FilterSelect } from "./filter-popover";
+import { FilterField, FilterPopover, FilterSelect, ToolbarSearch } from "./filter-popover";
 import { toast } from "sonner";
 import { methodLabel } from "@/components/cockpit/context";
 import { buttonClasses } from "@/components/ui/button";
@@ -50,8 +50,8 @@ type Filters = {
 const EMPTY: Filters = { search: "", country: "", university: "", intake: "", status: "", date: "", page: 1, size: 25 };
 const PAGE_SIZES = [25, 50, 100];
 const SHEETS = [
-  { value: "s1" as const, label: "Admission Fee & First Instalment" },
-  { value: "s2" as const, label: "Second Instalment" },
+  { value: "s1" as const, label: "Admission Fee & First Instalment", short: "Admission & 1st" },
+  { value: "s2" as const, label: "Second Instalment", short: "2nd Instalment" },
 ];
 const SUB_VIEWS: [SubView, string][] = [["consolidated", "Consolidated Sheet"], ["separate", "Separate Payments"]];
 const STUDENT_STATUS: [MasterStatus, string][] = [["paid", "Paid"], ["partial", "Partial"], ["pending", "Pending"], ["awaiting", "Awaiting"]];
@@ -313,13 +313,14 @@ export function FinanceMaster({ data }: { data: FinanceMasterData }) {
   return (
     <div className="space-y-3">
       {/* Toolbar: two sheet tabs · Filter · Export */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 max-sm:gap-3">
         <SheetSwitcher value={sheet} onChange={(v) => { setSheet(v); setScrolledX(false); }} />
         <SegmentedControl className="hidden sm:flex" items={SHEETS} value={sheet} onChange={(v) => { setSheet(v); setScrolledX(false); }} size="sm" ariaLabel="Sheet" />
-        <div className="ml-auto flex items-center gap-2 max-sm:w-full max-sm:[&>*]:flex-1">
-          <FilterPopover active={activeFilters(f)} onClear={reset}>
-            <FilterSearch value={f.search} onChange={(search) => set({ search })} />
-            <div className="grid grid-cols-1 gap-2.5 min-[360px]:grid-cols-2">
+        <div className="ml-auto flex items-center gap-2 max-sm:w-full">
+          <ToolbarSearch value={f.search} onChange={(search) => set({ search })} />
+          <FilterPopover active={activeFilters(f)} search={f.search} onSearch={(search) => set({ search })} onClear={reset}
+            results={`Show ${plural(total, scope === "s2s" ? "payment" : "student", scope === "s2s" ? "payments" : "students")}`}>
+            <div className="grid grid-cols-2 gap-2.5">
               <FilterSelect label="Country" value={f.country} onChange={(country) => set({ country, university: "" })}
                 options={options.countries.map((c) => [c, c] as const)} all="All countries" />
               <FilterSelect label="Intake" value={f.intake} onChange={(intake) => set({ intake })}
@@ -327,24 +328,25 @@ export function FinanceMaster({ data }: { data: FinanceMasterData }) {
             </div>
             <FilterSelect label="University" value={f.university} onChange={(university) => set({ university })}
               options={options.universities(f.country)} all="All universities" />
-            <div className="grid grid-cols-1 gap-2.5 min-[360px]:grid-cols-2">
+            <div className="grid grid-cols-2 gap-2.5">
               <FilterSelect label="Payment status" value={f.status} onChange={(status) => set({ status })}
                 options={scope === "s2s" ? TXN_STATUS : STUDENT_STATUS} all="All statuses" />
               <FilterField label="Payment date">
-                <IndianDateInput value={f.date} onChange={(date) => set({ date })} aria-label="Payment date" className="w-full" inputClassName="h-8 text-[12.5px]" />
+                <IndianDateInput value={f.date} onChange={(date) => set({ date })} aria-label="Payment date" className="w-full" inputClassName="h-11 text-[12.5px] sm:h-8" />
               </FilterField>
             </div>
           </FilterPopover>
           <button type="button" onClick={exportExcel} disabled={exporting || !total}
             title={total ? `Download the ${total} filtered ${scope === "s2s" ? "transactions" : "rows"} as .xlsx` : "Nothing to export"}
-            className={cn(buttonClasses("secondary", "xs"), "h-10 justify-center sm:h-8")}>
-            {exporting ? <LoaderCircle className="animate-spin" /> : <FileSpreadsheet className="text-emerald-600" />} Export
+            aria-label="Export to Excel" className={cn(buttonClasses("secondary", "xs"), "h-10 justify-center max-sm:w-10 max-sm:px-0 max-sm:[&_svg]:size-[18px] sm:h-8")}>
+            {exporting ? <LoaderCircle className="animate-spin" /> : <FileSpreadsheet className="text-emerald-600" />} <span className="max-sm:hidden">Export</span>
           </button>
         </div>
       </div>
 
       {/* Sheet */}
-      <section className="overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-card">
+      {/* Below md the rows are cards on the page itself — no card inside a card. */}
+      <section className={cn("overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-card", total && "max-md:overflow-visible max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:shadow-none")}>
         {sheet === "s2" ? <SubViewBar value={sub} onChange={(v) => { setSub(v); setScrolledX(false); }} /> : null}
         {/* md+: the spreadsheet (its own scroll box, sticky student column) · phones: cards in page flow. */}
         <div
@@ -357,7 +359,7 @@ export function FinanceMaster({ data }: { data: FinanceMasterData }) {
               : <SheetSeparate rows={slice(txnRows)} onOpen={openHistory} />}
         </div>
         {total ? (
-          <div className="bg-slate-50/60 md:hidden">
+          <div className="md:hidden">
             {scope === "s1" ? <SheetOneCards rows={slice(studentRows)} onOpen={openHistory} />
               : scope === "s2c" ? <ConsolidatedCards rows={slice(studentRows)} onOpen={openHistory} />
                 : <SeparateCards rows={slice(txnRows)} onOpen={openHistory} />}
@@ -401,9 +403,9 @@ function SheetSwitcher({ value, onChange }: { value: Sheet; onChange: (v: Sheet)
         const active = t.value === value;
         return (
           <button key={t.value} type="button" role="tab" aria-selected={active} onClick={() => onChange(t.value)}
-            className={cn("h-9 flex-1 shrink-0 whitespace-nowrap rounded-md px-3 text-[12.5px] font-medium transition-colors",
+            className={cn("h-9 flex-1 shrink-0 whitespace-nowrap rounded-md px-3 text-[13px] font-medium transition-colors",
               active ? "bg-white text-ink shadow-pill" : "text-slate-500")}>
-            {t.label}
+            {t.short}
           </button>
         );
       })}
@@ -416,13 +418,13 @@ function SubViewBar({ value, onChange }: { value: SubView; onChange: (v: SubView
   const strip = useRef<HTMLDivElement>(null);
   useRevealActiveTab(strip, value);
   return (
-    <div ref={strip} role="tablist" aria-label="Second Instalment view" className="flex items-center gap-1 overflow-x-auto overscroll-x-contain border-b border-slate-200/80 px-2 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <div ref={strip} role="tablist" aria-label="Second Instalment view" className="flex items-center gap-1 overflow-x-auto overscroll-x-contain border-b border-slate-200/80 px-2 py-1.5 max-md:mb-3 max-md:gap-5 max-md:border-line max-md:px-0 max-md:py-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {SUB_VIEWS.map(([key, label]) => {
         const active = key === value;
         return (
           <button key={key} type="button" role="tab" aria-selected={active} onClick={() => onChange(key)}
-            className={cn("h-9 shrink-0 whitespace-nowrap rounded-md px-2.5 text-[12.5px] font-medium transition-colors max-sm:flex-1 sm:h-7",
-              active ? "bg-ink text-white shadow-sm" : "text-slate-500 hover:bg-slate-100 hover:text-ink")}>
+            className={cn("h-9 shrink-0 whitespace-nowrap rounded-md px-2.5 text-[12.5px] font-medium transition-colors max-md:h-10 max-md:rounded-none max-md:border-b-2 max-md:px-0 max-md:text-[13px] md:h-7",
+              active ? "bg-ink text-white shadow-sm max-md:border-accent max-md:bg-transparent max-md:text-accent max-md:shadow-none" : "text-slate-500 hover:text-ink max-md:border-transparent md:hover:bg-slate-100")}>
             {label}
           </button>
         );
@@ -582,18 +584,18 @@ function SheetSeparate({ rows, onOpen }: { rows: MasterTransaction[]; onOpen: Op
 // Same view-models as the desktop cells (blockView / consolidatedView / MasterTransaction): actual logged money only,
 // "Pending" / remaining from the fee balance. Tapping an amount opens the same payment history drawer.
 
-const CARD = "rounded-xl bg-white p-3 ring-1 ring-slate-900/[0.06]";
+const CARD = "rounded-xl border border-line bg-white px-4 pb-1.5 pt-3.5 shadow-card";
 
 function CardHead({ s, status }: { s: MasterStudent; status: MasterStatus | TxnStatus | null }) {
   return (
     <div className="flex min-w-0 items-start gap-2">
       <div className="min-w-0 flex-1">
-        <Link href={studentPaymentsHref(s.id)} className="block break-words text-[13.5px] font-semibold leading-5 text-ink hover:text-accent">{s.name}</Link>
-        <p className="text-[11.5px] leading-4 tabular-nums text-slate-500">
-          {s.code} · {s.universityShort}{s.intake ? ` · ${s.intake}` : ""}{s.status === "refunded" ? <span className="text-rose-600"> · Refunded</span> : null}
+        <Link href={studentPaymentsHref(s.id)} className="block break-words text-[15px] font-semibold leading-5 tracking-[-0.01em] text-ink hover:text-accent">{s.name}</Link>
+        <p className="mt-0.5 text-[12.5px] leading-[18px] tabular-nums text-ink-3">
+          {s.code} · {s.universityShort}{s.status === "refunded" ? <span className="text-rose-600"> · Refunded</span> : null}
         </p>
       </div>
-      {status ? <span className="shrink-0 rounded-full bg-slate-50 px-2 py-0.5 ring-1 ring-slate-900/[0.06]"><StatusText status={status} /></span> : null}
+      {status ? <span className={cn("inline-flex h-6 shrink-0 items-center rounded-md px-2", status === "paid" ? "bg-emerald-50" : "bg-amber-50")}><StatusText status={status} /></span> : null}
     </div>
   );
 }
@@ -605,18 +607,18 @@ function BlockLine({ label, s, cats, view, onOpen, chips = false, withUsd = true
   const sum = view.sum;
   const title = sum ? recordsTitle(s, cats, view) : [`${CELL_STATUS_LABELS[view.status]} — nothing logged yet`, ...remainingLines(view)].join("\n");
   return (
-    <div className="flex min-w-0 items-start gap-3 py-2">
+    <div className="flex min-w-0 items-start gap-3 py-3">
       <div className="min-w-0 flex-1">
-        <p className="text-[12px] font-semibold text-ink-2">{label}</p>
-        {sum ? <p className="mt-0.5 text-[11.5px] text-slate-500"><DateText day={sum.lastPaidOn} />{sum.mode ? <> · {sum.mode}</> : null}</p> : null}
+        <p className="text-[13px] font-medium text-ink-2">{label}</p>
+        {sum ? <p className="mt-0.5 text-[12.5px] text-ink-3"><DateText day={sum.lastPaidOn} />{sum.mode ? <> · {sum.mode}</> : null}</p> : null}
         {sum ? <div className="mt-0.5"><BlockNote view={view} chips={chips} /></div> : null}
         {view.remaining.filter((r) => r.amount > 0).map((r) => (
-          <p key={r.category} className="mt-0.5 text-[11px] text-amber-700">
+          <p key={r.category} className="mt-0.5 text-[12.5px] text-amber-700">
             {cats.length > 1 ? `${SHORT_LABELS[r.category]} · ` : ""}<span className="tabular-nums">{money(r.amount, r.currency)}</span> remaining
           </p>
         ))}
       </div>
-      <div className="flex shrink-0 flex-col items-end gap-0.5 text-right">
+      <div className="flex shrink-0 flex-col items-end gap-0.5 text-right [&_button]:-my-1 [&_button]:py-1 [&_.font-semibold]:text-[15px]">
         {sum ? <>
           {withUsd && sum.usd > 0 ? <Amount value={sum.usd} fmt={usd} awaiting={sum.awaiting > 0} count={sum.count} title={title} onOpen={onOpen} /> : null}
           {sum.inr > 0 ? <Amount value={sum.inr} fmt={inr} strong={!withUsd || sum.usd <= 0} awaiting={sum.awaiting > 0 && (!withUsd || sum.usd <= 0)}
@@ -630,13 +632,13 @@ function BlockLine({ label, s, cats, view, onOpen, chips = false, withUsd = true
 
 function SheetOneCards({ rows, onOpen }: { rows: MasterStudent[]; onOpen: OpenHistory }) {
   return (
-    <ul className="space-y-2 p-2">
+    <ul className="space-y-3">
       {rows.map((s) => {
         const open = (c: MasterCategory) => () => onOpen(s.id, [c], MASTER_LABELS[c]);
         return (
           <li key={s.id} className={CARD}>
             <CardHead s={s} status={rowStatus(s, SHEET1_CATEGORIES)} />
-            <div className="mt-1.5 divide-y divide-slate-100 border-t border-slate-100">
+            <div className="mt-3 divide-y divide-slate-100 border-t border-slate-100">
               <BlockLine label="APF" s={s} cats={["admission_fee"]} view={view1(s, "admission_fee")} onOpen={open("admission_fee")} withUsd={false} />
               <BlockLine label="1st Instalment" s={s} cats={["first_instalment"]} view={view1(s, "first_instalment")} onOpen={open("first_instalment")} />
             </div>
@@ -649,13 +651,13 @@ function SheetOneCards({ rows, onOpen }: { rows: MasterStudent[]; onOpen: OpenHi
 
 function ConsolidatedCards({ rows, onOpen }: { rows: MasterStudent[]; onOpen: OpenHistory }) {
   return (
-    <ul className="space-y-2 p-2">
+    <ul className="space-y-3">
       {rows.map((s) => {
         const row = consolidatedView(s, modeOf);
         return (
           <li key={s.id} className={CARD}>
             <CardHead s={s} status={rowStatus(s, SHEET2_CATEGORIES)} />
-            <div className="mt-1.5 divide-y divide-slate-100 border-t border-slate-100">
+            <div className="mt-3 divide-y divide-slate-100 border-t border-slate-100">
               {SHEET2_BLOCKS.map((b) => (
                 <BlockLine key={b.key} label={b.label} s={s} cats={b.cats} view={row[b.key]} chips={b.chips} onOpen={() => onOpen(s.id, b.cats, b.label)} />
               ))}
@@ -669,20 +671,20 @@ function ConsolidatedCards({ rows, onOpen }: { rows: MasterStudent[]; onOpen: Op
 
 function SeparateCards({ rows, onOpen }: { rows: MasterTransaction[]; onOpen: OpenHistory }) {
   return (
-    <ul className="space-y-2 p-2">
+    <ul className="space-y-3">
       {rows.map((t) => {
         const open = () => onOpen(t.student.id, t.categories, componentsLabel(t.categories));
         const title = `${t.payments.map((p) => `${MASTER_LABELS[p.category]}: ${p.amount_usd ? usd(p.amount_usd) : "—"} · ${p.amount_inr ? inr(p.amount_inr) : "—"}`).join("\n")}\nTap for the payment history`;
         return (
           <li key={t.key} className={CARD}>
             <CardHead s={t.student} status={t.status} />
-            <div className="mt-1.5 flex min-w-0 items-start gap-3 border-t border-slate-100 pt-2">
-              <div className="min-w-0 flex-1 text-[11.5px] text-slate-500">
-                <p className="break-words text-[12px] font-medium text-ink-2">{componentsLabel(t.categories)}{t.bundled && t.categories.length > 1 ? <span className="font-normal text-slate-400"> · bundled</span> : null}</p>
+            <div className="mt-3 flex min-w-0 items-start gap-3 border-t border-slate-100 py-3">
+              <div className="min-w-0 flex-1 text-[12.5px] text-ink-3">
+                <p className="break-words text-[13px] font-medium text-ink-2">{componentsLabel(t.categories)}{t.bundled && t.categories.length > 1 ? <span className="font-normal text-slate-400"> · bundled</span> : null}</p>
                 <p className="mt-0.5"><DateText day={t.paidOn} />{t.mode ? <> · {t.mode}</> : null}</p>
                 {t.reference ? <p className="figure mt-0.5 break-all">Ref {t.reference}</p> : null}
               </div>
-              <div className="flex shrink-0 flex-col items-end gap-0.5">
+              <div className="flex shrink-0 flex-col items-end gap-0.5 [&_button]:-my-1 [&_button]:py-1 [&_.font-semibold]:text-[15px]">
                 {t.usd > 0 ? <Amount value={t.usd} fmt={usd} title={title} onOpen={open} /> : null}
                 {t.inr > 0 ? <Amount value={t.inr} fmt={inr} strong={t.usd <= 0} title={title} onOpen={open} /> : null}
                 {t.usd <= 0 && t.inr <= 0 ? <Dash /> : null}
@@ -795,18 +797,18 @@ function Pager({ total, page, pages, size, onPage, onSize }: {
   const from = total ? (page - 1) * size + 1 : 0;
   const to = Math.min(total, page * size);
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 px-3 py-2 text-[12px] text-slate-500">
-      <label className="flex items-center gap-2 max-[399px]:hidden">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 px-3 py-2 text-[12px] text-slate-500 max-md:border-0 max-md:px-0 max-md:pt-3 max-md:text-[12.5px]">
+      <label className="flex items-center gap-2 max-sm:hidden">
         Rows per page
         <Select aria-label="Rows per page" value={String(size)} onChange={(e) => onSize(Number(e.target.value))} className="h-7 w-[72px] pr-7 text-[12px]">
           {PAGE_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
         </Select>
       </label>
-      <div className="flex items-center gap-3 max-[399px]:w-full max-[399px]:justify-between">
+      <div className="flex items-center gap-3 max-sm:w-full max-sm:justify-between">
         <span className="tabular-nums">Showing {from}–{to} of {total}</span>
         <div className="flex items-center gap-1">
-          <button type="button" disabled={page <= 1} onClick={() => onPage(page - 1)} className={cn(buttonClasses("secondary", "xs"), "h-9 px-2.5 sm:h-7 sm:px-2")}><ChevronLeft /> Prev</button>
-          <button type="button" disabled={page >= pages} onClick={() => onPage(page + 1)} className={cn(buttonClasses("secondary", "xs"), "h-9 px-2.5 sm:h-7 sm:px-2")}>Next <ChevronRight /></button>
+          <button type="button" disabled={page <= 1} onClick={() => onPage(page - 1)} className={cn(buttonClasses("secondary", "xs"), "h-10 px-3 sm:h-7 sm:px-2")}><ChevronLeft /> Prev</button>
+          <button type="button" disabled={page >= pages} onClick={() => onPage(page + 1)} className={cn(buttonClasses("secondary", "xs"), "h-10 px-3 sm:h-7 sm:px-2")}>Next <ChevronRight /></button>
         </div>
       </div>
     </div>
@@ -843,9 +845,9 @@ function PaymentHistory({ open, student, categories, title, onClose }: {
     >
       {student ? (
         <div className="space-y-4">
-          <dl className="grid grid-cols-1 divide-y divide-slate-200/70 rounded-lg border border-slate-200/70 text-[12px] min-[400px]:grid-cols-3 min-[400px]:divide-x min-[400px]:divide-y-0">
+          <dl className="grid grid-cols-[1fr_1fr_auto] divide-x divide-slate-200/70 rounded-lg border border-slate-200/70 text-[12px] sm:grid-cols-3">
             {[["Logged USD", usd(totUsd)], ["Logged INR", inr(totInr)], ["Records", String(payments.length)]].map(([label, value]) => (
-              <div key={label} className="flex min-w-0 items-baseline justify-between gap-3 px-3 py-2 min-[400px]:block">
+              <div key={label} className="min-w-0 px-3 py-2">
                 <dt className="text-[10.5px] font-medium uppercase tracking-wider text-slate-400">{label}</dt>
                 <dd className="mt-0.5 truncate text-[13px] font-semibold tabular-nums text-ink">{value}</dd>
               </div>

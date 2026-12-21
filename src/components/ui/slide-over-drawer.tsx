@@ -100,7 +100,7 @@ export function SlideOverDrawer({
       <div
         onClick={onClose}
         className={cn(
-          "absolute inset-0 bg-slate-950/30 backdrop-blur-[3px] transition-opacity duration-150",
+          "absolute inset-0 bg-slate-950/30 backdrop-blur-[3px] transition-opacity max-sm:bg-slate-950/45 duration-150",
           open ? "opacity-100" : "opacity-0",
         )}
       />
@@ -121,12 +121,13 @@ export function SlideOverDrawer({
           width === "form" && "sm:max-w-[560px]",
           width === "lg" && "sm:max-w-2xl",
           width === "xl" && "sm:max-w-4xl",
+          !open && "max-lg:shadow-none",
           open ? "translate-x-0" : side === "right" ? "translate-x-full" : "-translate-x-full",
         )}
       >
-        <header className="flex shrink-0 items-start gap-3 border-b border-line px-4 py-3.5 pt-[max(0.875rem,env(safe-area-inset-top))] sm:px-5 sm:py-4">
+        <header className="flex shrink-0 items-start gap-3 border-b border-line px-4 py-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-5 sm:py-4">
           <div className="min-w-0 flex-1">
-            <h2 id={titleId} className="break-words text-[15px] font-semibold text-ink">
+            <h2 id={titleId} className="break-words text-[16px] sm:text-[15px] font-semibold text-ink">
               {title}
             </h2>
             {description ? (
@@ -139,7 +140,7 @@ export function SlideOverDrawer({
             type="button"
             onClick={onClose}
             aria-label="Close panel"
-            className="-mr-1.5 -mt-1 grid size-10 shrink-0 place-items-center rounded-lg text-ink-3 transition-colors hover:bg-subtle hover:text-ink sm:mt-0 sm:size-8"
+            className="-my-1 -mr-2 grid size-10 sm:-mr-1.5 sm:mb-0 shrink-0 place-items-center rounded-lg text-ink-3 transition-colors hover:bg-subtle hover:text-ink sm:mt-0 sm:size-8"
           >
             <X className="size-4" />
           </button>
@@ -147,7 +148,7 @@ export function SlideOverDrawer({
         {stickyContent}
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">{children}</div>
         {footer ? (
-          <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-line bg-canvas/60 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-3">
+          <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-line bg-canvas/60 max-sm:bg-surface px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-3">
             {footer}
           </footer>
         ) : null}
