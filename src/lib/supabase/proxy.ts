@@ -1,9 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
-import type { CrmMyStatus, Database } from "@/types/database";
+import type { Database } from "@/types/database";
 import { getSupabasePublicEnv, hasSupabaseEnv } from "@/lib/env";
 import { isApiPath, isOwnerOnlyPath, isPublicPath, mfaPending } from "@/lib/auth-model";
 import { authCookieOptions } from "@/lib/supabase/cookies";
+import { isTransientAuthError, readMyCrmStatus } from "@/lib/session-status";
 
 /**
  * Runs in src/proxy.ts (Next 16 replacement for middleware) on every request:
@@ -12,6 +13,8 @@ import { authCookieOptions } from "@/lib/supabase/cookies";
  *     /api/webhooks — provider signature — and /api/cron — CRON_SECRET; see auth-model PUBLIC_PATHS);
  *  3. for /api and Owner-only paths, reads the caller's CRM status from the database (052): removed → 403 JSON or
  *     signed out; authenticator code pending (053) → 401 JSON or the /login code step; Standard User on an Owner-only path → 403 JSON or back to the Command Center.
+ * A temporary backend failure (Auth or database unreachable) is never treated as "signed out" or "removed": APIs get a
+ * 503, pages continue to their own requireActiveUser() check, which retries and shows a recoverable error.
  * Pages are checked again by requireActiveUser()/requireOwner(), and the database refuses removed users and
  * non-owners on its own (RLS + RPC checks) — this layer is a fast first gate, never the only one.
  */
@@ -48,8 +51,9 @@ export async function updateSession(request: NextRequest) {
   });
 
   // IMPORTANT: no code between createServerClient and getClaims (session refresh).
-  const { data } = await supabase.auth.getClaims();
+  const { data, error: claimsError } = await supabase.auth.getClaims().catch((error: Error) => ({ data: null, error }));
   const isAuthed = Boolean(data?.claims?.sub);
+  const authUnavailable = !isAuthed && isTransientAuthError(claimsError);
 
   const withCookies = (res: NextResponse) => {
     response.cookies.getAll().forEach((c) => res.cookies.set(c));
@@ -57,6 +61,9 @@ export async function updateSession(request: NextRequest) {
   };
   const redirectWithCookies = (to: URL) => withCookies(NextResponse.redirect(to));
 
+  if (authUnavailable && !isPublic) {
+    return isApi ? withCookies(json(503, "UNAVAILABLE", "Sign-in could not be checked right now. Retry in a moment.")) : response;
+  }
   if (!isAuthed && !isPublic) {
     if (isApi) return withCookies(json(401, "UNAUTHENTICATED", "Sign in to continue."));
     const to = new URL("/login", request.url);
@@ -66,17 +73,20 @@ export async function updateSession(request: NextRequest) {
 
   const ownerOnly = isOwnerOnlyPath(pathname);
   if (isAuthed && !isPublic && (isApi || ownerOnly)) {
-    const { data: status } = await supabase.rpc("get_my_crm_status");
-    const me = status as CrmMyStatus | null;
-    if (!me || me.status !== "active") {
+    const read = await readMyCrmStatus(supabase);
+    if (read.kind === "unavailable") {
+      return isApi ? withCookies(json(503, "UNAVAILABLE", "Your CRM access could not be checked right now. Retry in a moment.")) : response;
+    }
+    const me = read.kind === "ok" ? read.status : null;
+    if (read.kind !== "mfa" && me?.status !== "active") {
       if (isApi) return withCookies(json(403, "ACCOUNT_REMOVED", "Your CRM access has been removed."));
       return redirectWithCookies(new URL("/auth/signout?reason=removed", request.url));
     }
-    if (mfaPending(me)) {
+    if (read.kind === "mfa" || mfaPending(me)) {
       if (isApi) return withCookies(json(401, "MFA_REQUIRED", "Enter your authenticator code to continue."));
       return redirectWithCookies(new URL("/login?mfa=1", request.url));
     }
-    if (ownerOnly && me.role !== "owner") {
+    if (ownerOnly && me?.role !== "owner") {
       if (isApi) return withCookies(json(403, "FORBIDDEN", "Only the Owner can do this."));
       return redirectWithCookies(new URL("/", request.url));
     }

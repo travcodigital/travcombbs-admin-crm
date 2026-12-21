@@ -45,7 +45,8 @@ export async function loadDeletedStudentsLog(raw: Record<string, unknown> = {}, 
     query.order("deleted_at", { ascending: false }).order("id").range(from, from + PAGE_SIZE - 1),
     sb.from("deleted_students_log").select("deleted_by_user_id, deleted_by_name, deleted_by_email").limit(5000),
   ]);
-  if (error) throw new Error(`Could not load the Deleted Students Log (${error.code}).`);
+  const failed = error ?? people.error;
+  if (failed) throw new Error(`Could not load the Deleted Students Log (${failed.code}).`);
 
   const deleters = new Map<string, { id: string; name: string; email: string }>();
   for (const p of people.data ?? []) {

@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { hasSupabaseEnv } from "@/lib/env";
 import { mfaPending, safeNext } from "@/lib/auth-model";
 import { createClient } from "@/lib/supabase/server";
-import type { CrmMyStatus } from "@/types/database";
+import { readMyCrmStatus } from "@/lib/session-status";
 import { AuthFrame } from "./auth-frame";
 import { LoginForm, LoginFormSkeleton, type LoginNotice } from "./login-form";
 
@@ -25,10 +25,10 @@ async function LoginFormWithParams({ searchParams }: { searchParams: SearchParam
     const supabase = await createClient();
     const { data } = await supabase.auth.getUser();
     if (data.user) {
-      const { data: me } = await supabase.rpc("get_my_crm_status");
-      const status = me as CrmMyStatus | null;
+      const read = await readMyCrmStatus(supabase);
+      const status = read.kind === "ok" ? read.status : null;
       if (status?.status === "active" && !mfaPending(status)) redirect(next);
-      mfaStep = status?.status === "active";
+      mfaStep = read.kind === "mfa" || status?.status === "active";
     }
   }
   return <LoginForm next={next} notice={notice} mfaStep={mfaStep} />;

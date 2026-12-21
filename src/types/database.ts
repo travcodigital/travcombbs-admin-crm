@@ -747,6 +747,8 @@ export type Database = {
       // 052: Owner-based user management + login rate limiting.
       fn_is_active_crm_user: { Args: Record<PropertyKey, never>; Returns: boolean };
       fn_is_crm_owner: { Args: Record<PropertyKey, never>; Returns: boolean };
+      /** 054: the Students page in one read; raises when the caller's access is not confirmed. */
+      get_student_roster: { Args: { p_limit?: number; p_offset?: number }; Returns: Json };
       get_my_crm_status: { Args: Record<PropertyKey, never>; Returns: CrmMyStatus | null };
       crm_list_users: { Args: Record<PropertyKey, never>; Returns: CrmUserSummary[] };
       crm_register_user: { Args: { p_user_id: string; p_full_name: string }; Returns: CrmUserSummary & { reactivated: boolean } };

@@ -4627,3 +4627,42 @@ await expectErr('053: clients cannot probe other users\' factors', 'late','selec
 await db.query("delete from auth.mfa_factors where user_id=$1",[U.owner]);
 ok('053: removing the factor restores aal1 access', (await asAal('owner','aal1','select fn_is_active_crm_user() a'))[0].a===true);
 }
+
+// ---------------------------------------------------------------- 054 read performance + get_student_roster
+{
+const RLS054 = ['student_stages','student_steps','student_fees','student_documents','student_document_versions','payment_transactions','student_interviews','payment_invoices'];
+const policy054 = async () => (await db.query(`select tablename, qual from pg_policies where schemaname='public' and policyname=tablename||'_select' and tablename=any($1) order by 1`,[RLS054])).rows;
+const counts054 = async user => (await as(user, `select ${RLS054.map(t => `(select count(*)::int from public.${t}) as ${t}`).join(',')}`))[0];
+const before054 = await counts054('late');
+const sql054 = readSql(laterMigrations.find(name => name.startsWith('054')));
+await db.exec(sql054);
+const policies = await policy054(); await db.exec(sql054);
+ok('054 is idempotent on re-run', JSON.stringify(policies) === JSON.stringify(await policy054()));
+ok('054: all 8 policies check is_staff() once per statement, never per row', policies.length===8 && policies.every(p => /^\( SELECT is_staff\(\)/.test(p.qual) && !/can_access_student/.test(p.qual)));
+ok('054: every one of those tables has student_id NOT NULL → students (so the dropped "student exists" test was always true)',
+  (await db.query(`select count(distinct c.conrelid)::int n from pg_constraint c join pg_attribute a on a.attrelid=c.conrelid and a.attnum=any(c.conkey)
+    where c.contype='f' and c.confrelid='public.students'::regclass and a.attname='student_id' and a.attnotnull and c.conrelid=any($1::regclass[])`,[RLS054.map(t=>'public.'+t)])).rows[0].n===8);
+ok('054: an active user reads exactly the same rows as before', JSON.stringify(before054) === JSON.stringify(await counts054('late')) && before054.student_steps>0);
+ok('054: a removed user still reads nothing', Object.values(await counts054('std')).every(n => n===0));
+await expectErr('054: anon still has no access', 'anon', 'select count(*) from student_steps', [], 'permission denied');
+ok('054: clients still cannot write these tables', await as('late','update public.student_fees set amount_paid=0').then(()=>false).catch(()=>true));
+const plan = (await as('late','explain select * from v_student_overview')).map(r => r['QUERY PLAN']).join('\n');
+ok('054: the overview plan has no per-row access function left', !/can_access_student/.test(plan));
+
+const roster = (await as('late','select get_student_roster(200,0) r'))[0].r;
+const expected = (await as('late',"select id from students where status<>'refunded' order by created_at desc, id")).map(r => r.id);
+ok('054: roster = every non-refunded student, newest first', roster.total===expected.length && JSON.stringify(roster.rows.map(r=>r.overview.id))===JSON.stringify(expected.slice(0,200)));
+let same = true;
+for (const r of roster.rows) {
+  const d = (await as('late','select get_student_dms($1) d',[r.overview.id]))[0].d;
+  for (const k of ['stages','steps','progress','payment_categories','payment_layout','admission','payments','layout']) if (JSON.stringify(r.dms[k]) !== JSON.stringify(d[k])) { same = false; console.log('roster differs', k); }
+  if (d.layout==='legacy' ? JSON.stringify(r.dms.items)!==JSON.stringify(d.items) : r.dms.items.length) same = false;
+  const o = (await as('late','select to_jsonb(v) o from v_student_overview v where id=$1',[r.overview.id]))[0].o;
+  if (JSON.stringify(o) !== JSON.stringify(r.overview)) same = false;
+}
+ok('054: roster rows equal get_student_dms + v_student_overview (nothing recomputed)', same && roster.rows.length>0);
+const p2 = (await as('late','select get_student_roster(1,1) r'))[0].r;
+ok('054: paging keeps the total and the order', p2.total===roster.total && p2.rows.length===1 && p2.rows[0].overview.id===expected[1]);
+await expectErr('054: a session that is not an active user gets an error, not an empty list', 'std', 'select get_student_roster()', [], 'ACCESS_NOT_CONFIRMED');
+await expectErr('054: anon cannot call the roster', 'anon', 'select get_student_roster()', [], 'permission denied');
+}

@@ -20,11 +20,12 @@ import "server-only";
 
 import { activationMessage } from "@/lib/activation-copy";
 import { mfaPending } from "@/lib/auth-model";
+import { readMyCrmStatus } from "@/lib/session-status";
 import { z } from "zod";
 import type { PostgrestError } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import type { AppRole, CrmMyStatus, Database, Json, StudentGeneratedAffidavitRow, StudentNameDiversionProfileRow } from "@/types/database";
+import type { AppRole, Database, Json, StudentGeneratedAffidavitRow, StudentNameDiversionProfileRow } from "@/types/database";
 import { PAYMENT_CATEGORY_KEYS, PAYMENT_GROUP_KEYS } from "@/lib/dms";
 import { MAX_SEGMENTS, VISA_ENTRIES, type TravelDocRecord, type TravelDocType } from "@/lib/travel-docs";
 import { MAX_LEGS, type FlightItinerary } from "@/lib/departures-model";
@@ -240,7 +241,7 @@ export const requestDocumentInput = z.object({
 // Internals
 // ---------------------------------------------------------------------------
 type ServerClient = Awaited<ReturnType<typeof createClient>>;
-type Actor = { id: string; role: AppRole | null; active: boolean };
+type Actor = { id: string; role: AppRole | null; active: boolean; /** The status read failed temporarily: refuse, but never call the user removed. */ unavailable: boolean };
 
 function validationFailure(error: z.ZodError): EngineResult<never> {
   const fieldErrors: Record<string, string[]> = {};
@@ -267,9 +268,12 @@ async function resolveActor(supabase: ServerClient): Promise<Actor | null> {
   if (!userId) return null;
   // 052: an active CRM user is required (removed users are refused here and again by the database).
   // No RBAC between active users (026); the legacy role is recorded for audit only.
-  const { data: status } = await supabase.rpc("get_my_crm_status");
-  const me = status as CrmMyStatus | null;
-  return { id: userId, role: me?.legacy_role ?? null, active: me?.id === userId && me.status === "active" && !mfaPending(me) };
+  const read = await readMyCrmStatus(supabase);
+  const me = read.kind === "ok" ? read.status : null;
+  return {
+    id: userId, role: me?.legacy_role ?? null, active: me?.id === userId && me.status === "active" && !mfaPending(me),
+    unavailable: read.kind === "unavailable",
+  };
 }
 
 /** Best-effort audit of a blocked attempt. Never throws, never blocks the response. */
@@ -316,6 +320,7 @@ async function run<TInput, TOut>(opts: {
   const ctx = { entityType: opts.entityType, ...opts.entity(parsed.data) };
 
   if (!actor) return fail("UNAUTHENTICATED", "Your session has expired. Please sign in again.");
+  if (actor.unavailable) return fail("UNAVAILABLE", "Nothing was saved: the CRM could not be reached. Retry in a moment.");
   if (!actor.active) return fail("ACCOUNT_REMOVED", "Your CRM access has been removed.");
 
   const { data, error } = await opts.execute(supabase, parsed.data);

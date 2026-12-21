@@ -4,7 +4,8 @@ import { cache } from "react";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { authorize, mfaPending, type AuthDecision, type CrmUser } from "@/lib/auth-model";
-import type { AppRole, CrmMyStatus } from "@/types/database";
+import { BackendUnavailableError, isTransientAuthError, readMyCrmStatus } from "@/lib/session-status";
+import type { AppRole } from "@/types/database";
 
 export type { CrmUser } from "@/lib/auth-model";
 
@@ -30,21 +31,32 @@ export type StaffContext =
 type CurrentUser =
   | { kind: "anonymous" }
   | { kind: "unknown"; email: string | null }
+  /** 053: the database refused the session until the authenticator code is entered. */
+  | { kind: "mfa" }
   | { kind: "user"; user: CrmUser; legacyRole: AppRole };
 
 /**
  * 052: the ONE server-side identity check. Verifies the session with Supabase Auth (`auth.getUser()` — a round trip
  * to the Auth server, so a forged or revoked token is rejected; `getSession()` is never trusted) and then reads the
- * caller's CRM status from the database (get_my_crm_status, SECURITY DEFINER, keyed by auth.uid()). Deduped per
- * request via React cache().
+ * caller's CRM status from the database (get_my_crm_status, SECURITY DEFINER, keyed by auth.uid()), both at once.
+ * Deduped per request via React cache().
+ *
+ * A temporary failure of either read (network, 5xx, rate limit, timeout) THROWS BackendUnavailableError → the error
+ * boundary with Retry. It must never look like "signed out" or "removed": that used to sign valid users out.
  */
 const loadCurrentUser = cache(async (): Promise<CurrentUser> => {
   const supabase = await createClient();
-  const { data: auth, error } = await supabase.auth.getUser();
+  const [{ data: auth, error }, read] = await Promise.all([supabase.auth.getUser(), readMyCrmStatus(supabase)]);
+  if (isTransientAuthError(error)) throw new BackendUnavailableError("Your session", error);
   if (error || !auth.user) return { kind: "anonymous" };
 
-  const { data } = await supabase.rpc("get_my_crm_status");
-  const status = data as CrmMyStatus | null;
+  if (read.kind === "unavailable") {
+    console.error("[auth] CRM status unavailable:", read.message);
+    throw new BackendUnavailableError("Your CRM access");
+  }
+  if (read.kind === "mfa") return { kind: "mfa" };
+  if (read.kind === "removed") return { kind: "unknown", email: auth.user.email ?? null };
+  const status = read.status;
   if (!status || status.id !== auth.user.id) return { kind: "unknown", email: auth.user.email ?? null };
   return {
     kind: "user",
@@ -79,6 +91,7 @@ const MFA_STEP = "/login?mfa=1";
 export async function requireActiveUser(): Promise<CrmUser> {
   const current = await loadCurrentUser();
   if (current.kind === "anonymous") redirect("/login");
+  if (current.kind === "mfa") redirect(MFA_STEP);
   if (current.kind === "unknown") redirect(REMOVED_SIGNOUT);
   if (current.user.status !== "active") redirect(REMOVED_SIGNOUT);
   if (current.user.mfaPending) redirect(MFA_STEP);
@@ -97,6 +110,7 @@ export class CrmAuthError extends Error {
 /** Server Actions / Route Handlers: a typed decision instead of a redirect. */
 export async function checkAccess(need: "active" | "owner"): Promise<{ ok: true; user: CrmUser } | Extract<AuthDecision, { ok: false }>> {
   const current = await loadCurrentUser();
+  if (current.kind === "mfa") return { ok: false, status: 401, code: "MFA_REQUIRED", message: "Enter your authenticator code to continue." };
   const user = current.kind === "user" ? current.user : null;
   const decision = authorize(current.kind === "unknown" ? { role: "standard", status: "removed" } : user, need);
   if (!decision.ok) return decision;
@@ -127,6 +141,7 @@ export async function requireOwner(): Promise<CrmUser> {
 export const getStaffContext = cache(async (): Promise<StaffContext> => {
   const current = await loadCurrentUser();
   if (current.kind === "anonymous") redirect("/login");
+  if (current.kind === "mfa") redirect(MFA_STEP);
   if (current.kind === "unknown" || current.user.status !== "active") redirect(REMOVED_SIGNOUT);
   if (current.user.mfaPending) redirect(MFA_STEP);
   const u = current.user;
@@ -144,4 +159,15 @@ export async function requireStaff(): Promise<StaffProfile> {
   const ctx = await getStaffContext();
   if (ctx.status !== "active") redirect(REMOVED_SIGNOUT);
   return ctx.profile;
+}
+
+/**
+ * Pages: run the auth check and the page's reads at the same time (RLS guards the reads on their own) but always
+ * settle the auth answer FIRST, so a signed-out or removed user gets the redirect, never a data error, and nothing is
+ * rendered before the check passes.
+ */
+export async function withStaff<T>(work: Promise<T>): Promise<[StaffProfile, T]> {
+  work.catch(() => {});
+  const profile = await requireStaff();
+  return [profile, await work];
 }

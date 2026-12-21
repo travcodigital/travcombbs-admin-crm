@@ -14,10 +14,12 @@ export type PaymentLogsData = { generatedAt: string; records: RawLogRecord[]; st
 export async function loadPaymentLogs(): Promise<{ ok: true; data: PaymentLogsData } | { ok: false; message: string }> {
   try {
     const db = await createClient();
-    const records: RawLogRecord[] = await readAll((from, to) => db.from("v_payment_records")
+    const profilesRead = db.from("profiles").select("id, full_name, email");
+    const [records, { data: profiles, error }] = await Promise.all([readAll<RawLogRecord>((from, to) => db.from("v_payment_records")
       .select("id, payment_ref, student_id, category, amount_usd, amount_inr, exchange_rate, paid_on, paid_at, logged_at, logged_by, payment_method, payment_channel, payment_mode, transaction_reference, remarks, status, confirmed_at, confirmed_by, receipt_path, receipt_file_name, legacy_receipt_path, payment_group_id")
       .neq("status", "rejected")
-      .order("paid_on", { ascending: false }).order("logged_at", { ascending: false }).order("id").range(from, to));
+      .order("paid_on", { ascending: false }).order("logged_at", { ascending: false }).order("id").range(from, to)), profilesRead]);
+    if (error) throw new Error(error.message);
 
     const ids = [...new Set(records.map((r) => r.student_id))];
     const parts = await Promise.all(chunks(ids).map((part) => readAll((from, to) => db.from("v_student_overview")
@@ -28,8 +30,6 @@ export async function loadPaymentLogs(): Promise<{ ok: true; data: PaymentLogsDa
       university: s.university_name, universityShort: s.university_short_name,
     }));
 
-    const { data: profiles, error } = await db.from("profiles").select("id, full_name, email");
-    if (error) throw new Error(error.message);
     const staff = Object.fromEntries((profiles ?? []).map((p) => [p.id, p.full_name || p.email || "Staff"]));
 
     return { ok: true, data: { generatedAt: new Date().toISOString(), records, students, staff } };

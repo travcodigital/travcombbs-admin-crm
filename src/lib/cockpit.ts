@@ -12,6 +12,7 @@ import type {
   StudentStepRow,
 } from "@/types/database";
 import { paymentPlan } from "@/lib/dms";
+import { BackendUnavailableError } from "@/lib/session-status";
 import { dayKey } from "@/lib/utils";
 import { loadCourierTracking, type CourierTrackingData } from "@/lib/courier/loader";
 import { loadProcessTimeline } from "@/lib/process-timeline";
@@ -147,10 +148,26 @@ function withoutRaw<T extends { ocr_raw_json: unknown }>(row: T): Omit<T, "ocr_r
   return rest;
 }
 
-/** Everything the cockpit renders, fetched in parallel under the caller's RLS. */
+/** A failed read is an error (→ error boundary with Retry), never "student not found" or an empty section. */
+function required<T extends { error: { message: string; code?: string } | null }>(what: string, result: T): T {
+  if (result.error) {
+    console.error(`[cockpit] ${what} unavailable`, result.error.code ?? "", result.error.message);
+    throw new BackendUnavailableError(what, result.error);
+  }
+  return result;
+}
+
+/**
+ * Everything the cockpit renders, under the caller's RLS. All reads are keyed by the student id (template names come
+ * from two tiny lookup reads), so they run in ONE parallel wave; only the parcel details of Courier Tracking need a
+ * second one. Null = the student does not exist (or is not visible).
+ */
 export async function loadCockpit(studentId: string): Promise<CockpitData | null> {
   const supabase = await createClient();
-  const [student, overview, steps, fees, transactions, interviews, activity, staff, refund, dms] = await Promise.all([
+  const dmsRead = supabase.rpc("get_student_dms", { p_student: studentId }, { get: true }).then((r) => required("Student checklist", r));
+  dmsRead.then(undefined, () => {}); // also awaited below; avoids an unhandled rejection if another read throws first
+  const [student, overview, steps, fees, transactions, interviews, activity, staff, refund, dms, workflows, catalog, ticketRead, visaRead, neetRead, neetHistoryRead, neetCredentialsRead,
+    courier, affidavits, personDetails, timeline, parentExtractions] = await Promise.all([
     supabase.from("students").select("*").eq("id", studentId).maybeSingle(),
     supabase.from("v_student_overview").select("*").eq("id", studentId).maybeSingle(),
     supabase.from("student_steps").select("*").eq("student_id", studentId).order("stage_number").order("step_number"),
@@ -160,19 +177,15 @@ export async function loadCockpit(studentId: string): Promise<CockpitData | null
     supabase.from("activity_logs").select("*").eq("student_id", studentId).order("created_at", { ascending: false }).limit(300),
     supabase.from("profiles").select("id, full_name, email, role, is_active"),
     supabase.from("v_current_refunds").select("*").eq("student_id",studentId).maybeSingle().throwOnError(),
-    supabase.rpc("get_student_dms",{p_student:studentId}).throwOnError(),
-  ]);
-  if (!student.data || !overview.data) return null;
-
-  const [{ data: workflow }, { data: uni }, { data: ticket }, { data: visa }, { data: neet }, { data: neetHistory }, { data: neetCredentials }, courier, affidavits, personDetails, timeline, parentExtractions] = await Promise.all([
-    supabase.from("workflow_templates").select("name").eq("id", student.data.workflow_template_id).maybeSingle(),
-    supabase.from("v_university_catalog").select("country_code").eq("id", student.data.university_id).maybeSingle(),
+    dmsRead,
+    supabase.from("workflow_templates").select("id, name"),
+    supabase.from("v_university_catalog").select("id, country_code"),
     supabase.from("student_flight_tickets").select("*").eq("student_id", studentId).eq("is_current", true).maybeSingle(),
     supabase.from("student_visa_records").select("*").eq("student_id", studentId).eq("is_current", true).maybeSingle(),
     supabase.from("student_neet_records").select("*").eq("student_id", studentId).maybeSingle(),
     supabase.from("student_neet_history").select("*").eq("student_id", studentId).order("created_at", { ascending: false }).limit(100),
     supabase.rpc("get_neet_credentials", { p_student: studentId }),
-    loadCourierTracking(studentId, { items: dms.data.items, files: dms.data.files })
+    loadCourierTracking(studentId, dmsRead.then((r) => ({ items: r.data!.items, files: r.data!.files })))
       .then((c) => ({ ...c, available: true }))
       .catch((cause: unknown) => {
         console.error("[cockpit] courier tracking unavailable", cause);
@@ -183,6 +196,16 @@ export async function loadCockpit(studentId: string): Promise<CockpitData | null
     loadProcessTimeline(studentId),
     loadParentExtractions(supabase, studentId),
   ]);
+  required("Student", student);
+  required("Student overview", overview);
+  for (const [what, result] of [["Workflow steps", steps], ["Fees", fees], ["Payments", transactions], ["Interviews", interviews], ["Activity", activity], ["Team", staff],
+    ["Workflow", workflows], ["University", catalog], ["Flight ticket", ticketRead], ["Visa record", visaRead], ["NEET record", neetRead], ["NEET history", neetHistoryRead],
+    ["NEET credentials", neetCredentialsRead]] as const) required(what, result);
+  if (!student.data || !overview.data || !dms.data) return null;
+  const { workflow_template_id: workflowId, university_id: universityId } = student.data;
+  const workflow = workflows.data?.find((w) => w.id === workflowId);
+  const uni = catalog.data?.find((u) => u.id === universityId);
+  const [ticket, visa, neet, neetHistory, neetCredentials] = [ticketRead.data, visaRead.data, neetRead.data, neetHistoryRead.data, neetCredentialsRead.data];
   const now = new Date();
   const parentIdentity = { ...parentExtractions, resolved: resolveParentDetails({ extractions: parentExtractions.extractions,
     profiles: personProfilesFrom(personDetails.profiles), student: student.data as StudentRow, studentId, keys: PERSON_DETAIL_KEYS }) };

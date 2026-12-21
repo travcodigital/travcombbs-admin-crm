@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 
 export default async function PortalLayout({ children }: { children: ReactNode }) {
+  // Badge counts never throw, so they can run alongside the auth check (they used to add a round trip to every page).
+  const countsRead = loadNavCounts();
   const ctx = await getStaffContext();
 
   if (ctx.status !== "active") {
@@ -31,7 +33,7 @@ export default async function PortalLayout({ children }: { children: ReactNode }
     );
   }
 
-  const counts = await loadNavCounts();
+  const counts = await countsRead;
   return (
     <PortalShell profile={{ fullName: ctx.profile.fullName, email: ctx.profile.email, role: ctx.profile.role, isOwner: ctx.profile.isOwner }} counts={counts}>
       {children}

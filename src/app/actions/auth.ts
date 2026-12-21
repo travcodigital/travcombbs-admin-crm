@@ -8,6 +8,7 @@ import {
   GENERIC_LOGIN_ERROR, GENERIC_RESET_MESSAGE, lockoutMessage, mfaPending, newPasswordSchema, resetRequestSchema, safeNext, signInSchema,
   totpCodeSchema,
 } from "@/lib/auth-model";
+import { readMyCrmStatus, type CrmStatusRead } from "@/lib/session-status";
 import type { CrmMyStatus } from "@/types/database";
 
 export type SignInState = { error?: string; email?: string; /** 053: password accepted; the authenticator code is next. */ mfa?: boolean };
@@ -40,10 +41,15 @@ export async function signIn(_prev: SignInState, formData: FormData): Promise<Si
   });
 
   let active = false;
+  let read: CrmStatusRead | null = null;
   if (!error && auth.user) {
-    const { data } = await supabase.rpc("get_my_crm_status");
-    const status = data as CrmMyStatus | null;
-    active = status?.id === auth.user.id && status.status === "active";
+    read = await readMyCrmStatus(supabase);
+    if (read.kind === "unavailable") {
+      // The password was right but the database did not answer: not a failed attempt.
+      await supabase.auth.signOut({ scope: "local" });
+      return { error: "Sign-in is temporarily unavailable. Try again in a moment.", email };
+    }
+    active = read.kind === "mfa" || (read.kind === "ok" && read.status?.id === auth.user.id && read.status.status === "active");
     if (!active) await supabase.auth.signOut({ scope: "local" });
   }
 
@@ -57,7 +63,8 @@ export async function signIn(_prev: SignInState, formData: FormData): Promise<Si
   }
 
   // 053: an account with a verified authenticator factor stays at aal1 (no CRM access) until the code step.
-  const { data: me } = await supabase.rpc("get_my_crm_status");
+  if (read?.kind === "mfa") return { mfa: true, email };
+  const me = read?.kind === "ok" ? read.status : null;
   if (mfaPending(me as CrmMyStatus | null)) return { mfa: true, email };
 
   await loginAttempt(parsed.data.email, ip, "success");
@@ -140,8 +147,9 @@ export async function updatePassword(_prev: NewPasswordState, formData: FormData
   const { data: auth } = await supabase.auth.getUser();
   if (!auth.user) return { error: "This reset link has expired. Request a new one." };
 
-  const { data } = await supabase.rpc("get_my_crm_status");
-  const status = data as CrmMyStatus | null;
+  const read = await readMyCrmStatus(supabase);
+  if (read.kind === "unavailable") return { error: "The password could not be changed right now. Try again in a moment." };
+  const status = read.kind === "ok" ? read.status : null;
   if (status?.id !== auth.user.id || status.status !== "active") {
     await supabase.auth.signOut({ scope: "local" });
     return { error: "This reset link has expired. Request a new one." };

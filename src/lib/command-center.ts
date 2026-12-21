@@ -215,15 +215,27 @@ function relDays(iso: string | null, now: Date) {
 
 // ---------------------------------------------------------------- loader
 
-export async function loadCommandCenterData(dashboard: OperationsDashboard): Promise<{ ok: true; data: CommandCenterData } | { ok: false; message: string }> {
+type ReferenceReads = Awaited<ReturnType<typeof loadCommandCenterReference>>;
+
+/** Countries, universities and layout stages: independent of the dashboard, so the page reads them alongside it. */
+export async function loadCommandCenterReference() {
+  const db = await createClient();
+  return Promise.all([
+    db.from("countries").select("id, code, name, dms_layout, is_active"),
+    db.from("universities").select("id, country_id, name, short_name, display_order, is_active"),
+    db.from("dms_layout_stages").select("layout, stage_number, short_name, full_name, stage_kind"),
+  ]);
+}
+
+export async function loadCommandCenterData(dashboard: OperationsDashboard, reference: ReferenceReads): Promise<{ ok: true; data: CommandCenterData } | { ok: false; message: string }> {
   try {
-    return { ok: true, data: await build(await createClient(), dashboard) };
+    return { ok: true, data: await build(await createClient(), dashboard, reference) };
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : "Command Center data could not be loaded." };
   }
 }
 
-async function build(db: Db, dashboard: OperationsDashboard): Promise<CommandCenterData> {
+async function build(db: Db, dashboard: OperationsDashboard, [countriesRes, universitiesRes, stagesRes]: ReferenceReads): Promise<CommandCenterData> {
   const now = new Date(dashboard.generated_at);
   const today = dayKey(now);
   const students = dashboard.students;
@@ -232,10 +244,7 @@ async function build(db: Db, dashboard: OperationsDashboard): Promise<CommandCen
   const visaReceived = new Set(dashboard.kpi_roster.filter((r) => r.visa_received).map((r) => r.id));
 
   // Wave 1 — everything in parallel.
-  const [countriesRes, universitiesRes, stagesRes, layouts, steps, fees, visas] = await Promise.all([
-    db.from("countries").select("id, code, name, dms_layout, is_active"),
-    db.from("universities").select("id, country_id, name, short_name, display_order, is_active"),
-    db.from("dms_layout_stages").select("layout, stage_number, short_name, full_name, stage_kind"),
+  const [layouts, steps, fees, visas] = await Promise.all([
     inChunks(allIds, (c) => db.from("students").select("id, dms_layout").in("id", c)),
     inChunks(openIds, (c) => db.from("student_dms_steps")
       .select("student_id, step_item_id, step_code, stage_number, title, sort_order, is_folder, required_items, completed_items, optional_items, current_files, status, display_number")

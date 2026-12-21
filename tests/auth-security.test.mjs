@@ -157,7 +157,8 @@ test("wiring: server-only modules, Owner checks before the service-role client, 
   assert.match(auth, /auth\.getUser\(\)/);
   assert.doesNotMatch(auth, /\.auth\.getSession\(/);
   const proxy = read("src/lib/supabase/proxy.ts");
-  assert.match(proxy, /get_my_crm_status/);
+  assert.match(proxy, /await readMyCrmStatus\(supabase\)/);
+  assert.match(read("src/lib/session-status.ts"), /rpc\("get_my_crm_status"/);
   assert.match(proxy, /json\(401, "UNAUTHENTICATED"/);
   assert.match(proxy, /json\(403, "FORBIDDEN"/);
   const cookies = read("src/lib/supabase/cookies.ts");

@@ -156,7 +156,7 @@ export type VisaStudent = {
   readiness: VisaReadiness;
 };
 
-export function summarizeVisaRecord(record: VisaRecord | null, today: string): VisaStudent["visa"] {
+export function summarizeVisaRecord(record: Pick<VisaRecord, "visa_number" | "visa_type" | "issue_date" | "start_date" | "expiry_date"> | null, today: string): VisaStudent["visa"] {
   if (!record) return null;
   return { number: record.visa_number, type: record.visa_type, expiry: record.expiry_date,
     validity: visaValidity({ issue_date: record.issue_date, expiry_date: record.expiry_date, start_date: record.start_date }, today) };

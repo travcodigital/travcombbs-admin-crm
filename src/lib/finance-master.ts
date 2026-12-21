@@ -35,16 +35,17 @@ export async function loadFinanceMaster(): Promise<{ ok: true; data: FinanceMast
   try {
     const db = await createClient();
     // 1. The actual logged transactions (logged = awaiting verification, confirmed = verified; rejected never).
-    const payments: RawPayment[] = await readAll((from, to) => db.from("v_payment_records")
+    const paymentsRead: Promise<RawPayment[]> = readAll((from, to) => db.from("v_payment_records")
       .select("id, payment_ref, student_id, category, amount_usd, amount_inr, paid_on, paid_at, logged_at, payment_method, payment_channel, payment_mode, transaction_reference, remarks, status, payment_group_id")
       .in("category", ALL_CATEGORIES).neq("status", "rejected")
       .order("paid_on").order("logged_at").order("id").range(from, to));
 
     // 2. Every relevant student: tracked statuses (Pending shown) + any student owning an actual record.
-    const paying = new Set(payingStudentIds(payments));
-    const overview: RawStudent[] = await readAll((from, to) => db.from("v_student_overview")
+    const overviewRead: Promise<RawStudent[]> = readAll((from, to) => db.from("v_student_overview")
       .select("id, student_code, full_name, status, intake, academic_year, university_id, university_name, university_short_name, country_name, created_at")
       .order("created_at").order("id").range(from, to));
+    const [payments, overview] = await Promise.all([paymentsRead, overviewRead]);
+    const paying = new Set(payingStudentIds(payments));
     // Oldest registration first (created_at ASC) — buildMasterStudents keeps this order for every sheet.
     const students = overview.filter((s) => isRelevantStudent(s.status, paying.has(s.id))).sort(byCreatedAsc);
 

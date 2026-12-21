@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { z } from "zod";
-import { requireStaff } from "@/lib/auth";
+import { withStaff } from "@/lib/auth";
 import { loadCockpit } from "@/lib/cockpit";
 import { HeaderDetails } from "@/components/shell/header-details";
 import { StudentCockpit } from "@/components/cockpit/cockpit";
@@ -16,9 +16,9 @@ export default async function StudentPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const [{ id }, sp, profile] = await Promise.all([params, searchParams, requireStaff()]);
+  const [{ id }, sp] = await Promise.all([params, searchParams]);
   if (!z.uuid().safeParse(id).success) notFound();
-  const data = await loadCockpit(id);
+  const [profile, data] = await withStaff(loadCockpit(id));
   if (!data) notFound();
   const { overview, countryCode } = data;
   const countryHref = countryCode ? `/students?country=${countryCode.toLowerCase()}` : undefined;

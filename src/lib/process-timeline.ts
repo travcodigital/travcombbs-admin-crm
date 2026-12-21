@@ -17,7 +17,7 @@ const emptySummary: TimelineSummary = {
 
 async function readSnapshot(studentId: string): Promise<{ data: TimelineSnapshot | null; error: string | null }> {
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc("get_student_timeline", { p_student: studentId });
+  const { data, error } = await supabase.rpc("get_student_timeline", { p_student: studentId }, { get: true });
   if (error) return { data: null, error: error.message };
   const parsed = timelineSnapshotSchema.safeParse(data);
   if (!parsed.success) {

@@ -1,8 +1,7 @@
 import type { Metadata } from "next";
-import { CircleAlert } from "lucide-react";
 import { FinanceMaster } from "@/components/finance/finance-master";
-import { EmptyState } from "@/components/ui/empty-state";
-import { requireStaff } from "@/lib/auth";
+import { LoadError } from "@/components/ui/load-error";
+import { withStaff } from "@/lib/auth";
 import { loadFinanceMaster } from "@/lib/finance-master";
 
 export const metadata: Metadata = { title: "Finance" };
@@ -10,10 +9,9 @@ export const metadata: Metadata = { title: "Finance" };
 export const dynamic = "force-dynamic";
 
 export default async function FinancePage() {
-  await requireStaff();
-  const result = await loadFinanceMaster();
+  const [, result] = await withStaff(loadFinanceMaster());
   if (!result.ok) {
-    return <EmptyState icon={<CircleAlert />} title="Finance unavailable" description={result.message} />;
+    return <LoadError title="Finance unavailable" detail={result.message} />;
   }
   return <FinanceMaster data={result.data} />;
 }

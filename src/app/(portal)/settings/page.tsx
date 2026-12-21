@@ -40,12 +40,11 @@ export default async function SettingsPage({searchParams}:{searchParams:Promise<
     ]);
     return <div className="space-y-5"><h1 className="text-[22px] font-semibold">Settings</h1>{tabs}<DocumentTemplates stages={stages.data} items={items.data}/></div>;
   }
-  const { data: universities } = await supabase.from("v_university_catalog").select("*").order("name");
-
-  const catalog = Object.fromEntries(await Promise.all((Object.keys(catalogSections) as CatalogTable[]).map(async table => {
+  const [{ data: universities }, sections] = await Promise.all([supabase.from("v_university_catalog").select("*").order("name").throwOnError(), Promise.all((Object.keys(catalogSections) as CatalogTable[]).map(async table => {
     const {data} = await supabase.from(table).select("*").order("name").throwOnError();
     return [table,data];
-  })));
+  }))]);
+  const catalog = Object.fromEntries(sections);
 
   return (
     <div className="space-y-5">

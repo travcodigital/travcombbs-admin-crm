@@ -105,7 +105,7 @@ export async function loadOperationsDashboard(): Promise<
   { ok: true; data: OperationsDashboard } | { ok: false; message: string }
 > {
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc("get_operations_dashboard");
+  const { data, error } = await supabase.rpc("get_operations_dashboard", undefined, { get: true });
   if (error) {
     const missing = error.code === "PGRST202" || /get_operations_dashboard/.test(error.message);
     return {

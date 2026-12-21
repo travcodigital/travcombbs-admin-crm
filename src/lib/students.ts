@@ -126,12 +126,29 @@ export async function loadOnboardingOptions(): Promise<{ error: string | null; d
   };
 }
 
-/** Every student visible to the caller (RLS), newest first. */
-export async function loadStudentRows(filter?: { universityId?: string; universityIds?: string[] }) {
+/** Countries + universities only (Visa boards): the same shape and order as the full catalog, two small reads. */
+export async function loadUniversityDirectory() {
   const supabase = await createClient();
-  let query = supabase.from("v_student_overview").select("*", { count: "exact" }).neq("status", "refunded").order("created_at", { ascending: false }).order("id");
-  if (filter?.universityId) query = query.eq("university_id", filter.universityId);
-  if (filter?.universityIds) query = query.in("university_id", filter.universityIds.length ? filter.universityIds : ["00000000-0000-0000-0000-000000000000"]);
+  const [countries, universities] = await Promise.all([
+    supabase.from("countries").select("id, code, name, is_active").order("name"),
+    supabase.from("universities").select("id, name, short_name, country_id, is_active, display_order"),
+  ]);
+  const error = countries.error ?? universities.error;
+  if (error || !countries.data || !universities.data) return { error: error?.message ?? "Universities could not be loaded.", countries: [], universities: [] };
+  const codeById = new Map(countries.data.map((c) => [c.id, c.code]));
+  return {
+    error: null,
+    countries: countries.data.map((c): CountryOption => ({ id: c.id, code: c.code, name: c.name, isActive: c.is_active })),
+    universities: universities.data
+      .sort((a, b) => a.display_order - b.display_order || a.name.localeCompare(b.name))
+      .map((u) => ({ id: u.id, shortName: u.short_name, countryCode: codeById.get(u.country_id) ?? "", isActive: u.is_active })),
+  };
+}
+
+/** Every student visible to the caller (RLS), newest first. An empty list is confirmed, never assumed (see below). */
+export async function loadStudentRows(client?: Awaited<ReturnType<typeof createClient>>): Promise<{ error: string | null; rows: StudentOverviewRow[] }> {
+  const supabase = client ?? await createClient();
+  const query = supabase.from("v_student_overview").select("*", { count: "exact" }).neq("status", "refunded").order("created_at", { ascending: false }).order("id");
   const rows: StudentOverviewRow[] = [];
   const pageSize = 500;
   for (;;) {
@@ -140,6 +157,11 @@ export async function loadStudentRows(filter?: { universityId?: string; universi
     if (!data?.length) break;
     rows.push(...data);
     if (count !== null && rows.length >= count) break;
+  }
+  if (!rows.length) {
+    // RLS answers "200, zero rows" for a session it does not accept — identical to an empty CRM. Ask the database.
+    const { data: active, error } = await supabase.rpc("fn_is_active_crm_user");
+    if (error || active !== true) return { error: error?.message ?? "Your CRM access could not be confirmed.", rows: [] };
   }
   return { error: null, rows };
 }

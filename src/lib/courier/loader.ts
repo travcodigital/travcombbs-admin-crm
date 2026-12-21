@@ -14,6 +14,8 @@ const SHIPMENT_COLUMNS = [
 // The manual note is the only part of raw_event sent to the browser (provider payloads stay on the server).
 const EVENT_COLUMNS = "id, shipment_id, event_fingerprint, source, status_bucket, event_title, event_code, location, event_at, created_by, created_at, note:raw_event->>note";
 
+type DmsLists = { items: Item[]; files: DmsFile[] };
+
 export type CourierTrackingData = {
   /** Newest parcel first; each with its documents and its timeline (newest scan first). Raw provider payloads stay on the server. */
   shipments: CourierShipmentWithDetails[];
@@ -32,17 +34,16 @@ export function liveTrackingProviders(env: Record<string, string | undefined> = 
 
 /**
  * Everything a courier view needs for one student, under the caller's RLS. Pass the cockpit's DMS items / files to
- * avoid reading get_student_dms twice.
+ * avoid reading get_student_dms twice — or the promise of them, so the shipments are read at the same time.
  */
-export async function loadCourierTracking(studentId: string, dms?: { items: Item[]; files: DmsFile[] }): Promise<CourierTrackingData> {
+export async function loadCourierTracking(studentId: string, known?: DmsLists | PromiseLike<DmsLists>): Promise<CourierTrackingData> {
   const supabase = await createClient();
-  const [shipmentsRes, dmsRes] = await Promise.all([
+  const [shipmentsRes, dms] = await Promise.all([
     supabase.from("student_courier_shipments").select(SHIPMENT_COLUMNS).eq("student_id", studentId).order("created_at", { ascending: false }).throwOnError(),
-    dms ? Promise.resolve(null) : supabase.rpc("get_student_dms", { p_student: studentId }).throwOnError(),
+    known ?? supabase.rpc("get_student_dms", { p_student: studentId }, { get: true }).throwOnError().then((r): DmsLists => ({ items: r.data?.items ?? [], files: r.data?.files ?? [] })),
   ]);
   const shipments = (shipmentsRes.data ?? []) as unknown as CourierShipment[];
-  const items: Item[] = dms?.items ?? dmsRes?.data?.items ?? [];
-  const files: DmsFile[] = dms?.files ?? dmsRes?.data?.files ?? [];
+  const { items, files } = dms;
   const ids = shipments.map((s) => s.id);
   const templateIds = [...new Set(items.map((i) => i.template_item_id).filter((id): id is string => Boolean(id)))];
 

@@ -33,13 +33,16 @@ export function CommandPalette() {
   }, [setCommandOpen]);
 
   const [matches, setMatches] = useState<{id:string; full_name:string; student_code:string; status:string}[]>([]);
+  const [searchFailed, setSearchFailed] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     const term = query.trim();
     const timer = setTimeout(async () => {
       if (!term || !commandOpen) return;
-      const {data} = await createClient().rpc("search_students", {p_query:term}).abortSignal(controller.signal);
-      if (!controller.signal.aborted) setMatches(data ?? []);
+      const { data, error } = await createClient().rpc("search_students", {p_query:term}).abortSignal(controller.signal);
+      if (controller.signal.aborted) return;
+      setSearchFailed(Boolean(error));
+      setMatches(data ?? []);
     }, 120);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [query, commandOpen]);
@@ -77,7 +80,7 @@ export function CommandPalette() {
         </button>
       </div>
       <Command.List className="max-h-[min(42dvh,400px)] overflow-y-auto overscroll-contain p-1.5 sm:max-h-[min(60vh,400px)]">
-        <Command.Empty className="px-3 py-8 text-center text-[13px] text-ink-3">No matches.</Command.Empty>
+        <Command.Empty className="px-3 py-8 text-center text-[13px] text-ink-3">{searchFailed ? "Student search is unavailable right now. Type again to retry." : "No matches."}</Command.Empty>
         {query.trim() ? (
           <Command.Group heading="Students" className={groupClass}>
             {matches.map(s => <Command.Item key={s.id} className={itemClass} value={s.id + " " + query}
