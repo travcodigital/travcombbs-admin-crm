@@ -58,7 +58,7 @@ function FileSlot({ role, file, onChange, required }: { role: PaymentFileRole; f
             <span className="block truncate text-[12.5px] font-medium text-ink" title={file.name}>{file.name}</span>
             <span className="tabular-nums block text-[11px] text-ink-3">{file.size >= 1048576 ? `${(file.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(file.size / 1024))} KB`} · ready</span>
           </span>
-          <button type="button" onClick={() => onChange(null)} aria-label={`Remove ${label}`} className="grid size-6 place-items-center rounded-md text-ink-3 hover:bg-white hover:text-ink"><X className="size-3.5" /></button>
+          <button type="button" onClick={() => onChange(null)} aria-label={`Remove ${label}`} className="grid size-6 max-sm:size-9 max-sm:-mr-1.5 place-items-center rounded-md text-ink-3 hover:bg-white hover:text-ink"><X className="size-3.5" /></button>
         </div>
       ) : (
         <button type="button" onClick={() => input.current?.click()}
@@ -97,16 +97,16 @@ function DrawerFooter({ rows, error, label, pending, disabled, onSubmit }: {
 }) {
   return (
     <div className="w-full space-y-2.5">
-      <dl className="divide-y divide-line-soft overflow-hidden rounded-xl bg-slate-50 ring-1 ring-slate-900/[0.05]" aria-live="polite">
+      <dl className="divide-y divide-line-soft overflow-hidden rounded-xl bg-slate-50 ring-1 ring-slate-900/[0.05] max-sm:grid max-sm:grid-cols-2 max-sm:gap-x-4 max-sm:gap-y-1.5 max-sm:divide-y-0 max-sm:rounded-none max-sm:bg-transparent max-sm:ring-0" aria-live="polite">
         {rows.map(([name, value, tone]) => (
-          <div key={name} className="flex items-baseline justify-between gap-3 px-3.5 py-1.5">
+          <div key={name} className="flex items-baseline justify-between gap-3 px-3.5 py-1.5 max-sm:block max-sm:min-w-0 max-sm:p-0">
             <dt className="shrink-0 text-[12px] text-ink-3">{name}</dt>
-            <dd className={cn("tabular-nums min-w-0 truncate text-right text-[13px] font-semibold text-ink", tone)}>{value}</dd>
+            <dd className={cn("tabular-nums min-w-0 truncate text-right text-[13px] font-semibold text-ink max-sm:text-left max-sm:text-[14px]", tone)}>{value}</dd>
           </div>
         ))}
       </dl>
       {error ? <p role="alert" className="break-words text-[12px] leading-4 text-rose-600">{error}</p> : null}
-      <Button className="w-full" size="md" onClick={onSubmit} disabled={pending || disabled}>
+      <Button className="w-full max-sm:h-11" size="md" onClick={onSubmit} disabled={pending || disabled}>
         {pending ? <LoaderCircle className="animate-spin" /> : null} {pending ? "Recording…" : label}
       </Button>
     </div>

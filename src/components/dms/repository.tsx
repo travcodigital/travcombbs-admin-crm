@@ -95,8 +95,20 @@ function FileTile({ file, onPreview }: { file: RepoFile; onPreview: (file: RepoF
   const tile = KIND_TILE[file.kind];
   const preview = async () => { const url = await openStoredFile(file.bucket, file.path, false); if (url) onPreview(file, url); };
   return (
-    <li className="flex min-w-0 flex-col gap-3 rounded-xl p-3 ring-1 sm:p-4 ring-slate-900/[0.05] transition-shadow duration-150 hover:shadow-[0_6px_20px_rgba(15,23,42,0.06)]">
-      <div className="flex min-w-0 items-start gap-3">
+    <li className="flex min-w-0 flex-col gap-3 rounded-xl p-3 ring-1 sm:p-4 ring-slate-900/[0.05] transition-shadow duration-150 hover:shadow-[0_6px_20px_rgba(15,23,42,0.06)] max-sm:rounded-none max-sm:p-0 max-sm:ring-0 max-sm:hover:shadow-none">
+      {/* Phones: tap the row to preview; download is the one trailing action. */}
+      <div className="flex min-w-0 items-center sm:hidden">
+        <button type="button" onClick={preview} aria-label={`Preview ${file.title}`} className="flex min-h-[60px] min-w-0 flex-1 items-center gap-3 py-2.5 pl-4 text-left active:bg-slate-50">
+          <span className={cn("grid size-9 shrink-0 place-items-center rounded-lg [&_svg]:size-[18px]", tile.tone)}>{tile.icon}</span>
+          <span className="min-w-0 flex-1">
+            <span className="block break-words text-[14.5px] font-medium leading-5 text-ink">{file.title}{file.version && file.version > 1 ? <span className="figure text-[12px] font-normal text-ink-3"> v{file.version}</span> : null}</span>
+            <span className="tabular block truncate text-[12.5px] leading-[18px] text-ink-3">{file.detail ? `${file.detail} · ` : ""}{formatDateTime(file.uploadedAt)} · {staffName(file.uploadedBy) ?? "Staff"}</span>
+          </span>
+        </button>
+        <button type="button" onClick={() => openStoredFile(file.bucket, file.path, true, file.downloadName)} aria-label={`Download ${file.fileName}`}
+          className="mr-1.5 grid size-11 shrink-0 place-items-center rounded-lg text-ink-3 active:bg-slate-100"><Download className="size-[18px]" /></button>
+      </div>
+      <div className="flex min-w-0 items-start gap-3 max-sm:hidden">
         <span className={cn("grid size-10 shrink-0 place-items-center rounded-xl [&_svg]:size-5", tile.tone)}>{tile.icon}</span>
         <div className="min-w-0 flex-1">
           <p className="flex items-center gap-2 text-[13.5px] font-semibold text-ink">
@@ -106,7 +118,7 @@ function FileTile({ file, onPreview }: { file: RepoFile; onPreview: (file: RepoF
           <p className="truncate text-[12px] text-ink-3" title={file.fileName}>{file.fileName}{file.detail ? ` · ${file.detail}` : ""}</p>
         </div>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 max-sm:hidden">
         <p className="min-w-0 text-[12px] text-ink-3">
           <span className="tabular text-ink-2">{formatDateTime(file.uploadedAt)}</span> IST · {staffName(file.uploadedBy) ?? "Staff"}
         </p>
@@ -142,16 +154,16 @@ export function DocumentRepository() {
   return (
     <div className="space-y-3 sm:space-y-5">
       {/* Segmented stage strip: one line per pill; columns never shrink below their content (scrolls on mobile). */}
-      <nav ref={strip} aria-label="Document stages" className="overflow-x-auto overscroll-x-contain rounded-2xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden bg-white p-1.5 shadow-[0_4px_24px_rgba(15,23,42,0.05)] ring-1 ring-slate-900/[0.04]">
+      <nav ref={strip} aria-label="Document stages" className="overflow-x-auto overscroll-x-contain rounded-2xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden bg-white p-1.5 shadow-[0_4px_24px_rgba(15,23,42,0.05)] ring-1 ring-slate-900/[0.04] max-sm:-mx-4 max-sm:rounded-none max-sm:bg-transparent max-sm:px-4 max-sm:py-0 max-sm:shadow-none max-sm:ring-0">
         <div className="grid grid-cols-[repeat(6,minmax(max-content,1fr))] gap-1.5">
           {stages.map((s) => {
             const active = s.stage_number === stage;
             const n = matching.filter((f) => f.stage === s.stage_number).length;
             return (
               <button key={s.stage_number} type="button" aria-current={active ? "page" : undefined} onClick={() => setStage(s.stage_number)} title={s.full_name}
-                className={cn("flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2 py-2.5 text-[12.5px] font-medium transition-all duration-150",
-                  active ? "bg-blue-600 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100/80 hover:text-slate-900")}>
-                <span className={cn("figure text-[11px] font-semibold", active ? "text-white/70" : "text-slate-400")}>{stageLabel(s.stage_number)}</span>
+                className={cn("flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2 py-2.5 text-[12.5px] font-medium transition-all duration-150 max-sm:h-9 max-sm:rounded-full max-sm:px-3 max-sm:py-0 max-sm:text-[13px]",
+                  active ? "bg-blue-600 text-white shadow-sm max-sm:shadow-none" : "text-slate-600 max-sm:bg-white max-sm:ring-1 max-sm:ring-slate-900/[0.07] hover:bg-slate-100/80 hover:text-slate-900")}>
+                <span className={cn("figure text-[11px] font-semibold max-sm:hidden", active ? "text-white/70" : "text-slate-400")}>{stageLabel(s.stage_number)}</span>
                 <span>{s.short_name}</span>
                 <span className={cn("tabular min-w-5 rounded-full px-1.5 py-0.5 text-center text-[11px] font-semibold leading-none",
                   active ? "bg-white/20 text-white" : q && n ? "bg-blue-50 text-blue-600" : "bg-slate-100 text-slate-600")}>{n}</span>
@@ -162,8 +174,8 @@ export function DocumentRepository() {
       </nav>
 
       <section className={cn(bento, "@container overflow-hidden")} aria-label={current?.full_name}>
-        <header className="flex flex-wrap items-center gap-3 px-4 pt-4 sm:px-5 sm:pt-5">
-          <span className="figure grid size-10 shrink-0 place-items-center rounded-xl bg-blue-50 text-[13px] font-semibold text-blue-600">{stageLabel(stage)}</span>
+        <header className="flex flex-wrap items-center gap-3 px-4 pt-4 sm:px-5 sm:pt-5 max-sm:gap-2.5 max-sm:border-b max-sm:border-slate-100 max-sm:py-3.5">
+          <span className="max-sm:hidden figure grid size-10 shrink-0 place-items-center rounded-xl bg-blue-50 text-[13px] font-semibold text-blue-600">{stageLabel(stage)}</span>
           <div className="min-w-0 flex-1">
             <h2 className="text-[15px] font-semibold text-ink">{current?.full_name ?? `Stage ${stageLabel(stage)}`}</h2>
             <p className="text-[12.5px] text-ink-3">{files.length} {files.length === 1 ? "document" : "documents"}{q ? ` matching “${query.trim()}”` : ""} · times in IST</p>
@@ -176,7 +188,7 @@ export function DocumentRepository() {
           </label>
         </header>
         {files.length ? (
-          <ul className="grid grid-cols-1 gap-3 p-3 sm:p-5 @[52rem]:grid-cols-2">
+          <ul className="grid grid-cols-1 gap-3 p-3 sm:p-5 @[52rem]:grid-cols-2 max-sm:gap-0 max-sm:divide-y max-sm:divide-slate-100 max-sm:p-0">
             {files.map((f) => <FileTile key={f.key} file={f} onPreview={(file, url) => setPreview({ file, url })} />)}
           </ul>
         ) : (

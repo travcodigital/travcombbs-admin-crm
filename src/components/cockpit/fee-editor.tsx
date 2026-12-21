@@ -72,7 +72,7 @@ function FeeEditor({ summary, close }: { summary: CategorySummary; close: () => 
       <div className="flex items-center gap-1.5">
         {cents(summary.defaultAmount) !== cents(amount) && cents(summary.defaultAmount) >= cents(floor) ? (
           <button type="button" onClick={() => { setValue(String(summary.defaultAmount)); setError(null); }}
-            className="inline-flex h-7 items-center gap-1 rounded-full px-2 text-[12px] font-medium text-ink-3 hover:bg-slate-100 hover:text-ink [&_svg]:size-3.5">
+            className="inline-flex h-7 max-sm:h-9 items-center gap-1 rounded-full px-2 text-[12px] font-medium text-ink-3 hover:bg-slate-100 hover:text-ink [&_svg]:size-3.5">
             <RotateCcw /> Default
           </button>
         ) : null}
@@ -94,7 +94,7 @@ export function ReviseFee({ summaries }: { summaries: CategorySummary[] }) {
   return (
     <div className="space-y-2">
       {!open ? (
-        <button type="button" onClick={() => setOpen(true)} className="text-[12px] font-medium text-blue-600 hover:text-blue-700 hover:underline">
+        <button type="button" onClick={() => setOpen(true)} className="text-[12px] font-medium text-blue-600 max-sm:min-h-9 max-sm:text-[13px] hover:text-blue-700 hover:underline">
           Revise applicable fee
         </button>
       ) : (
@@ -103,7 +103,7 @@ export function ReviseFee({ summaries }: { summaries: CategorySummary[] }) {
             <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Component to revise">
               {list.map((s, i) => (
                 <button key={s.category.key} type="button" role="tab" aria-selected={i === which} onClick={() => setWhich(i)}
-                  className={cn("h-7 rounded-full px-2.5 text-[12px] font-medium", i === which ? "bg-slate-900 text-white" : "bg-slate-100 text-ink-2 hover:bg-slate-200")}>
+                  className={cn("h-7 max-sm:h-9 max-sm:px-3 rounded-full px-2.5 text-[12px] font-medium", i === which ? "bg-slate-900 text-white" : "bg-slate-100 text-ink-2 hover:bg-slate-200")}>
                   {categoryLabel(s.category)}
                 </button>
               ))}

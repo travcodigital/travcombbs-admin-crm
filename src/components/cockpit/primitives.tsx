@@ -51,7 +51,7 @@ export function KeyValueGrid({ className, children }: { className?: string; chil
 export function KeyValue({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
   return (
     <div className={cn("min-w-0", className)}>
-      <dt className="text-[11px] font-medium uppercase leading-4 tracking-[0.05em] text-ink-4">{label}</dt>
+      <dt className="text-[11px] font-medium uppercase leading-4 tracking-[0.05em] text-ink-4 max-sm:text-[12.5px] max-sm:normal-case max-sm:tracking-normal max-sm:text-ink-3">{label}</dt>
       <dd className="mt-1 min-w-0 break-words text-[13px] leading-5 text-ink [overflow-wrap:anywhere]">
         {children ?? <span className="text-ink-4">—</span>}
       </dd>
@@ -100,7 +100,7 @@ export function ProgressBar({ value, label, tone = "accent", className }: { valu
 }
 
 /** Soft bento surface used by every Student Profile view. */
-export const bento = "min-w-0 rounded-2xl bg-white shadow-[0_4px_24px_rgba(15,23,42,0.05)] ring-1 ring-slate-900/[0.04]";
+export const bento = "min-w-0 rounded-2xl bg-white shadow-[0_4px_24px_rgba(15,23,42,0.05)] ring-1 ring-slate-900/[0.04] max-sm:shadow-card max-sm:ring-0";
 
 export function BentoCard({ className, ...props }: React.ComponentProps<"section">) {
   return <section className={cn(bento, className)} {...props} />;
@@ -112,7 +112,7 @@ export function BentoHeader({ icon, tone = "bg-blue-100 text-blue-600", title, d
 }) {
   return (
     <header className={cn("flex flex-wrap items-start gap-3 border-b border-slate-100 px-4 py-3.5 sm:px-5 sm:py-4", className)}>
-      {icon ? <span className={cn("grid size-9 shrink-0 place-items-center rounded-xl sm:size-10 [&_svg]:size-5", tone)}>{icon}</span> : null}
+      {icon ? <span className={cn("grid size-9 shrink-0 place-items-center rounded-xl max-sm:hidden sm:size-10 [&_svg]:size-5", tone)}>{icon}</span> : null}
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-[15px] font-semibold text-ink">{title}</h2>
@@ -120,7 +120,7 @@ export function BentoHeader({ icon, tone = "bg-blue-100 text-blue-600", title, d
         </div>
         {description ? <p className="mt-0.5 text-[12.5px] text-ink-3">{description}</p> : null}
       </div>
-      {action ? <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">{action}</div> : null}
+      {action ? <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2 max-sm:w-full max-sm:[&>*]:h-10 max-sm:[&>*]:flex-1 max-sm:[&>*]:basis-[calc(50%-0.25rem)] max-sm:[&>*]:justify-center max-sm:[&>*]:text-[13.5px]">{action}</div> : null}
     </header>
   );
 }

@@ -126,7 +126,7 @@ export function NeetCredentialsCard({ studentId, initial }: { studentId: string;
   return (
     <BentoCard aria-label="NEET Credentials" className="overflow-hidden">
       <BentoHeader icon={<KeyRound />} tone="bg-amber-100 text-amber-700" title="NEET Credentials"
-        description={<span className="inline-flex items-center gap-1.5"><Lock className="size-3.5 text-ink-4" /> NEET portal login · the password is encrypted, and every reveal is recorded</span>} />
+        description={<span className="inline-flex items-center gap-1.5"><Lock className="size-3.5 shrink-0 text-ink-4 max-sm:hidden" /> NEET portal login · the password is encrypted, and every reveal is recorded</span>} />
       <form onSubmit={(e) => { e.preventDefault(); if (dirty) save(); }} className="space-y-4 p-4 sm:p-5" aria-label="NEET credentials" autoComplete="off">
         <div className="grid grid-cols-1 gap-x-3.5 gap-y-3.5 sm:grid-cols-2">
           {input("candidate_name")}
@@ -142,7 +142,7 @@ export function NeetCredentialsCard({ studentId, initial }: { studentId: string;
               <button type="button" onClick={toggle} disabled={revealing || pending || (!password && !creds?.has_password)}
                 aria-label={show ? "Hide password" : "Show password"} aria-controls={passwordId} aria-pressed={show}
                 title={show ? "Hide password" : creds?.has_password && !password ? "Show saved password (recorded)" : "Show password"}
-                className="absolute inset-y-0 right-0 grid w-9 place-items-center rounded-r-lg text-ink-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40 [&_svg]:size-4">
+                className="absolute inset-y-0 right-0 grid w-9 max-sm:w-11 place-items-center rounded-r-lg text-ink-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40 [&_svg]:size-4">
                 {revealing ? <LoaderCircle className="animate-spin" /> : show ? <EyeOff /> : <Eye />}
               </button>
             </div>

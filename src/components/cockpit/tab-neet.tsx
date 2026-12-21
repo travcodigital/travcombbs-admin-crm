@@ -201,7 +201,7 @@ export function NeetTab() {
             <Button variant="secondary" size="sm" onClick={() => setEditing(true)} disabled={busy || editing}><PencilLine /> Edit</Button>
             <FilePick onChange={onPick} busy={busy} label="Replace NEET scorecard"
               className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-[13px] font-medium text-white hover:bg-accent-hover [&_svg]:size-4">
-              <RefreshCw /> Replace Scorecard
+              <RefreshCw /> <span>Replace<span className="max-sm:sr-only"> Scorecard</span></span>
             </FilePick>
           </> : null} />
 
@@ -297,17 +297,17 @@ function ScanStatus({ scan, onRetry, onCancel }: { scan: Scan; onRetry: () => vo
 
 function RecordTiles({ record }: { record: NeetRecord }) {
   return (
-    <dl className="grid grid-cols-1 gap-3 p-4 min-[400px]:grid-cols-2 sm:p-5 md:grid-cols-3 xl:grid-cols-5">
+    <dl className="grid grid-cols-1 gap-3 p-4 min-[400px]:grid-cols-2 sm:p-5 md:grid-cols-3 xl:grid-cols-5 max-sm:grid-cols-1 max-sm:gap-0 max-sm:divide-y max-sm:divide-slate-100 max-sm:py-1">
       {NEET_FIELDS.map((f) => {
         const value = record[f.key];
         return (
-          <div key={f.key} className={cn("min-w-0 rounded-xl border px-3.5 py-3", value ? "border-slate-100 bg-slate-50/60" : "border-amber-200/80 bg-amber-50/50")}>
-            <dt className="flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+          <div key={f.key} className={cn("min-w-0 rounded-xl border px-3.5 py-3 max-sm:rounded-none max-sm:border-x-0 max-sm:border-b-0 max-sm:border-slate-100 max-sm:bg-transparent max-sm:px-0 max-sm:flex max-sm:min-h-11 max-sm:items-center max-sm:justify-between max-sm:gap-4 max-sm:py-2.5 max-sm:first:border-t-0", value ? "border-slate-100 bg-slate-50/60" : "border-amber-200/80 bg-amber-50/50")}>
+            <dt className="flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400 max-sm:text-[13px] max-sm:font-normal max-sm:normal-case max-sm:tracking-normal max-sm:text-ink-3">
               <span className="truncate">{f.short}</span>
-              {!value ? <span className="shrink-0 normal-case tracking-normal text-amber-700">Needs review</span> : null}
+              {!value ? <span className="shrink-0 normal-case tracking-normal text-amber-700 max-sm:hidden">Needs review</span> : null}
             </dt>
-            <dd className={cn("mt-1 min-w-0 truncate text-[16px] font-semibold tabular-nums text-slate-900", f.mono && "figure")} title={value ?? undefined}>
-              {value ?? <span className="font-sans text-[13px] font-normal text-ink-4">Not entered</span>}
+            <dd className={cn("mt-1 min-w-0 truncate text-[16px] max-sm:mt-0 max-sm:text-[14.5px] font-semibold tabular-nums text-slate-900", f.mono && "figure")} title={value ?? undefined}>
+              {value ?? <span className="font-sans text-[13px] font-normal text-ink-4 max-sm:text-amber-700"><span className="max-sm:hidden">Not entered</span><span className="sm:hidden">Needs review</span></span>}
             </dd>
           </div>
         );
@@ -411,9 +411,9 @@ function ReviewForm({ review, studentId, replacing, onPreview, onCancel, onSaved
         <p className="text-[12px] text-ink-3">
           {replacing ? <>Saving replaces <span className="font-medium text-ink-2">{replacing.file_name}</span> · the current scorecard stays in history.</> : "The original file is kept in private storage."}
         </p>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 max-sm:w-full">
           <Button variant="secondary" size="sm" onClick={onCancel} disabled={pending}>Cancel</Button>
-          <Button size="sm" type="submit" disabled={pending}>{pending ? <LoaderCircle className="animate-spin" /> : <Check />} Save NEET Record</Button>
+          <Button size="sm" className="max-sm:h-11 max-sm:flex-1" type="submit" disabled={pending}>{pending ? <LoaderCircle className="animate-spin" /> : <Check />} Save NEET Record</Button>
         </div>
       </div>
     </form>
@@ -449,7 +449,7 @@ function EditForm({ record, studentId, onCancel, onSaved }: {
       {error ? <p role="alert" className="text-[12.5px] text-rose-600">{error}</p> : null}
       <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-4">
         <Button variant="secondary" size="sm" onClick={onCancel} disabled={pending}>Cancel</Button>
-        <Button size="sm" type="submit" disabled={pending}>{pending ? <LoaderCircle className="animate-spin" /> : <Check />} Save changes</Button>
+        <Button size="sm" className="max-sm:h-11 max-sm:flex-1" type="submit" disabled={pending}>{pending ? <LoaderCircle className="animate-spin" /> : <Check />} Save changes</Button>
       </div>
     </form>
   );
@@ -468,9 +468,9 @@ function FileLink({ path, name, mime, onOpen, onDownload, muted }: {
   return (
     <span className="inline-flex min-w-0 max-w-full items-center gap-1">
       <button type="button" onClick={() => onOpen(path, name, mime)} title={`Preview ${name}`}
-        className={cn("min-w-0 truncate font-medium hover:underline", muted ? "text-ink-3" : "text-accent")}>{name}</button>
+        className={cn("min-w-0 truncate font-medium max-sm:min-h-9 hover:underline", muted ? "text-ink-3" : "text-accent")}>{name}</button>
       <button type="button" onClick={() => onDownload(path, name)} aria-label={`Download ${name}`} title="Download"
-        className="grid size-6 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-slate-100 hover:text-ink"><Download className="size-3.5" /></button>
+        className="grid size-6 max-sm:size-9 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-slate-100 hover:text-ink"><Download className="size-3.5" /></button>
     </span>
   );
 }
@@ -485,7 +485,7 @@ function HistoryCard({ entries, staffName, onOpen, onDownload }: {
     <BentoCard aria-label="Upload & Update History" className="overflow-hidden">
       <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-controls={listId}
         className="flex w-full items-center gap-3 px-4 py-3.5 text-left sm:px-5 hover:bg-slate-50/60">
-        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-slate-100 text-slate-600 [&_svg]:size-4"><History /></span>
+        <span className="max-sm:hidden grid size-8 shrink-0 place-items-center rounded-lg bg-slate-100 text-slate-600 [&_svg]:size-4"><History /></span>
         <span className="min-w-0 flex-1">
           <span className="block text-[14px] font-semibold text-ink">Upload &amp; Update History</span>
           <span className="block text-[12px] text-ink-3">Every upload, replacement and manual edit · times in IST</span>

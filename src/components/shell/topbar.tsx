@@ -55,7 +55,7 @@ export function Topbar() {
         <nav aria-label="Breadcrumb" className="min-w-0 flex-1">
           <ol className="flex min-w-0 items-center gap-1 text-[13px] sm:gap-1.5 sm:text-sm">
             {crumbs.map((crumb, index) => (
-              <li key={index} className="flex min-w-0 items-center gap-1 sm:gap-1.5">
+              <li key={index} className={cn("flex min-w-0 items-center gap-1 sm:gap-1.5", index > 0 && index < crumbs.length - 1 && "max-sm:hidden", crumbs.length > 2 && index === 0 && "max-sm:shrink-0")}>
                 {index > 0 && <ChevronRight aria-hidden className="size-3 shrink-0 text-slate-400" />}
                 {crumb.href ? (
                   <Link href={crumb.href} title={crumb.label} className="truncate font-medium text-slate-500 hover:text-slate-900">{crumb.label}</Link>

@@ -3,8 +3,8 @@
 import { useRouter } from "next/navigation";
 import { Fragment, startTransition, useEffect, useId, useRef, useState, useTransition, type ChangeEvent, type ComponentProps, type ReactNode } from "react";
 import {
-  AlertTriangle, Check, ChevronRight, Clock, Eye, FileUp, LoaderCircle, PencilLine, Plane, Plus,
-  RotateCcw, ScanText, Stamp, Trash2, UploadCloud, X,
+  AlertTriangle, Check, ChevronRight, Clock, Ellipsis, Eye, FileUp, LoaderCircle, PencilLine, Plane, Plus,
+  RotateCcw, ScanText, Stamp, Trash2, UploadCloud, UserRoundPen, X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { updateTravelDocumentAction } from "@/app/actions/travel";
@@ -21,6 +21,7 @@ import { CopyableChip } from "@/components/ui/copyable-chip";
 import { Field, Input, Select } from "@/components/ui/form";
 import { IndianDateInput, IndianDateTimeInput } from "@/components/ui/indian-date-input";
 import { Modal } from "@/components/ui/modal";
+import { Popover } from "@/components/ui/popover";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { openStoredFile } from "@/components/dms/file-actions";
 import { useFileDrop } from "@/components/ui/use-file-drop";
@@ -389,22 +390,44 @@ export function TravelDocRecordActions({ doc }: { doc: TravelDoc }) {
  * Top action bar shared by the Travel & Flight and Visa cards: title + OCR pill + file / timestamp on the left,
  * h-8 grouped actions on the right (`trailing` follows a divider, e.g. Edit Profile). Works without a record.
  */
-export function DocActionBar({ doc, title, viewLabel, editLabel, emptyNote, trailing }: {
+const phoneMenuItem = "flex h-11 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[14px] text-ink-2 active:bg-slate-50 disabled:opacity-50 [&_svg]:size-4 [&_svg]:text-ink-3";
+
+export function DocActionBar({ doc, title, viewLabel, editLabel, emptyNote, trailing, onEditProfile }: {
   doc: TravelDoc; title: string; viewLabel: string; editLabel: string; emptyNote: string; trailing?: ReactNode;
+  /** Phones: the same action as `trailing`, listed in the "…" menu. */ onEditProfile?: () => void;
 }) {
   const { record, meta } = doc;
   return (
-    <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 sm:px-6 py-4">
+    <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 sm:px-6 py-4 max-sm:items-start max-sm:py-3.5">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-[15px] font-semibold text-slate-900">{title}</h2>
           {meta ? <StatusBadge size="xs" tone={meta.pill.tone} label={meta.pill.label} /> : null}
         </div>
-        <p className="mt-0.5 truncate text-[12px] text-slate-500" title={record?.file_name}>
+        <p className="mt-0.5 truncate text-[12px] text-slate-500 max-sm:text-[12.5px]" title={record?.file_name}>
           {record && meta ? <>{record.file_name}<span className="text-slate-400"> · {meta.updated}</span></> : emptyNote}
         </p>
       </div>
-      <div className="flex flex-wrap items-center gap-1.5">
+      {/* Phones: two main actions, everything else behind "…". */}
+      {record || onEditProfile ? <div className="-mr-2 -mt-1.5 sm:hidden">
+        <Popover align="end" trigger={({ open, toggle }) => (
+          <button type="button" onClick={toggle} aria-expanded={open} aria-haspopup="menu" aria-label={`More ${title} actions`}
+            className="grid size-10 place-items-center rounded-lg text-ink-2 active:bg-slate-100"><Ellipsis className="size-5" /></button>
+        )}>
+          {(close) => <div role="menu" className="w-full">
+            {onEditProfile ? <button role="menuitem" type="button" className={phoneMenuItem} onClick={() => (close(), onEditProfile())}><UserRoundPen /> Edit profile</button> : null}
+            {record ? <>
+              <button role="menuitem" type="button" className={phoneMenuItem} onClick={() => (close(), doc.rescan())}><ScanText /> Re-scan</button>
+              <button role="menuitem" type="button" disabled={doc.removing} className={cn(phoneMenuItem, "text-rose-700 [&_svg]:text-rose-600")} onClick={() => (close(), doc.askRemove())}><Trash2 /> Delete</button>
+            </> : null}
+          </div>}
+        </Popover>
+      </div> : null}
+      {record ? <div className="grid w-full grid-cols-2 gap-2 sm:hidden">
+        <Button variant="secondary" className="h-10" onClick={doc.view}><Eye /> {viewLabel}</Button>
+        <Button variant="secondary" className="h-10" onClick={doc.edit} disabled={doc.busy}><PencilLine /> {editLabel}</Button>
+      </div> : null}
+      <div className="flex flex-wrap items-center gap-1.5 max-sm:hidden">
         {record ? <>
           <Button variant="secondary" size="sm" onClick={doc.view}><Eye /> {viewLabel}</Button>
           <Button variant="secondary" size="sm" onClick={doc.edit} disabled={doc.busy}><PencilLine /> {editLabel}</Button>
@@ -442,7 +465,7 @@ export function TravelDocOcrCard<T extends TravelDocType>({ docType, initial }: 
   const { record } = doc;
   return (
     <section aria-label={docType === "visa" ? "Visa Record" : "Flight Itinerary"} {...doc.dragProps}
-      className={cn("overflow-hidden rounded-2xl bg-white shadow-[0_4px_20px_rgba(15,23,42,0.04)] ring-1 ring-slate-900/[0.05] transition-shadow", doc.dragging && "ring-2 ring-blue-500/60")}>
+      className={cn("overflow-hidden rounded-2xl bg-white shadow-[0_4px_20px_rgba(15,23,42,0.04)] ring-1 ring-slate-900/[0.05] transition-shadow max-sm:shadow-card max-sm:ring-transparent", doc.dragging && "ring-2 ring-blue-500/60")}>
       <DocActionBar doc={doc} title={docType === "visa" ? "Visa Record" : "Flight Itinerary"} viewLabel={doc.copy.view}
         editLabel={docType === "visa" ? "Edit Details" : "Edit Flight"} emptyNote="" />
       {doc.scan ? <div className="border-b border-slate-100 px-4 sm:px-6 py-3">{doc.progress}</div> : null}
@@ -524,9 +547,9 @@ function Endpoint({ code, city, when, terminal, align = "left", compact = false 
   return (
     <div className={cn("min-w-0", align === "right" && "text-right")}>
       <p className="truncate text-xs font-medium text-slate-500" title={city ?? undefined}>{city ?? "—"}</p>
-      <p className={cn("figure mt-1 font-bold tracking-tight text-slate-900", compact ? "text-xl leading-7 sm:text-2xl sm:leading-8" : "text-2xl leading-8 sm:text-3xl sm:leading-9")}>{code ?? "———"}</p>
+      <p className={cn("figure mt-1 font-bold tracking-tight text-slate-900", compact ? "text-xl leading-7 sm:text-2xl sm:leading-8" : "max-sm:text-[26px] text-2xl leading-8 sm:text-3xl sm:leading-9")}>{code ?? "———"}</p>
       <p className="tabular mt-1.5 text-sm font-semibold text-slate-800">
-        {dt ? <>{dt.time ?? "--:--"}<span className="ml-1.5 text-xs font-normal text-slate-500">{dt.date}</span></> : <span className="text-xs font-normal text-slate-400">Date &amp; time not set</span>}
+        {dt ? <>{dt.time ?? "--:--"}<span className="ml-1.5 text-xs font-normal text-slate-500 max-sm:ml-0 max-sm:block max-sm:text-[12.5px]">{dt.date}</span></> : <span className="text-xs font-normal text-slate-400">Date &amp; time not set</span>}
       </p>
       {terminal ? (
         <span className="mt-1.5 inline-block rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[10.5px] font-medium text-slate-600">
@@ -540,7 +563,7 @@ function Endpoint({ code, city, when, terminal, align = "left", compact = false 
 /** Centered flight path: line + plane with a Direct / duration pill underneath. */
 function RouteLine({ label }: { label: string | null }) {
   return (
-    <div className="flex w-16 flex-col items-center gap-2 min-[400px]:w-24 sm:w-44">
+    <div className="flex w-20 flex-col items-center gap-2 max-sm:pt-5 min-[400px]:w-24 sm:w-44">
       <div aria-hidden className="flex w-full items-center gap-1.5">
         <span className="size-1.5 shrink-0 rounded-full bg-slate-300" />
         <span className="flex-1 border-t border-dashed border-slate-300" />
@@ -548,23 +571,23 @@ function RouteLine({ label }: { label: string | null }) {
         <span className="flex-1 border-t border-dashed border-slate-300" />
         <span className="size-1.5 shrink-0 rounded-full bg-slate-300" />
       </div>
-      {label ? <span className="max-w-full truncate rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] font-medium text-slate-600" title={label}>{label}</span> : null}
+      {label ? <span className="max-w-full truncate rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] font-medium text-slate-600 max-sm:whitespace-normal max-sm:border-0 max-sm:px-0 max-sm:text-center max-sm:text-[12px] max-sm:leading-4 max-sm:text-ink-3" title={label}>{label}</span> : null}
     </div>
   );
 }
 
 function MetaTile({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="min-w-0 rounded-xl border border-slate-100 bg-slate-50/60 px-3.5 py-2.5">
-      <dt className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">{label}</dt>
-      <dd className="mt-0.5 min-w-0 truncate text-[13px] font-semibold text-slate-900" title={typeof children === "string" ? children : undefined}>{children || dash}</dd>
+    <div className="min-w-0 rounded-xl border border-slate-100 bg-slate-50/60 px-3.5 py-2.5 max-sm:rounded-none max-sm:border-0 max-sm:[&:not(:last-child)]:border-b max-sm:bg-transparent max-sm:px-0 max-sm:flex max-sm:min-h-11 max-sm:items-center max-sm:justify-between max-sm:gap-4 max-sm:py-2">
+      <dt className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 max-sm:text-[13px] max-sm:font-normal max-sm:normal-case max-sm:tracking-normal max-sm:text-ink-3 max-sm:shrink-0">{label}</dt>
+      <dd className="mt-0.5 min-w-0 truncate text-[13px] font-semibold text-slate-900 max-sm:mt-0 max-sm:whitespace-normal max-sm:break-words max-sm:text-right max-sm:font-medium" title={typeof children === "string" ? children : undefined}>{children || dash}</dd>
     </div>
   );
 }
 
 function PassengerRow({ t }: { t: FlightTicket }) {
   return (
-    <dl className="mt-4 grid grid-cols-1 gap-2 min-[480px]:grid-cols-3 sm:gap-3">
+    <dl className="mt-4 grid grid-cols-1 gap-2 min-[480px]:grid-cols-3 sm:gap-3 max-sm:-mb-3 max-sm:grid-cols-1 max-sm:gap-0 max-sm:divide-y max-sm:divide-slate-100 max-sm:border-t max-sm:border-slate-100">
       <MetaTile label="Passenger">{t.passenger_name}</MetaTile>
       <MetaTile label="Ticket No.">{t.ticket_number ? <span className="font-mono tracking-wide">{t.ticket_number}</span> : null}</MetaTile>
       <MetaTile label="Baggage">{t.baggage_allowance}</MetaTile>
@@ -574,7 +597,7 @@ function PassengerRow({ t }: { t: FlightTicket }) {
 
 const refBadge = "h-7 rounded-lg border border-slate-200/80 bg-slate-100/90 px-2.5 font-mono font-semibold tracking-wider text-slate-900";
 const pnrChip = (pnr: string | null) => pnr
-  ? <span className="inline-flex items-center gap-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">PNR <CopyableChip value={pnr} label="PNR" className={refBadge} /></span>
+  ? <span className="inline-flex items-center gap-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">PNR <CopyableChip value={pnr} label="PNR" className={cn(refBadge, "max-sm:h-9")} /></span>
   : null;
 
 /**
@@ -593,7 +616,7 @@ export function FlightBoardingPass({ t }: { t: FlightTicket }) {
         </p>
         {pnrChip(t.pnr)}
       </div>
-      <div className="mt-4 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 rounded-2xl border border-slate-200/70 bg-slate-50/70 p-3 sm:gap-4 sm:p-5">
+      <div className="mt-4 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 rounded-2xl border border-slate-200/70 bg-slate-50/70 p-3 sm:gap-4 sm:p-5 max-sm:items-start max-sm:rounded-none max-sm:border-0 max-sm:bg-transparent max-sm:p-0">
         <Endpoint code={t.departure_airport_code} city={t.departure_city} when={t.departure_datetime} terminal={t.terminal} />
         <RouteLine label={t.layover_summary ?? "Direct"} />
         <Endpoint align="right" code={t.arrival_airport_code} city={t.arrival_city} when={t.arrival_datetime} />
@@ -625,7 +648,7 @@ function MultiLegPass({ t, legs }: { t: FlightTicket; legs: FlightSegment[] }) {
         </div>
         {pnrChip(t.pnr)}
       </div>
-      <div role="list" aria-label="Flight legs" className="mt-4 rounded-2xl border border-slate-200/70 bg-slate-50/70 px-5 py-1">
+      <div role="list" aria-label="Flight legs" className="mt-4 rounded-2xl border border-slate-200/70 bg-slate-50/70 px-5 py-1 max-sm:mt-2 max-sm:rounded-none max-sm:border-0 max-sm:bg-transparent max-sm:px-0">
         {legs.map((leg, i) => (
           <Fragment key={i}>
             <div role="listitem" className="py-3">
@@ -634,7 +657,7 @@ function MultiLegPass({ t, legs }: { t: FlightTicket; legs: FlightSegment[] }) {
                 <span className="figure truncate text-[12.5px] font-semibold text-ink-2">{leg.flight_number ?? <span className="font-sans font-normal text-ink-4">Flight no. not set</span>}</span>
                 {leg.airline && leg.airline !== airline ? <span className="truncate text-[11.5px] text-ink-3">· {leg.airline}</span> : null}
               </p>
-              <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 sm:gap-4">
+              <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 sm:gap-4 max-sm:items-start">
                 <Endpoint compact code={leg.departure_airport_code} city={leg.departure_city} when={leg.departure_datetime} terminal={leg.departure_terminal} />
                 <RouteLine label={leg.flight_duration} />
                 <Endpoint compact align="right" code={leg.arrival_airport_code} city={leg.arrival_city} when={leg.arrival_datetime} terminal={leg.arrival_terminal} />
@@ -658,18 +681,18 @@ function MultiLegPass({ t, legs }: { t: FlightTicket; legs: FlightSegment[] }) {
 
 function VisaField({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
   return (
-    <div className={cn("min-w-0", className)}>
-      <dt className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">{label}</dt>
-      <dd className="mt-1 min-w-0 truncate text-[13px] font-semibold text-slate-900" title={typeof children === "string" ? children : undefined}>{children || dash}</dd>
+    <div className={cn("min-w-0 max-sm:flex max-sm:min-h-11 max-sm:items-center max-sm:justify-between max-sm:gap-4 max-sm:py-2", className)}>
+      <dt className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 max-sm:text-[13px] max-sm:font-normal max-sm:normal-case max-sm:tracking-normal max-sm:text-ink-3 max-sm:shrink-0">{label}</dt>
+      <dd className="max-sm:mt-0 max-sm:whitespace-normal max-sm:break-words max-sm:text-right max-sm:font-medium mt-1 min-w-0 truncate text-[13px] font-semibold text-slate-900" title={typeof children === "string" ? children : undefined}>{children || dash}</dd>
     </div>
   );
 }
 
 function ValidityDate({ label, value, emphasis }: { label: string; value: string | null; emphasis?: boolean }) {
   return (
-    <div className="min-w-0">
-      <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">{label}</p>
-      <p className={cn("tabular mt-1 truncate text-[15px] font-semibold", value ? "text-slate-900" : "text-slate-300", emphasis && "text-blue-700")}>{formatPlainDate(value) ?? "—"}</p>
+    <div className="min-w-0 max-sm:flex max-sm:min-h-11 max-sm:items-center max-sm:justify-between max-sm:gap-4 max-sm:py-2">
+      <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 max-sm:text-[13px] max-sm:font-normal max-sm:normal-case max-sm:tracking-normal max-sm:text-ink-3">{label}</p>
+      <p className={cn("tabular mt-1 truncate text-[15px] font-semibold max-sm:mt-0 max-sm:text-[14.5px]", value ? "text-slate-900" : "text-slate-300", emphasis && "text-blue-700")}>{formatPlainDate(value) ?? "—"}</p>
     </div>
   );
 }
@@ -679,9 +702,9 @@ function VisaSummary({ v, today }: { v: VisaRecord; today: string }) {
   const validity = visaValidity(v, today);
   return (
     <div>
-      <div className="flex flex-wrap items-center justify-between gap-4 px-4 sm:px-6 pb-4 pt-5">
+      <div className="flex flex-wrap items-center justify-between gap-4 px-4 sm:px-6 pb-4 pt-5 max-sm:gap-2 max-sm:pb-2 max-sm:pt-4">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-          <p className="min-w-0 truncate text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">{v.destination_country ?? <span className="text-slate-400">Destination not set</span>}</p>
+          <p className="min-w-0 truncate text-xl font-bold tracking-tight text-slate-900 max-sm:text-[17px] sm:text-2xl">{v.destination_country ?? <span className="text-slate-400">Destination not set</span>}</p>
           {v.visa_type ? <span className="rounded-md border border-indigo-200/70 bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-700">{v.visa_type}</span> : null}
           {validity ? <StatusBadge tone={validity.tone} label={validity.label} /> : null}
         </div>
@@ -691,16 +714,16 @@ function VisaSummary({ v, today }: { v: VisaRecord; today: string }) {
           </span>
         ) : null}
       </div>
-      <dl className="mx-4 grid grid-cols-1 gap-3 rounded-2xl border border-slate-200/70 bg-slate-50/70 px-4 py-4 sm:mx-6 sm:grid-cols-[1fr_auto_1fr_auto_1fr] sm:items-center sm:gap-4 sm:px-5">
+      <dl className="mx-4 grid grid-cols-1 gap-3 rounded-2xl border border-slate-200/70 bg-slate-50/70 px-4 py-4 max-sm:gap-0 max-sm:divide-y max-sm:divide-slate-100 max-sm:rounded-none max-sm:border-0 max-sm:bg-transparent max-sm:p-0 sm:mx-6 sm:grid-cols-[1fr_auto_1fr_auto_1fr] sm:items-center sm:gap-4 sm:px-5">
         <ValidityDate label="Issue Date" value={v.issue_date} />
         <ChevronRight aria-hidden className="size-4 text-slate-300 max-sm:hidden" />
         <ValidityDate label="Start Date (Valid From)" value={v.start_date} emphasis />
         <ChevronRight aria-hidden className="size-4 text-slate-300 max-sm:hidden" />
         <ValidityDate label="Expiry Date" value={v.expiry_date} />
       </dl>
-      <dl className="mt-4 grid grid-cols-2 gap-4 border-t border-slate-100 bg-slate-50/40 px-4 sm:px-6 py-4 sm:grid-cols-5">
+      <dl className="mt-4 grid grid-cols-2 gap-4 border-t border-slate-100 bg-slate-50/40 px-4 sm:px-6 py-4 sm:grid-cols-5 max-sm:mx-4 max-sm:mt-0 max-sm:grid-cols-1 max-sm:gap-0 max-sm:divide-y max-sm:divide-slate-100 max-sm:bg-transparent max-sm:px-0 max-sm:pb-1 max-sm:pt-0">
         <VisaField label="Holder">{v.holder_name}</VisaField>
-        <VisaField label="Passport No.">{v.passport_number ? <CopyableChip value={v.passport_number} label="Passport number" className="h-6 rounded-full" /> : null}</VisaField>
+        <VisaField label="Passport No.">{v.passport_number ? <CopyableChip value={v.passport_number} label="Passport number" className="h-6 rounded-full max-sm:h-8 max-sm:border-0 max-sm:bg-transparent max-sm:px-0" /> : null}</VisaField>
         <VisaField label="Entries">{v.entries}</VisaField>
         <VisaField label="Duration of Stay">{v.duration_of_stay}</VisaField>
         <VisaField label="Issuing Authority">{v.issuing_authority}</VisaField>

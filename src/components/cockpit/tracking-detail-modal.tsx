@@ -35,7 +35,7 @@ export function TrackingDetailModal({ shipment, open, onClose, onUpdated, livePr
 }) {
   if (!shipment) return null;
   return (
-    <Modal open={open} onClose={onClose} size="lg" className="rounded-2xl" bodyClassName="bg-canvas/60 px-3 py-3 sm:px-5 sm:py-4"
+    <Modal open={open} onClose={onClose} size="lg" className="rounded-2xl" bodyClassName="bg-canvas/60 px-3 py-3 sm:px-5 sm:py-4 max-sm:bg-white max-sm:px-4"
       title={<span className="flex min-w-0 items-center gap-2"><CourierBadge slug={shipment.courier_slug} name={shipment.courier_name} />
         <span className="text-ink-4">·</span><span className="figure truncate text-[14px] font-semibold tabular-nums">{shipment.tracking_number}</span></span>}
       description={syncDescription(shipment)}>
@@ -84,16 +84,16 @@ function DetailBody({ shipment: s, onUpdated, liveProviders, studentName, dmsFil
   );
 
   return (
-    <div className="space-y-3.5">
+    <div className="space-y-3.5 max-sm:space-y-0 max-sm:divide-y max-sm:divide-slate-100">
       {/* Status strip */}
-      <div className="rounded-xl bg-white p-3.5 ring-1 ring-slate-900/[0.05]">
+      <div className="rounded-xl bg-white p-3.5 ring-1 ring-slate-900/[0.05] max-sm:rounded-none max-sm:px-0 max-sm:pb-4 max-sm:pt-0 max-sm:ring-0">
         <div className="flex flex-wrap items-center gap-2">
           <StatusPill status={s.status_bucket} manual={s.status_source === "manual"} />
           <CopyableChip value={s.tracking_number} label="AWB" className="figure tabular-nums" />
           <span className="text-[12px] text-ink-3">
             {s.tracking_provider === "manual" ? "Manual tracking" : `Live via ${TRACKING_PROVIDER_LABEL[s.tracking_provider]}`}
           </span>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex items-center gap-2 max-sm:mt-1 max-sm:w-full max-sm:[&>*]:h-10 max-sm:[&>*]:flex-1 max-sm:[&>*]:justify-center">
             <TrackLink slug={s.courier_slug} courierName={s.courier_name} trackingNumber={s.tracking_number} variant="button" />
             {refreshButton()}
           </div>
@@ -110,7 +110,7 @@ function DetailBody({ shipment: s, onUpdated, liveProviders, studentName, dmsFil
       </div>
 
       {/* Info grid */}
-      <div className="grid gap-3.5 md:grid-cols-2">
+      <div className="grid gap-3.5 md:grid-cols-2 max-sm:gap-0 max-sm:divide-y max-sm:divide-slate-100">
         <InfoBlock title={`Documents in this parcel (${s.documents.length})`}>
           <ul className="divide-y divide-slate-100">
             {s.documents.map((d) => (
@@ -120,7 +120,7 @@ function DetailBody({ shipment: s, onUpdated, liveProviders, studentName, dmsFil
           </ul>
         </InfoBlock>
         <InfoBlock title="Courier">
-          <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 text-[12.5px]">
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 text-[12.5px] max-sm:gap-y-3 max-sm:text-[13.5px]">
             <Info label="Courier partner">{s.courier_name}</Info>
             <Info label="AWB / Tracking ID"><span className="figure tabular-nums">{s.tracking_number}</span></Info>
             <Info label="Dispatch date">{s.dispatch_date ? <span className="tabular-nums">{formatDateIN(s.dispatch_date)}</span> : null}</Info>
@@ -180,9 +180,9 @@ function DetailBody({ shipment: s, onUpdated, liveProviders, studentName, dmsFil
       </InfoBlock>
 
       {/* Manual update */}
-      <div className="rounded-xl bg-white ring-1 ring-slate-900/[0.05]">
+      <div className="rounded-xl bg-white ring-1 ring-slate-900/[0.05] max-sm:rounded-none max-sm:ring-0">
         <button type="button" onClick={() => setManualOpen((o) => !o)} aria-expanded={manualOpen}
-          className="flex w-full items-center gap-2 px-4 py-3 text-left">
+          className="flex w-full items-center gap-2 px-4 py-3 text-left max-sm:min-h-12 max-sm:px-0">
           <PenLine className="size-4 text-ink-4" />
           <span className="text-[13px] font-semibold text-ink">Log Manual Update</span>
           <span className="truncate text-[12px] text-ink-3">· for local couriers, or when live tracking isn&apos;t available</span>
@@ -196,9 +196,9 @@ function DetailBody({ shipment: s, onUpdated, liveProviders, studentName, dmsFil
 
 function InfoBlock({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
   return (
-    <section className="min-w-0 rounded-xl bg-white p-4 ring-1 ring-slate-900/[0.05]">
+    <section className="min-w-0 rounded-xl bg-white p-4 ring-1 ring-slate-900/[0.05] max-sm:rounded-none max-sm:px-0 max-sm:ring-0">
       <header className="mb-3 flex items-center gap-2">
-        <h3 className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-ink-3">{title}</h3>
+        <h3 className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-ink-3 max-sm:text-[14px] max-sm:normal-case max-sm:tracking-normal max-sm:text-ink max-sm:text-[14.5px]">{title}</h3>
         {aside ? <span className="ml-auto">{aside}</span> : null}
       </header>
       {children}
@@ -218,7 +218,7 @@ const CourierHint = () => <span className="ml-1 text-[11px] text-ink-4">(per cou
 function Info({ label, wide, children }: { label: string; wide?: boolean; children: ReactNode }) {
   return (
     <div className={cn("min-w-0", wide && "col-span-2")}>
-      <dt className="text-[11px] font-medium text-ink-4">{label}</dt>
+      <dt className="text-[11px] font-medium text-ink-4 max-sm:text-[12.5px] max-sm:font-normal max-sm:text-ink-3">{label}</dt>
       <dd className="mt-0.5 break-words text-ink [overflow-wrap:anywhere]">{children ?? <span className="text-ink-4">—</span>}</dd>
     </div>
   );
@@ -255,11 +255,11 @@ function DocumentRow({ doc, files, studentName }: { doc: CourierShipmentWithDeta
               <span className="min-w-0 flex-1 truncate text-ink-3" title={f.file_name}>
                 {f.file_kind === "apostille" ? <span className="mr-1 font-medium text-violet-600">Apostille</span> : null}{f.file_name}
               </span>
-              <button type="button" onClick={() => void preview(f)} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium text-accent hover:bg-accent-tint">
+              <button type="button" onClick={() => void preview(f)} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 max-sm:h-9 font-medium text-accent hover:bg-accent-tint">
                 <Eye className="size-3" />Preview
               </button>
               <button type="button" onClick={() => download(f, sorted.filter((x) => x.file_kind === f.file_kind).indexOf(f) + 1 || i + 1)}
-                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium text-ink-2 hover:bg-subtle">
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 max-sm:h-9 font-medium text-ink-2 hover:bg-subtle">
                 <Download className="size-3" />Download
               </button>
             </div>
@@ -296,7 +296,7 @@ function ManualUpdateForm({ shipment, onSaved }: { shipment: CourierShipmentWith
   };
 
   return (
-    <form onSubmit={submit} className="grid gap-3 border-t border-slate-100 px-4 py-3.5 sm:grid-cols-2">
+    <form onSubmit={submit} className="grid gap-3 border-t border-slate-100 px-4 py-3.5 sm:grid-cols-2 max-sm:border-t-0 max-sm:px-0 max-sm:pt-1">
       <Field label="Status" htmlFor={`${id}-status`} required>
         <Select id={`${id}-status`} value={status} onChange={(e) => setStatus(e.target.value as ManualStatusBucket)}>
           {MANUAL_STATUS_BUCKETS.map((b) => <option key={b} value={b}>{STATUS_META[b].label}</option>)}

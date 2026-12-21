@@ -106,7 +106,7 @@ export function ActivityTab() {
   return (
     <BentoCard className="overflow-hidden">
       <header className="flex items-center gap-3 px-4 pb-2 pt-4 sm:px-5 sm:pt-5">
-        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-emerald-100 text-emerald-600 [&_svg]:size-5"><History /></span>
+        <span className="max-sm:hidden grid size-10 shrink-0 place-items-center rounded-xl bg-emerald-100 text-emerald-600 [&_svg]:size-5"><History /></span>
         <div className="min-w-0 flex-1">
           <h2 className="text-[15px] font-semibold text-ink">Activity</h2>
           <p className="text-[12.5px] text-ink-3">Newest first · times in IST</p>
@@ -116,7 +116,7 @@ export function ActivityTab() {
       <div className="pb-3">
         {days.map(({ day, rows }) => (
           <section key={day} aria-label={day}>
-            <h3 className="px-4 pb-1 pt-4 text-[11px] sm:px-5 font-semibold uppercase tracking-[0.06em] text-ink-4">
+            <h3 className="px-4 pb-1 pt-4 text-[11px] sm:px-5 font-semibold uppercase tracking-[0.06em] text-ink-4 max-sm:text-[13px] max-sm:normal-case max-sm:tracking-normal max-sm:text-ink-3">
               {day === today ? "Today" : <span className="tabular">{day}</span>}
             </h3>
             <ol>
@@ -124,17 +124,18 @@ export function ActivityTab() {
                 const actor = staffName(a.actor_id) ?? "System";
                 const tone = AVATAR_TONE[a.actor_role ?? (a.actor_id ? "processing_executive" : "system")];
                 return (
-                  <li key={a.id} className="flex items-start gap-3 px-4 py-2.5 sm:px-5 transition-colors duration-150 hover:bg-slate-50/60">
+                  <li key={a.id} className="flex items-start gap-3 px-4 py-2.5 max-sm:py-3 sm:px-5 transition-colors duration-150 hover:bg-slate-50/60">
                     <span aria-hidden className={cn("grid size-8 shrink-0 place-items-center rounded-full text-[11px] font-semibold", tone)}>{initials(actor)}</span>
                     <div className="min-w-0 flex-1">
-                      <p className="break-words text-[13px] leading-5 text-ink">{describe(a)}</p>
-                      <p className="mt-0.5 text-[12px] text-ink-3">
+                      <p className="break-words text-[13px] leading-5 text-ink max-sm:text-[14px] max-sm:[overflow-wrap:anywhere]">{describe(a)}</p>
+                      <p className="mt-0.5 text-[12px] text-ink-3 max-sm:text-[12.5px]">
+                        <span className="tabular sm:hidden">{formatTime(a.created_at)} · </span>
                         <span className="font-medium text-ink-2">{actor}</span>
                         {a.actor_role ? <> · {ROLE_LABELS[a.actor_role]}</> : null}
                       </p>
                     </div>
                     <time dateTime={a.created_at} title={`${formatDateTime(a.created_at)} IST · ${relativeTime(a.created_at, data.generatedAt)}`}
-                      className="tabular shrink-0 pt-0.5 text-[12px] text-ink-4">{formatTime(a.created_at)}</time>
+                      className="tabular shrink-0 pt-0.5 text-[12px] text-ink-4 max-sm:hidden">{formatTime(a.created_at)}</time>
                   </li>
                 );
               })}
@@ -150,12 +151,12 @@ export function ActivityTab() {
 function ConfigRow({ icon, title, description, aside, children }: { icon: ReactNode; title: string; description: string; aside?: ReactNode; children: ReactNode }) {
   return (
     <div className="@container">
-      <div className="grid gap-4 px-4 py-4 sm:px-5 sm:py-5 @[40rem]:grid-cols-[15rem_minmax(0,1fr)] @[40rem]:gap-8">
+      <div className="grid gap-4 px-4 py-4 max-sm:gap-3 sm:px-5 sm:py-5 @[40rem]:grid-cols-[15rem_minmax(0,1fr)] @[40rem]:gap-8">
         <div className="flex min-w-0 items-start gap-3">
-          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-slate-100 text-slate-500 [&_svg]:size-4">{icon}</span>
+          <span className="max-sm:hidden grid size-8 shrink-0 place-items-center rounded-lg bg-slate-100 text-slate-500 [&_svg]:size-4">{icon}</span>
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2"><h3 className="text-[13.5px] font-semibold text-ink">{title}</h3>{aside}</div>
-            <p className="mt-0.5 text-[12px] leading-[18px] text-ink-3">{description}</p>
+            <div className="flex flex-wrap items-center gap-2"><h3 className="text-[13.5px] font-semibold text-ink max-sm:text-[14.5px]">{title}</h3>{aside}</div>
+            <p className="mt-0.5 text-[12px] leading-[18px] text-ink-3 max-sm:text-[12.5px]">{description}</p>
           </div>
         </div>
         <div className="min-w-0">{children}</div>
@@ -192,7 +193,7 @@ export function SettingsTab() {
     <div className="space-y-5">
       <BentoCard className="overflow-hidden">
         <header className="flex items-center gap-3 px-4 pb-1 pt-4 sm:px-5 sm:pt-5">
-          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-600 [&_svg]:size-5"><Settings2 /></span>
+          <span className="max-sm:hidden grid size-10 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-600 [&_svg]:size-5"><Settings2 /></span>
           <div className="min-w-0">
             <h2 className="text-[15px] font-semibold text-ink">Student Configuration</h2>
             <p className="text-[12.5px] text-ink-3">Status, ownership, partner link and notes · every change is logged to Activity</p>
@@ -220,7 +221,7 @@ export function SettingsTab() {
           </ConfigRow>
 
           <ConfigRow icon={<UserCog />} title="Case ownership" description="The executive accountable for this student.">
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50/70 px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50/70 px-3.5 py-2.5 max-sm:bg-transparent max-sm:p-0">
               <span className="min-w-0 truncate text-[13.5px] font-medium text-ink">{staffName(s.assigned_executive_id) ?? <span className="font-normal text-ink-4">Unassigned</span>}</span>
               <Button variant="secondary" size="sm" onClick={actions.openReassign}>Reassign</Button>
             </div>
@@ -228,10 +229,10 @@ export function SettingsTab() {
 
           <ConfigRow icon={<Link2 />} title="External partner link" description="Partner CRM student ID used for future sync.">
             <div className="flex flex-wrap items-end gap-2">
-              <Field label="Partner STU ID" htmlFor="partner-id" className="w-64 max-w-full">
+              <Field label="Partner STU ID" htmlFor="partner-id" className="w-64 max-w-full max-sm:w-auto max-sm:flex-1">
                 <Input id="partner-id" value={partner} onChange={(e) => setPartner(e.target.value)} placeholder="STU-10293" className="figure" />
               </Field>
-              <Button variant="secondary" size="sm" className="mb-0.5" disabled={pending || partner.trim() === (s.external_partner_id ?? "")} onClick={() => save({ externalPartnerId: partner.trim() || null }, partner.trim() ? "Partner ID linked" : "Partner ID removed")}>
+              <Button variant="secondary" size="sm" className="mb-0.5 max-sm:mb-0 max-sm:h-11" disabled={pending || partner.trim() === (s.external_partner_id ?? "")} onClick={() => save({ externalPartnerId: partner.trim() || null }, partner.trim() ? "Partner ID linked" : "Partner ID removed")}>
                 <Link2 /> Save link
               </Button>
             </div>
@@ -252,7 +253,7 @@ export function SettingsTab() {
 
       {s.status !== "refunded" ? (
         <section className="flex flex-wrap items-center gap-4 rounded-2xl bg-[#FFF5F6] p-4 sm:p-5 shadow-[0_4px_24px_rgba(15,23,42,0.05)] ring-1 ring-rose-100">
-          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-rose-100 text-rose-600 [&_svg]:size-5"><Undo2 /></span>
+          <span className="max-sm:hidden grid size-10 shrink-0 place-items-center rounded-xl bg-rose-100 text-rose-600 [&_svg]:size-5"><Undo2 /></span>
           <div className="min-w-0 flex-1">
             <h2 className="text-[14px] font-semibold text-rose-800">Mark as Refunded</h2>
             <p className="text-[12.5px] text-rose-700/80">Removes the student from regular queues. Restorable later with a reason.</p>
@@ -265,8 +266,8 @@ export function SettingsTab() {
           <header className="border-b border-rose-100 bg-rose-50/60 px-5 py-2.5">
             <h2 id="danger-zone" className="text-[11.5px] font-semibold uppercase tracking-[0.08em] text-rose-700">Danger Zone</h2>
           </header>
-          <div className="flex flex-wrap items-center gap-4 p-5">
-            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-rose-100 text-rose-600 [&_svg]:size-5"><Trash2 /></span>
+          <div className="flex flex-wrap items-center gap-4 p-5 max-sm:gap-3 max-sm:p-4">
+            <span className="max-sm:hidden grid size-10 shrink-0 place-items-center rounded-xl bg-rose-100 text-rose-600 [&_svg]:size-5"><Trash2 /></span>
             <div className="min-w-0 flex-1 basis-64">
               <h3 className="text-[14px] font-semibold text-ink">Delete Student</h3>
               <p className="text-[12.5px] text-ink-3">Permanently erases the profile, documents, uploaded files, payments and activity history. This cannot be undone.</p>

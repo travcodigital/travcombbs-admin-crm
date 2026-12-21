@@ -49,7 +49,9 @@ export function MinistryDecreeReminderModal({ tab }: { tab: CockpitTab }) {
   };
 
   if (!mounted || !reminder) return null;
-  return createPortal(
+  // Phones: the minimised chip sits under the top bar, so keep a line free for it instead of covering the student name.
+  const spacer = open ? null : <div aria-hidden className="h-12 sm:hidden" />;
+  return <>{spacer}{createPortal(
     open
       ? <ReminderDialog title={reminder.title} message={reminder.message} triggeredAt={reminder.triggered_at} studentName={data.overview.full_name}
           pending={pending} onDone={markDone} onMinimize={() => setMinimizedOn(`${reminder.id}:${tab}`)} />
@@ -65,7 +67,7 @@ export function MinistryDecreeReminderModal({ tab }: { tab: CockpitTab }) {
         </button>
       ),
     document.body,
-  );
+  )}</>;
 }
 
 function ReminderDialog({ title, message, triggeredAt, studentName, pending, onDone, onMinimize }: {
@@ -103,21 +105,21 @@ function ReminderDialog({ title, message, triggeredAt, studentName, pending, onD
   }, []);
 
   return (
-    <div className="fixed inset-0 z-[70] grid place-items-center p-3 sm:p-4">
+    <div className="fixed inset-0 z-[70] grid place-items-center p-3 sm:p-4 max-sm:place-items-end max-sm:p-0">
       {/* The backdrop deliberately has no click handler: the reminder ends only with Mark as Done. */}
       <div aria-hidden className="absolute inset-0 bg-slate-950/35 backdrop-blur-[3px] animate-fade-in" />
       <div ref={ref} role="alertdialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={bodyId}
-        className="relative flex max-h-[90dvh] w-full max-w-[440px] flex-col overflow-hidden rounded-2xl bg-white shadow-overlay ring-1 ring-slate-900/[0.06] animate-pop-in">
+        className="relative flex max-h-[90dvh] w-full max-w-[440px] flex-col overflow-hidden rounded-2xl bg-white shadow-overlay ring-1 ring-slate-900/[0.06] animate-pop-in max-sm:max-w-none max-sm:rounded-b-none">
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-5 pb-4 sm:px-6 sm:pt-6 sm:pb-5">
           <span className="grid size-10 place-items-center rounded-xl bg-emerald-50 text-emerald-600 ring-1 ring-emerald-100"><FileCheck2 className="size-5" /></span>
-          <p className="mt-4 text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-4">Reminder · {studentName}</p>
+          <p className="mt-4 text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-4 max-sm:text-[13px] max-sm:font-normal max-sm:normal-case max-sm:tracking-normal max-sm:text-ink-3">Reminder · {studentName}</p>
           <h2 id={titleId} className="mt-1 text-[17px] font-bold tracking-[-0.01em] text-ink">{title}</h2>
-          <p id={bodyId} className="mt-2 break-words text-[13.5px] leading-[1.55] text-ink-2">{message}</p>
-          <p className="mt-3 text-[12px] text-ink-4">Received <span className="figure">{istStamp(triggeredAt)}</span></p>
+          <p id={bodyId} className="mt-2 break-words text-[13.5px] leading-[1.55] text-ink-2 max-sm:text-[15px]">{message}</p>
+          <p className="mt-3 text-[12px] text-ink-4 max-sm:text-[12.5px] max-sm:text-ink-3">Received <span className="figure">{istStamp(triggeredAt)}</span></p>
         </div>
-        <footer className="flex shrink-0 flex-col-reverse gap-2 border-t border-slate-100 bg-slate-50/60 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] min-[400px]:flex-row min-[400px]:flex-wrap min-[400px]:items-center min-[400px]:justify-end sm:px-6 sm:pb-3">
-          <Button type="button" variant="ghost" size="sm" onClick={onMinimize} disabled={pending} className="max-[399px]:h-10 max-[399px]:whitespace-normal">Remind me later on this screen</Button>
-          <Button ref={doneRef} type="button" size="sm" onClick={onDone} disabled={pending} className="max-[399px]:h-10">{pending ? "Saving…" : "Mark as Done"}</Button>
+        <footer className="flex shrink-0 flex-col-reverse gap-2 border-t border-slate-100 bg-slate-50/60 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] max-sm:gap-1 max-sm:bg-white sm:flex-row sm:flex-wrap sm:items-center sm:justify-end sm:px-6 sm:pb-3">
+          <Button type="button" variant="ghost" size="sm" onClick={onMinimize} disabled={pending} className="max-sm:h-11 max-sm:whitespace-normal">Remind me later on this screen</Button>
+          <Button ref={doneRef} type="button" size="sm" onClick={onDone} disabled={pending} className="max-sm:h-11">{pending ? "Saving…" : "Mark as Done"}</Button>
         </footer>
       </div>
     </div>

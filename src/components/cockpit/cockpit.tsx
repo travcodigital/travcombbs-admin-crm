@@ -163,6 +163,8 @@ export function StudentCockpit({ data, viewer, initialTab }: { data: CockpitData
   return (
     <CockpitContext value={ctx}>
       <UploadProvider serverFiles={data.dmsFiles}>
+      {/* First in the page: on phones its minimised chip reserves a line above the header. */}
+      <MinistryDecreeReminderModal tab={tab} />
       {data.refund && <RefundBanner refund={data.refund} />}
       <div className={cn("flex flex-col", tab === "overview" ? "gap-3.5 lg:-mb-3 lg:h-[calc(100dvh-24px)] lg:overflow-hidden" : "gap-3")}>
         <StudentHeader tab={tab} counts={counts} />
@@ -194,7 +196,6 @@ export function StudentCockpit({ data, viewer, initialTab }: { data: CockpitData
       <StatusModal open={dialog === "status"} onClose={close} />
       <DeleteStudentModal open={dialog === "delete"} onClose={close} />
       {/* 048: persistent reminders (Ministry Decree → Bank Statement) on every tab until marked Done. */}
-      <MinistryDecreeReminderModal tab={tab} />
       <ParentOcrPendingWatch />
       </UploadProvider>
     </CockpitContext>

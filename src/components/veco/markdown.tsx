@@ -36,7 +36,7 @@ export function VecoMarkdown({ text }: { text: string }) {
       i += 2;
       while (i < lines.length && lines[i].trim().startsWith("|")) rows.push(cells(lines[i++]));
       blocks.push(
-        <div key={blocks.length} className="-mx-0.5 overflow-x-auto rounded-lg border border-slate-200">
+        <div key={blocks.length} className="relative -mx-0.5 overflow-x-auto rounded-lg border border-slate-200">
           <table className="w-full border-collapse text-left text-[12.5px]">
             <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
               <tr>{head.map((h, k) => <th key={k} className="whitespace-nowrap px-2.5 py-1.5">{inline(h)}</th>)}</tr>

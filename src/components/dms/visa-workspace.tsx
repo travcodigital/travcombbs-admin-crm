@@ -40,9 +40,9 @@ export function VisaStagePanel({ stage, eyebrow, emptyIcon }: { stage: Admission
     <section className={cn(bento, "overflow-hidden")}>
       <header className="px-4 pb-4 pt-4 sm:px-5 sm:pt-5">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-          <span className="figure grid size-11 shrink-0 place-items-center rounded-xl bg-violet-50 text-[14px] font-semibold text-violet-600">{stageLabel(stage.stage_number)}</span>
+          <span className="figure grid size-11 max-sm:hidden shrink-0 place-items-center rounded-xl bg-violet-50 text-[14px] font-semibold text-violet-600">{stageLabel(stage.stage_number)}</span>
           <div className="min-w-0 flex-1">
-            <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-ink-4">{eyebrow} · Stage {stageLabel(stage.stage_number)}</p>
+            <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-ink-4 max-sm:text-[13px] max-sm:font-normal max-sm:normal-case max-sm:tracking-normal max-sm:text-ink-3 max-sm:text-[12.5px]">{eyebrow} · Stage {stageLabel(stage.stage_number)}</p>
             <h3 className="break-words text-[16px] font-bold leading-6 sm:truncate sm:text-[17px] tracking-[-0.01em] text-ink">{stage.full_name}</h3>
           </div>
           <StatusBadge size="sm" tone={stageTone(stage)} label={stageStatusLabel(stage)} className="rounded-full border-0" />
@@ -93,15 +93,15 @@ export function VisaProcessing() {
 
   return (
     <section aria-label="Visa Processing" className="space-y-4">
-      <header className="flex flex-wrap items-center justify-between gap-2 px-1">
+      <header className="flex flex-wrap items-center justify-between gap-2 px-1 max-sm:px-0">
         <div>
           <h2 className="text-[15px] font-semibold text-ink">Visa Processing</h2>
           <p className="text-[12.5px] text-ink-3">Visa application &amp; approval · synced with Stages, Documents and Overview</p>
         </div>
-        <VisaAccessBadge />
+        <span className="inline-flex max-sm:hidden"><VisaAccessBadge /></span>
       </header>
 
-      {visa.length > 1 ? <nav aria-label="Visa stages" className={cn(bento, "grid grid-cols-1 gap-1 p-2 sm:grid-cols-2")}>
+      {visa.length > 1 ? <nav aria-label="Visa stages" className={cn(bento, "grid grid-cols-1 gap-1 p-2 sm:grid-cols-2 max-sm:p-1.5")}>
         {visa.map((s) => {
           const active = s.stage_number === selected;
           const done = s.status === "completed";

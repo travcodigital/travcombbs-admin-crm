@@ -47,10 +47,10 @@ import { PAYMENT_TABLES } from "@/lib/realtime-sync";
  */
 
 // ---------------------------------------------------------------- shared look
-const recordBtn = "inline-flex h-7 shrink-0 items-center justify-center rounded-full bg-blue-600 px-3 text-[12px] font-medium whitespace-nowrap text-white transition-colors duration-150 hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50";
-const verifyBtn = "inline-flex h-7 shrink-0 items-center justify-center rounded-full bg-amber-500 px-3 text-[12px] font-medium whitespace-nowrap text-white transition-colors duration-150 hover:bg-amber-600";
-const miniBtn = "inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 text-[12px] font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-60 [&_svg]:size-3.5";
-const cardShell = "flex min-w-0 flex-col gap-3 rounded-2xl bg-white p-3.5 sm:p-4 shadow-[0_4px_20px_rgba(15,23,42,0.04)] ring-1 ring-slate-900/[0.05] transition-shadow duration-300";
+const recordBtn = "inline-flex h-7 max-sm:h-9 max-sm:rounded-lg max-sm:text-[13px] shrink-0 items-center justify-center rounded-full bg-blue-600 px-3 text-[12px] font-medium whitespace-nowrap text-white transition-colors duration-150 hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50";
+const verifyBtn = "inline-flex h-7 max-sm:h-9 max-sm:rounded-lg max-sm:text-[13px] shrink-0 items-center justify-center rounded-full bg-amber-500 px-3 text-[12px] font-medium whitespace-nowrap text-white transition-colors duration-150 hover:bg-amber-600";
+const miniBtn = "inline-flex h-7 max-sm:h-9 max-sm:text-[13px] shrink-0 items-center gap-1 rounded-full px-2.5 text-[12px] font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-60 [&_svg]:size-3.5";
+const cardShell = "flex min-w-0 flex-col gap-3 rounded-2xl bg-white p-3.5 sm:p-4 shadow-[0_4px_20px_rgba(15,23,42,0.04)] ring-1 ring-slate-900/[0.05] transition-shadow duration-300 max-sm:gap-2.5 max-sm:p-4 max-sm:pb-1.5 max-sm:shadow-card max-sm:ring-transparent";
 const cents = (n: number) => Math.round(n * 100);
 
 function Pill({ tone, label }: { tone: BadgeTone; label: string }) {
@@ -93,9 +93,9 @@ const statusPill = (s: CategorySummary) => <StatusPill status={categoryStatus(s)
 // ---------------------------------------------------------------- shared card parts
 function Metric({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
   return (
-    <div className="min-w-0 max-[399px]:flex max-[399px]:items-baseline max-[399px]:justify-between max-[399px]:gap-3">
-      <dt className="shrink-0 text-[10.5px] font-semibold uppercase tracking-[0.05em] text-ink-4" title={hint}>{label}</dt>
-      <dd className="tabular-nums mt-0.5 min-w-0 text-[14px] font-semibold text-ink max-[399px]:text-right sm:text-[15px]">{children}</dd>
+    <div className="min-w-0">
+      <dt className="shrink-0 text-[10.5px] font-semibold uppercase tracking-[0.05em] text-ink-4 max-sm:text-[12.5px] max-sm:font-normal max-sm:normal-case max-sm:tracking-normal max-sm:text-ink-3" title={hint}>{label}</dt>
+      <dd className="tabular-nums mt-0.5 min-w-0 text-[14px] font-semibold text-ink sm:text-[15px]">{children}</dd>
     </div>
   );
 }
@@ -114,12 +114,12 @@ function methodNote(category: PaymentCategory, a: CockpitCtx["data"]["admission"
   return [channelSummary(categoryChannels(category)), category.coverage].filter(Boolean).join(" · ");
 }
 
-const cardFooter = "mt-auto flex min-h-8 min-w-0 items-center justify-between gap-3 border-t border-slate-100 pt-2.5 text-[12px]";
+const cardFooter = "mt-auto flex min-h-8 min-w-0 items-center justify-between gap-3 border-t border-slate-100 pt-2.5 text-[12px] max-sm:pt-1 max-sm:text-[12.5px]";
 
 function CardAction({ s, onRecord, onVerify }: { s: CategorySummary; onRecord: () => void; onVerify: (paymentId: string) => void }) {
   const { data } = useCockpit();
   if (s.remaining <= 0) return null;
-  if (s.loggable > 0) return data.student.status === "active" ? <button type="button" className={recordBtn} onClick={onRecord}>Record Payment</button> : null;
+  if (s.loggable > 0) return data.student.status === "active" ? <button type="button" className={recordBtn} onClick={onRecord}><span>Record<span className="max-[379px]:sr-only"> Payment</span></span></button> : null;
   const unverified = s.records.find((p) => p.status === "logged");
   if (!unverified) return null;
   return <button type="button" onClick={() => onVerify(unverified.id)} title={`Review ${unverified.payment_ref}`} className={verifyBtn}>Verify pending</button>;
@@ -154,13 +154,13 @@ function FeeCard({ category, onHistory }: { category: PaymentCategory; onHistory
     <article id={`fee-${category.fee_code}`} className={cn(cardShell, highlight === category.fee_code && "ring-2 ring-amber-300")}>
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <h2 className="text-[14px] sm:whitespace-nowrap font-semibold text-ink">{category.display_name}</h2>
+          <h2 className="text-[14px] sm:whitespace-nowrap font-semibold text-ink max-sm:text-[15px]">{category.display_name}</h2>
           {statusPill(s)}
         </div>
         <CardAction s={s} onRecord={() => actions.logCategoryPayment(category.key)} onVerify={(id) => onHistory(category.key, id)} />
       </header>
 
-      <dl className="grid grid-cols-1 gap-1.5 py-1 min-[400px]:grid-cols-3 min-[400px]:gap-3">
+      <dl className="grid grid-cols-[auto_auto_auto] justify-between gap-3 py-1 sm:grid-cols-3 sm:justify-normal">
         <Metric label="Applicable" hint={s.isRevised ? `Revised · default ${formatCurrency(s.defaultAmount, currency)}` : undefined}>
           <CurrencyDisplay amount={s.expected} currency={currency} className="whitespace-nowrap" />
         </Metric>
@@ -188,11 +188,11 @@ function ComponentLine({ s, onPay }: { s: CategorySummary; onPay: (() => void) |
     : status === "paid" ? `${formatCurrency(s.confirmed, s.currency)} received` : `Nothing received yet${s.optional ? " · optional" : ""}`;
   return (
     <li id={`fee-${s.category.fee_code}`}
-      className={cn("flex min-w-0 items-center justify-between gap-3 rounded-md py-1 ring-1 ring-transparent transition-shadow duration-300", highlight === s.category.fee_code && "ring-2 ring-amber-300")}>
+      className={cn("flex min-w-0 items-center justify-between gap-3 rounded-md py-1 ring-1 ring-transparent transition-shadow duration-300 max-sm:min-h-11 max-sm:rounded-none", highlight === s.category.fee_code && "ring-2 ring-amber-300")}>
       <div className="flex min-w-0 items-center gap-2">
         {onPay ? (
-          <button type="button" onClick={onPay} title={`Record ${label}`} className="whitespace-nowrap text-left text-[13px] font-medium text-ink hover:text-blue-700">{label}</button>
-        ) : <span className="whitespace-nowrap text-[13px] font-medium text-ink">{label}</span>}
+          <button type="button" onClick={onPay} title={`Record ${label}`} className="whitespace-nowrap text-left text-[13px] font-medium text-ink max-sm:min-h-10 max-sm:whitespace-normal max-sm:text-[14px] hover:text-blue-700">{label}</button>
+        ) : <span className="whitespace-nowrap text-[13px] font-medium text-ink max-sm:whitespace-normal max-sm:text-[14px]">{label}</span>}
         <Tooltip content={detail}><span tabIndex={0} className="shrink-0 outline-none">
           {s.unset ? <span className="inline-flex h-5 shrink-0 items-center rounded-md bg-slate-50 px-1.5 text-[11px] font-semibold leading-none text-ink-3 ring-1 ring-slate-500/15">Optional</span> : <StatusPill status={status} />}
         </span></Tooltip>
@@ -219,15 +219,15 @@ function GroupCard({ group, onHistory }: { group: PaymentGroupKey; onHistory: (t
     <article className={cardShell}>
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <h2 className="text-[14px] sm:whitespace-nowrap font-semibold text-ink">{meta.label}</h2>
+          <h2 className="text-[14px] sm:whitespace-nowrap font-semibold text-ink max-sm:text-[15px]">{meta.label}</h2>
           <StatusPill status={status} />
         </div>
-        {canRecord ? <button type="button" className={recordBtn} onClick={() => actions.logGroupPayment(group)}>Record Payment</button>
+        {canRecord ? <button type="button" className={recordBtn} onClick={() => actions.logGroupPayment(group)}><span>Record<span className="max-[379px]:sr-only"> Payment</span></span></button>
           : unverified ? <button type="button" onClick={() => onHistory({ ...target, focusId: unverified.id })} title={`Review ${unverified.payment_ref}`} className={verifyBtn}>Verify pending</button>
             : null}
       </header>
 
-      <ul className="space-y-0.5">
+      <ul className="space-y-0.5 max-sm:space-y-0 max-sm:divide-y max-sm:divide-slate-100">
         {parts.map((p) => (
           <ComponentLine key={p.category.key} s={p} onPay={active && (p.loggable > 0 || p.unset) ? () => actions.logGroupPayment(group, [p.category.key]) : null} />
         ))}
@@ -271,7 +271,7 @@ function FileSlot({ payment, role, onPreview }: { payment: PaymentRecord; role: 
       { fileName: linked.name === "receipt" ? null : linked.name, storagePath: linked.path, mimeType: linked.mime });
     const preview = async () => { const url = await openStoredFile(linked.bucket, linked.path, false); if (url) onPreview(`${label} · ${payment.payment_ref}`, url); };
     return (
-      <div className="flex min-w-0 items-center gap-2 rounded-xl bg-white px-3 py-2 ring-1 ring-slate-900/[0.05]">
+      <div className="flex min-w-0 items-center gap-2 rounded-xl bg-white px-3 py-2 ring-1 ring-slate-900/[0.05] max-sm:rounded-lg max-sm:bg-slate-50 max-sm:py-1.5 max-sm:pr-1 max-sm:ring-0">
         <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-emerald-50 text-emerald-600 [&_svg]:size-3.5"><FileText /></span>
         <div className="min-w-0 flex-1">
           <p className="text-[12.5px] font-medium text-ink">{label}</p>
@@ -337,12 +337,26 @@ function PaymentEntry({ payment, invoice, focused, onEdit }: { payment: PaymentR
   });
 
   return (
-    <li ref={row} className={cn("rounded-xl ring-1 ring-slate-900/[0.05] transition-colors duration-150", open ? "bg-slate-50/80" : "bg-white hover:bg-slate-50/60", focused && payment.status === "logged" && "ring-2 ring-amber-300")}>
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full min-w-0 items-center gap-3 px-3 py-2.5 text-left">
-        <span className={cn("grid size-8 shrink-0 place-items-center rounded-lg [&_svg]:size-4", rejected ? "bg-rose-50 text-rose-600" : verified ? "bg-emerald-50 text-emerald-600" : "bg-amber-50 text-amber-600")}>
+    <li ref={row} className={cn("rounded-xl ring-1 ring-slate-900/[0.05] transition-colors duration-150 max-sm:rounded-none max-sm:bg-transparent max-sm:ring-0", open ? "bg-slate-50/80" : "bg-white hover:bg-slate-50/60", focused && payment.status === "logged" && "ring-2 ring-amber-300")}>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full min-w-0 items-center gap-3 px-3 py-2.5 text-left max-sm:gap-2 max-sm:px-0 max-sm:py-3">
+        {/* Phones: amount and status first, then one muted line of facts. */}
+        <span className="min-w-0 flex-1 sm:hidden">
+          <span className="flex min-w-0 items-center justify-between gap-2">
+            <span className={cn("figure min-w-0 text-[15px] font-semibold text-ink", rejected && "line-through")}>
+              {payment.amount_usd !== null ? <CurrencyDisplay amount={payment.amount_usd} currency="USD" />
+                : <CurrencyDisplay amount={payment.amount_inr ?? payment.ledger_amount} currency={payment.amount_inr !== null ? "INR" : (payment.ledger_currency as CurrencyCode)} />}
+              {payment.amount_usd !== null && payment.amount_inr !== null ? <span className="font-medium text-ink-3"> · <CurrencyDisplay amount={payment.amount_inr} currency="INR" /></span> : null}
+            </span>
+            <Pill tone={verified ? "emerald" : rejected ? "rose" : "amber"} label={verified ? "Verified" : rejected ? "Rejected" : "Unverified"} />
+          </span>
+          <span className="mt-1 block text-[12.5px] leading-[18px] text-ink-3"><span className="tabular">{paidAt}</span> IST · {how}</span>
+          <span className="block text-[12.5px] leading-[18px] text-ink-3"><span className="figure">{payment.payment_ref}</span>{attached ? ` · ${attached} ${attached === 1 ? "file" : "files"}` : ""}</span>
+          {siblings.length ? <span className="block text-[12.5px] leading-[18px] text-ink-3">Combined with {siblings.map((p) => { const c = categoryByKey(data, p.category); return c ? categoryLabel(c) : p.payment_ref; }).join(", ")}</span> : null}
+        </span>
+        <span className={cn("max-sm:hidden grid size-8 shrink-0 place-items-center rounded-lg [&_svg]:size-4", rejected ? "bg-rose-50 text-rose-600" : verified ? "bg-emerald-50 text-emerald-600" : "bg-amber-50 text-amber-600")}>
           {verified ? <CircleCheckBig /> : rejected ? <CircleAlert /> : <Wallet />}
         </span>
-        <span className="min-w-0 flex-1">
+        <span className="min-w-0 flex-1 max-sm:hidden">
           <span className="flex flex-wrap items-baseline gap-x-2 text-[13px] font-semibold text-ink">
             <span className="figure text-[12px] font-medium text-ink-3">{payment.payment_ref}</span>
             {payment.amount_usd !== null
@@ -359,13 +373,13 @@ function PaymentEntry({ payment, invoice, focused, onEdit }: { payment: PaymentR
             </span>
           ) : null}
         </span>
-        <span className="inline-flex shrink-0 items-center gap-1 text-[11.5px] text-ink-3"><Paperclip className="size-3" /><span className="tabular">{attached}</span></span>
-        <Pill tone={verified ? "emerald" : rejected ? "rose" : "amber"} label={verified ? "Verified" : rejected ? "Rejected" : "Unverified"} />
+        <span className="inline-flex shrink-0 items-center gap-1 text-[11.5px] text-ink-3 max-sm:hidden"><Paperclip className="size-3" /><span className="tabular">{attached}</span></span>
+        <span className="inline-flex shrink-0 max-sm:hidden"><Pill tone={verified ? "emerald" : rejected ? "rose" : "amber"} label={verified ? "Verified" : rejected ? "Rejected" : "Unverified"} /></span>
         <ChevronDown className={cn("size-4 shrink-0 text-ink-4 transition-transform duration-150", open && "rotate-180")} />
       </button>
       {open ? (
-        <div className="space-y-3 px-3 pb-3 sm:pl-[56px]">
-          <p className="text-[12px] leading-5 text-ink-3">
+        <div className="space-y-3 px-3 pb-3 sm:pl-[56px] max-sm:space-y-2 max-sm:px-0">
+          <p className="text-[12px] leading-5 text-ink-3 max-sm:text-[12.5px]">
             {payment.amount_usd !== null && payment.exchange_rate !== null ? <>Recorded rate <span className="figure text-ink-2">₹{payment.exchange_rate}</span> · </> : null}
             {payment.transaction_reference ? <>Ref <span className="figure text-ink-2">{payment.transaction_reference}</span> · </> : null}
             Recorded by {staffName(payment.logged_by) ?? "—"} · <span className="tabular">{formatDateTime(payment.logged_at)}</span> IST
@@ -376,7 +390,7 @@ function PaymentEntry({ payment, invoice, focused, onEdit }: { payment: PaymentR
           <div className="grid grid-cols-1 gap-2 @[30rem]:grid-cols-2">
             {roles.map((role) => <FileSlot key={role} payment={payment} role={role} onPreview={(title, url) => setPreview({ title, url })} />)}
             {invoice ? (
-              <div className="flex min-w-0 items-center gap-2 rounded-xl bg-white px-3 py-2 ring-1 ring-slate-900/[0.05]">
+              <div className="flex min-w-0 items-center gap-2 rounded-xl bg-white px-3 py-2 ring-1 ring-slate-900/[0.05] max-sm:rounded-lg max-sm:bg-slate-50 max-sm:py-1.5 max-sm:pr-1 max-sm:ring-0">
                 <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-blue-50 text-blue-600 [&_svg]:size-3.5"><Receipt /></span>
                 <div className="min-w-0 flex-1">
                   <p className="text-[12.5px] font-medium text-ink">Invoice PDF</p>
@@ -403,7 +417,7 @@ function PaymentEntry({ payment, invoice, focused, onEdit }: { payment: PaymentR
 
 function SectionTitle({ children, count }: { children: ReactNode; count?: number }) {
   return (
-    <p className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-4">
+    <p className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-4 max-sm:mb-1 max-sm:text-[13px] max-sm:normal-case max-sm:tracking-normal max-sm:text-ink-2">
       {children}{count !== undefined ? <span className="tabular font-medium">· {count}</span> : null}
     </p>
   );
@@ -418,7 +432,7 @@ function RevisionLog({ s, titled }: { s: CategorySummary; titled?: boolean }) {
       {revisions.length ? (
         <ol className="space-y-1.5">
           {revisions.map((r) => (
-            <li key={r.id} className="flex min-w-0 items-start gap-2.5 rounded-xl bg-white px-3 py-2 ring-1 ring-slate-900/[0.05]">
+            <li key={r.id} className="flex min-w-0 items-start gap-2.5 rounded-xl bg-white px-3 py-2 ring-1 ring-slate-900/[0.05] max-sm:rounded-none max-sm:px-0 max-sm:ring-0">
               <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-md bg-violet-50 text-violet-600 [&_svg]:size-3.5"><PencilLine /></span>
               <div className="min-w-0 flex-1 text-[12px] leading-[18px]">
                 <p className="flex flex-wrap items-center gap-x-1.5 font-semibold text-ink">
@@ -434,7 +448,7 @@ function RevisionLog({ s, titled }: { s: CategorySummary; titled?: boolean }) {
           ))}
         </ol>
       ) : (
-        <p className="rounded-xl bg-slate-50/70 px-3 py-2 text-[12px] text-ink-3">
+        <p className="rounded-xl bg-slate-50/70 px-3 py-2 text-[12px] text-ink-3 max-sm:rounded-none max-sm:bg-transparent max-sm:px-0 max-sm:py-1 max-sm:text-[12.5px]">
           No revisions · the default fee of <CurrencyDisplay amount={s.defaultAmount} currency={s.currency} className="text-ink-2" /> applies.
         </p>
       )}
@@ -445,9 +459,9 @@ function RevisionLog({ s, titled }: { s: CategorySummary; titled?: boolean }) {
 function PaymentList({ s, focusId, onClose }: { s: CategorySummary; focusId?: string; onClose: () => void }) {
   const { data, actions } = useCockpit();
   const isAdmission = s.category.key === "admission_fee";
-  if (!s.records.length) return <p className="rounded-xl bg-slate-50/70 px-3 py-2 text-[12px] text-ink-3">No payments recorded yet.</p>;
+  if (!s.records.length) return <p className="rounded-xl bg-slate-50/70 px-3 py-2 text-[12px] text-ink-3 max-sm:rounded-none max-sm:bg-transparent max-sm:px-0 max-sm:py-1 max-sm:text-[12.5px]">No payments recorded yet.</p>;
   return (
-    <ul className="space-y-1.5">
+    <ul className="space-y-1.5 max-sm:space-y-0 max-sm:divide-y max-sm:divide-slate-100">
       {s.records.map((p) => (
         <PaymentEntry key={`${p.id}:${focusId === p.id}`} payment={p} focused={focusId === p.id}
           invoice={isAdmission ? data.invoices.find((v) => v.payment_id === p.id) : undefined}
@@ -459,7 +473,7 @@ function PaymentList({ s, focusId, onClose }: { s: CategorySummary; focusId?: st
 
 function SummaryStrip({ expected, confirmed, remaining, currency, revised }: { expected: number; confirmed: number; remaining: number; currency: CurrencyCode; revised?: boolean }) {
   return (
-    <dl className="grid grid-cols-1 gap-1.5 rounded-xl bg-slate-50/80 px-3 py-2.5 min-[400px]:grid-cols-3 min-[400px]:gap-2">
+    <dl className="grid grid-cols-[auto_auto_auto] justify-between gap-2 rounded-xl bg-slate-50/80 px-3 py-2.5 sm:grid-cols-3 sm:justify-normal">
       <Metric label="Applicable" hint={revised ? "Revised for this student" : undefined}>
         <CurrencyDisplay amount={expected} currency={currency} />
       </Metric>
@@ -491,7 +505,7 @@ function HistoryDrawer({ open, onClose }: { open: HistoryTarget | null; onClose:
       footer={parts.length && loggable.length && data.student.status === "active" ? (
         <div className="flex w-full items-center gap-3">
           <p className="min-w-0 flex-1 text-[12px] text-ink-3"><MoneyList items={loggable} className="text-ink-2" /> open to record</p>
-          <button type="button" className={recordBtn} onClick={record}>Record Payment</button>
+          <button type="button" className={recordBtn} onClick={record}><span>Record<span className="max-[379px]:sr-only"> Payment</span></span></button>
         </div>
       ) : undefined}>
       {single ? (
@@ -521,18 +535,18 @@ function HistoryDrawer({ open, onClose }: { open: HistoryTarget | null; onClose:
             <SummaryStrip expected={counted.reduce((n, p) => n + cents(p.expected), 0) / 100} confirmed={counted.reduce((n, p) => n + cents(p.confirmed), 0) / 100}
               remaining={counted.reduce((n, p) => n + cents(p.remaining), 0) / 100} currency={counted[0].currency} />
           ) : (
-            <dl className="grid grid-cols-1 gap-1.5 rounded-xl bg-slate-50/80 px-3 py-2.5 min-[400px]:grid-cols-3 min-[400px]:gap-2">
+            <dl className="grid grid-cols-[auto_auto_auto] justify-between gap-2 rounded-xl bg-slate-50/80 px-3 py-2.5 sm:grid-cols-3 sm:justify-normal">
               <Metric label="Applicable"><span className="flex flex-col text-[13.5px]"><MoneyList items={totalsByCurrency(counted, (p) => p.expected)} /></span></Metric>
               <Metric label="Received"><span className="flex flex-col text-[13.5px]"><MoneyList items={totalsByCurrency(counted, (p) => p.confirmed)} /></span></Metric>
               <Metric label="Remaining"><span className="flex flex-col text-[13.5px]"><MoneyList items={totalsByCurrency(counted, (p) => p.remaining)} className="text-amber-700" /></span></Metric>
             </dl>
           )}
           {parts.map((p) => (
-            <section key={p.category.key} className="space-y-2">
-              <div className="flex min-w-0 items-center gap-2">
-                <h3 className="truncate text-[13px] font-semibold text-ink">{categoryLabel(p.category)}</h3>
+            <section key={p.category.key} className="space-y-2 max-sm:space-y-0 max-sm:border-t max-sm:border-slate-100 max-sm:pt-4">
+              <div className="flex min-w-0 items-center gap-2 max-sm:flex-wrap max-sm:gap-y-0">
+                <h3 className="truncate text-[13px] font-semibold text-ink max-sm:text-[15px]">{categoryLabel(p.category)}</h3>
                 {statusPill(p)}
-                <span className="ml-auto shrink-0 text-[11.5px] text-ink-3">
+                <span className="ml-auto shrink-0 text-[11.5px] text-ink-3 max-sm:ml-0 max-sm:basis-full max-sm:text-[12.5px]">
                   {p.unset ? <>Optional · not set</> : <><CurrencyDisplay amount={p.confirmed} currency={p.currency} className="text-ink-2" /> of <CurrencyDisplay amount={p.expected} currency={p.currency} className="text-ink-2" /></>}
                   <span className="tabular"> · {p.records.length} payment{p.records.length === 1 ? "" : "s"}</span>
                 </span>
@@ -554,7 +568,7 @@ export function PaymentsTab() {
   const singles = singleCards(data);
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3.5 max-sm:gap-3 lg:grid-cols-2">
         {singles.map((c) => <FeeCard key={c.key} category={c} onHistory={(key, focusId) => setHistory(historyFor(data, key, focusId))} />)}
         {data.paymentPlan.groups.map((g) => <GroupCard key={g.key} group={g.key} onHistory={setHistory} />)}
       </div>

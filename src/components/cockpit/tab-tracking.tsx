@@ -115,21 +115,21 @@ export function TrackingTab() {
     <div className="space-y-3">
       {/* Header bar */}
       <BentoCard className="px-4 py-3.5 sm:px-5">
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-blue-100 text-blue-600 [&_svg]:size-[18px]"><PackageSearch /></span>
-          <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-3 max-sm:gap-2">
+          <span className="max-sm:hidden grid size-9 shrink-0 place-items-center rounded-xl bg-blue-100 text-blue-600 [&_svg]:size-[18px]"><PackageSearch /></span>
+          <div className="min-w-0 flex-1 max-sm:mb-1 max-sm:basis-full">
             <h2 className="text-[15px] font-semibold text-ink">Courier &amp; Document Tracking</h2>
-            <p className="truncate text-[12.5px] text-ink-3">
+            <p className="truncate text-[12.5px] text-ink-3 max-sm:whitespace-normal">
               {shipments.length
                 ? `${shipments.length} parcel${shipments.length === 1 ? "" : "s"} · ${active.length} active${documentsInTransit ? ` · ${documentsInTransit} document${documentsInTransit === 1 ? "" : "s"} on the move` : ""}`
                 : "Physical originals, apostilles and visa documents sent by courier"}
             </p>
           </div>
-          <Button variant="secondary" size="sm" onClick={() => void refreshActive()} disabled={!live || bulk || active.length === 0}
+          <Button variant="secondary" size="sm" className="max-sm:h-10 max-sm:flex-1" onClick={() => void refreshActive()} disabled={!live || bulk || active.length === 0}
             title={!live ? "Live tracking is not configured" : active.length === 0 ? "No active parcels" : "Refresh every parcel not yet delivered (each at most once a minute)"}>
             {bulk ? <LoaderCircle className="animate-spin" /> : <RefreshCw />} Refresh Active
           </Button>
-          <Button size="sm" onClick={() => setAdding(true)} disabled={!courier.available}><Plus /> Add Tracking</Button>
+          <Button size="sm" className="max-sm:h-10 max-sm:flex-1" onClick={() => setAdding(true)} disabled={!courier.available}><Plus /> Add Tracking</Button>
         </div>
         {shipments.length ? (
           <div className="mt-3 flex flex-wrap gap-1.5 border-t border-slate-100 pt-3">
@@ -140,7 +140,7 @@ export function TrackingTab() {
               return (
                 <a key={b} href={n ? `#courier-${b}` : undefined} aria-disabled={!n}
                   className={cn("inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium transition-colors [&_svg]:size-3.5",
-                    n ? cn(meta.pill, "hover:brightness-[0.97]") : "pointer-events-none border-slate-200/80 bg-white text-ink-4")}>
+                    n ? cn(meta.pill, "hover:brightness-[0.97] max-sm:h-8 max-sm:rounded-full max-sm:border-0 max-sm:px-3") : "max-sm:hidden pointer-events-none border-slate-200/80 bg-white text-ink-4")}>
                   <Icon aria-hidden />{SECTION_TITLE[b]}<span className="tabular-nums font-semibold">{n}</span>
                 </a>
               );
@@ -169,12 +169,12 @@ export function TrackingTab() {
           <section key={bucket} id={`courier-${bucket}`} aria-label={SECTION_TITLE[bucket]} className="scroll-mt-4">
             <header className="mb-2 flex items-center gap-2 px-1">
               <span aria-hidden className={cn("size-2 rounded-full", STATUS_META[bucket].dot)} />
-              <h3 className="text-[12.5px] font-semibold text-ink">{SECTION_TITLE[bucket]}</h3>
+              <h3 className="text-[12.5px] font-semibold text-ink max-sm:text-[14px]">{SECTION_TITLE[bucket]}</h3>
               <span className="rounded-full bg-white px-1.5 text-[11px] font-medium tabular-nums text-ink-3 ring-1 ring-slate-900/[0.06]">{items.length}</span>
               {bucket === "tracking_issue" ? <span className="text-[11.5px] text-ink-4">· lookup errors, rejected AWBs and delivery exceptions</span> : null}
               {delivered ? (
                 <button type="button" onClick={() => setDeliveredOpen((o) => !o)} aria-expanded={!collapsed}
-                  className="ml-auto inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] font-medium text-ink-3 hover:bg-white hover:text-ink">
+                  className="ml-auto inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 max-sm:h-9 max-sm:text-[13px] text-[12px] font-medium text-ink-3 hover:bg-white hover:text-ink">
                   {collapsed ? "Show history" : "Hide"}<ChevronDown className={cn("size-3.5 transition-transform", !collapsed && "rotate-180")} />
                 </button>
               ) : null}
@@ -226,16 +226,16 @@ function ShipmentCard({ shipment: s, live, refreshing, onOpen, onRefresh }: {
   const routeTitle = `${r.origin ?? "Origin not set"}${r.originFromCourier ? " (per courier scans)" : ""} → ${r.destination ?? "Destination not set"}${r.destinationFromCourier ? " (per courier scans)" : ""}`;
 
   return (
-    <article className="group relative flex min-w-0 flex-col gap-2.5 rounded-xl bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] ring-1 ring-slate-900/[0.06] transition-[box-shadow,transform] hover:-translate-y-px hover:shadow-[0_6px_20px_-8px_rgba(15,23,42,0.18)] hover:ring-slate-900/[0.1]">
+    <article className="group relative flex min-w-0 flex-col gap-2.5 rounded-xl bg-white p-3.5 max-sm:rounded-2xl max-sm:p-4 max-sm:shadow-card max-sm:ring-transparent shadow-[0_1px_2px_rgba(15,23,42,0.04)] ring-1 ring-slate-900/[0.06] transition-[box-shadow,transform] hover:-translate-y-px hover:shadow-[0_6px_20px_-8px_rgba(15,23,42,0.18)] hover:ring-slate-900/[0.1]">
       {/* Whole-card click target; the controls inside sit above it (z-10). */}
       <button type="button" onClick={onOpen} aria-label={`Open tracking for ${first?.document_name ?? "parcel"} · ${s.courier_name} ${s.tracking_number}`}
         className="absolute inset-0 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-accent" />
 
       <div className="flex min-w-0 items-start gap-2.5">
-        <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-slate-50 text-ink-3 ring-1 ring-slate-900/[0.05] [&_svg]:size-4"><FileText /></span>
+        <span className="max-sm:hidden mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-slate-50 text-ink-3 ring-1 ring-slate-900/[0.05] [&_svg]:size-4"><FileText /></span>
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1.5">
-            <p className="min-w-0 truncate text-[13.5px] font-semibold text-ink" title={s.documents.map((d) => d.document_name).join(", ")}>{first?.document_name ?? "Parcel"}</p>
+            <p className="min-w-0 truncate text-[13.5px] font-semibold text-ink max-sm:text-[15px]" title={s.documents.map((d) => d.document_name).join(", ")}>{first?.document_name ?? "Parcel"}</p>
             {more ? <span className="shrink-0 rounded-full bg-slate-100 px-1.5 text-[10.5px] font-semibold leading-4 text-ink-3" title={s.documents.slice(1).map((d) => d.document_name).join(", ")}>+{more} more</span> : null}
           </div>
           {category ? <p className="mt-0.5 truncate text-[11.5px] text-ink-3">{category}{first?.stage_name ? ` · ${first.stage_name}` : ""}</p> : null}
@@ -243,13 +243,13 @@ function ShipmentCard({ shipment: s, live, refreshing, onOpen, onRefresh }: {
         <StatusPill status={s.status_bucket} manual={s.status_source === "manual"} size="xs" className="mt-0.5" />
       </div>
 
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2 max-sm:-my-1.5">
         <CourierBadge slug={s.courier_slug} name={s.courier_name} compact className="max-w-[12.5rem]" />
-        <span className="relative z-10 min-w-0"><CopyableChip value={s.tracking_number} label="AWB" maxWidth="11rem" className="h-[22px] text-[11.5px] tabular-nums" /></span>
-        <TrackLink slug={s.courier_slug} courierName={s.courier_name} trackingNumber={s.tracking_number} className="relative z-10" />
+        <span className="relative z-10 min-w-0"><CopyableChip value={s.tracking_number} label="AWB" maxWidth="11rem" className="h-[22px] text-[11.5px] tabular-nums max-sm:h-9 max-sm:border-0 max-sm:bg-transparent max-sm:px-0 max-sm:text-[13px]" /></span>
+        <TrackLink slug={s.courier_slug} courierName={s.courier_name} trackingNumber={s.tracking_number} className="relative z-10 max-sm:-mr-2 max-sm:ml-auto max-sm:size-9" />
       </div>
 
-      <div className="flex min-w-0 items-center gap-3 text-[12px] text-ink-3">
+      <div className="flex min-w-0 items-center gap-3 text-[12px] text-ink-3 max-sm:text-[12.5px]">
         {route ? (
           <span className="inline-flex min-w-0 items-center gap-1">
             <MapPin className="size-3.5 shrink-0 text-ink-4" />
@@ -265,7 +265,7 @@ function ShipmentCard({ shipment: s, live, refreshing, onOpen, onRefresh }: {
 
       <ProgressTrack shipment={s} />
 
-      <footer className="flex min-w-0 items-center gap-3 border-t border-slate-100 pt-2 text-[11.5px]">
+      <footer className="flex min-w-0 items-center gap-3 max-sm:flex-wrap max-sm:gap-y-0.5 border-t border-slate-100 pt-2 text-[11.5px] max-sm:pt-2.5 max-sm:text-[12.5px]">
         {s.last_sync_error ? (
           <span className="inline-flex min-w-0 items-center gap-1 text-rose-600" title={s.last_sync_error}>
             <TriangleAlert className="size-3.5 shrink-0" /><span className="truncate">{s.last_sync_error}</span>
@@ -285,7 +285,7 @@ function ShipmentCard({ shipment: s, live, refreshing, onOpen, onRefresh }: {
         {live && !s.polling_stopped ? (
           <button type="button" onClick={(e) => { e.stopPropagation(); onRefresh(); }} disabled={!canRefresh}
             title={cooldown ? `Refreshed recently — try again in ${cooldown}s` : "Refresh tracking"} aria-label="Refresh tracking"
-            className="relative z-10 ml-auto grid size-6 shrink-0 place-items-center rounded-md text-ink-4 transition-colors hover:bg-subtle hover:text-accent disabled:opacity-50 disabled:hover:bg-transparent">
+            className="relative z-10 ml-auto grid size-6 max-sm:-my-1.5 max-sm:-mr-2 max-sm:size-9 shrink-0 place-items-center rounded-md text-ink-4 transition-colors hover:bg-subtle hover:text-accent disabled:opacity-50 disabled:hover:bg-transparent">
             {refreshing ? <LoaderCircle className="size-3.5 animate-spin" /> : cooldown ? <span className="text-[10px] font-semibold tabular-nums">{cooldown}</span> : <RefreshCw className="size-3.5" />}
           </button>
         ) : null}

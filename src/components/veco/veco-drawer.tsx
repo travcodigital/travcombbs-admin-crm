@@ -188,8 +188,8 @@ export function VecoDrawer() {
         <header className="flex h-13 shrink-0 items-center justify-between border-b border-slate-100 px-4 sm:px-5 max-sm:box-content max-sm:pt-[env(safe-area-inset-top)]">
           <div className="flex items-center gap-2.5">
             <VecoOrb size="sm" state={pending ? "thinking" : "idle"} />
-            <h2 className="text-[14px] font-semibold text-slate-900">Veco</h2>
-            <span className="text-[12px] text-slate-400">Read-only</span>
+            <h2 className="text-[14px] font-semibold text-slate-900 max-sm:text-[16px]">Veco</h2>
+            <span className="text-[12px] text-slate-400 max-sm:text-[12.5px] max-sm:text-slate-500">Read-only</span>
           </div>
           <div className="flex items-center gap-1">
             <button type="button" onClick={clear} disabled={!messages.length && !input} title="New chat" aria-label="New chat"
@@ -203,7 +203,7 @@ export function VecoDrawer() {
         </header>
 
         {activeStudentId ? (
-          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/80 px-4 py-2 sm:px-5 text-[12px] text-slate-600">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/80 px-4 py-2 sm:px-5 text-[12px] text-slate-600 max-sm:text-[13px]">
             <span className="min-w-0 truncate">
               Student: <span className="font-medium text-slate-900">{student ? student.name : "This student"}</span>
               {student ? <span className="tabular-nums text-slate-500"> · {student.code}</span> : null}
@@ -215,12 +215,12 @@ export function VecoDrawer() {
           {!messages.length ? (
             <div className="px-4 pt-6 sm:px-6 sm:pt-10">
               <h3 className="text-[18px] font-semibold tracking-tight text-slate-900">What do you want to check?</h3>
-              <p className="mt-1 text-[13px] text-slate-500">Instant read-only answers from live student records.</p>
+              <p className="mt-1 text-[13px] text-slate-500 max-sm:text-[13.5px]">Instant read-only answers from live student records.</p>
               <ul className="mt-6 divide-y divide-slate-100 border-y border-slate-100">
                 {starters.map((text) => (
                   <li key={text}>
                     <button type="button" onClick={() => void send(text)}
-                      className="group -mx-2 flex w-[calc(100%+1rem)] items-center justify-between rounded-lg px-2 py-3 text-left text-[13px] text-slate-700 transition-colors hover:bg-slate-50/70 hover:text-slate-950">
+                      className="group -mx-2 flex w-[calc(100%+1rem)] items-center justify-between rounded-lg px-2 py-3 text-left text-[13px] max-sm:min-h-12 max-sm:text-[14.5px] text-slate-700 transition-colors hover:bg-slate-50/70 hover:text-slate-950">
                       <span>{text}</span>
                       <ArrowRight className="size-3.5 shrink-0 text-slate-400 opacity-0 transition-opacity group-hover:opacity-100 touch:opacity-100" />
                     </button>
@@ -233,10 +233,10 @@ export function VecoDrawer() {
               {messages.map((m) => (
                 <li key={m.id} className={cn("veco-rise flex", m.role === "user" ? "justify-end" : "justify-start")}>
                   {m.role === "user" ? (
-                    <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-sm bg-slate-100 px-3.5 py-2 text-[13.5px] leading-relaxed text-slate-900">{m.text}</div>
+                    <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-sm bg-slate-100 px-3.5 py-2 text-[13.5px] leading-relaxed text-slate-900 max-sm:text-[15px]">{m.text}</div>
                   ) : (
                     <div className="group/msg w-full min-w-0">
-                      <div className={cn("text-[13.5px] leading-relaxed", m.error ? "text-rose-700" : "text-slate-800")}>
+                      <div className={cn("text-[13.5px] leading-relaxed max-sm:text-[15px]", m.error ? "text-rose-700" : "text-slate-800")}>
                         {m.error ? m.text : m.fresh ? <RevealMarkdown text={m.text} onTick={toBottom} /> : <VecoMarkdown text={m.text} />}
                       </div>
                       <div className="mt-2 flex items-center gap-2">

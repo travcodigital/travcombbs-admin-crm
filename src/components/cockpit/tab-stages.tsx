@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, CircleCheckBig, Lock, Wallet } from "lucide-react";
+import { ArrowRight, ChevronRight, CircleCheckBig, Lock, Wallet } from "lucide-react";
 import { useCockpit } from "./context";
 import { bento, ProgressBar } from "./primitives";
 import { CompactChecklist, MarksheetApostille, SLOT_GRID, StagesWorkspace } from "@/components/dms/workspace";
@@ -59,15 +59,29 @@ function StepCard({ step, items, deadline, onOpen }: { step: NumberedStep; items
     title={deadline?.dueDate ? `Due ${ddmmyyyy(deadline.dueDate)} · ${deadline.label}` : undefined}
     className={cn("group flex h-full min-h-[104px] w-full flex-col justify-between gap-2.5 rounded-xl bg-white p-3.5 text-left ring-1 transition-[box-shadow,background-color] duration-150",
       "hover:shadow-[0_4px_16px_rgba(15,23,42,0.08)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500",
+      "max-sm:min-h-[60px] max-sm:flex-row max-sm:items-center max-sm:gap-3 max-sm:rounded-none max-sm:px-4 max-sm:py-2.5 max-sm:ring-0 max-sm:hover:shadow-none max-sm:active:bg-slate-50 max-sm:focus-visible:-outline-offset-2",
       step.status === "completed" ? "ring-emerald-200/70" : "ring-slate-900/[0.07] hover:ring-blue-200")}>
-    <div className="flex min-w-0 items-start gap-2.5">
+    {/* Phones: one flat row — number / tick · title over its state · count · chevron. */}
+    <span className={cn("figure grid size-7 shrink-0 place-items-center rounded-full text-[12px] font-semibold tabular-nums sm:hidden",
+      step.status === "completed" ? "bg-emerald-50 text-emerald-600" : step.status === "in_progress" ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-500")}>
+      {step.status === "completed" ? <CircleCheckBig className="size-4" /> : stageLabel(step.number)}
+    </span>
+    <span className="min-w-0 flex-1 sm:hidden">
+      <span className="block break-words text-[14.5px] font-medium leading-5 text-ink">{step.title}</span>
+      <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[12.5px] leading-[18px] text-ink-3">
+        {pill ? <span className={cn("font-medium", pill.tone === "danger" ? "text-rose-700" : pill.tone === "warning" ? "text-amber-700" : tone.text)}>{pill.label}</span> : <span>{stepStatusLabel[step.status]}</span>}
+        <span aria-hidden className="text-ink-4">·</span><span className="tabular">{countLabel(step, items)}</span>
+      </span>
+    </span>
+    <ChevronRight aria-hidden className="size-4 shrink-0 text-slate-300 sm:hidden" />
+    <div className="flex min-w-0 items-start gap-2.5 max-sm:hidden">
       <span className={cn("figure grid h-6 min-w-7 shrink-0 place-items-center rounded-md px-1 text-[11.5px] font-semibold tabular-nums",
         step.status === "completed" ? "bg-emerald-50 text-emerald-700" : step.status === "in_progress" ? "bg-blue-50 text-blue-700" : "bg-slate-100 text-slate-600")}>
         {stageLabel(step.number)}
       </span>
       <span className="line-clamp-2 min-w-0 flex-1 text-[13.5px] font-semibold leading-[18px] text-ink group-hover:text-blue-700" title={step.title}>{step.title}</span>
     </div>
-    <div className="space-y-1.5">
+    <div className="space-y-1.5 max-sm:hidden">
       <div className="flex items-center justify-between gap-2 text-[11.5px]">
         {pill ? <TimelinePill tone={pill.tone} label={pill.label} className="min-w-0" /> : <span className={cn("inline-flex items-center gap-1.5 font-medium", tone.text)}>
           {step.status === "completed" ? <CircleCheckBig className="size-3.5" /> : <span aria-hidden className={cn("size-1.5 rounded-full", tone.dot)} />}
@@ -119,16 +133,16 @@ function StepLayoutStages() {
       if (!mine.length) return null;
       const done = mine.filter(step => step.status === "completed").length;
       const [tone, label] = stageState(stage, mine, activated);
-      return <section key={stage.stage_number} id={`stage-${stage.stage_number}`} aria-labelledby={`stage-${stage.stage_number}-title`} className={cn(bento, "scroll-mt-16 p-3 sm:p-4 lg:scroll-mt-4")}>
-        <header className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
-          <span className="figure grid size-8 shrink-0 place-items-center rounded-lg bg-blue-50 text-[12.5px] font-semibold text-blue-600">{stageLabel(stage.stage_number)}</span>
-          <h3 id={`stage-${stage.stage_number}-title`} className="min-w-0 flex-1 break-words text-[14.5px] font-semibold text-ink sm:truncate">{stage.full_name}</h3>
-          <span className="tabular text-[12px] text-ink-3"><span className="font-semibold text-ink">{done}/{mine.length}</span> steps</span>
-          <ProgressBar value={mine.length ? 100 * done / mine.length : 0} label={`${stage.full_name} progress`} className="w-20" />
+      return <section key={stage.stage_number} id={`stage-${stage.stage_number}`} aria-labelledby={`stage-${stage.stage_number}-title`} className={cn(bento, "scroll-mt-16 p-3 sm:p-4 lg:scroll-mt-4 max-sm:overflow-hidden max-sm:p-0")}>
+        <header className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 max-sm:mb-0 max-sm:gap-x-2 max-sm:gap-y-1 max-sm:border-b max-sm:border-slate-100 max-sm:px-4 max-sm:py-3">
+          <span className="figure grid size-8 shrink-0 place-items-center rounded-lg bg-blue-50 text-[12.5px] font-semibold text-blue-600 max-sm:hidden">{stageLabel(stage.stage_number)}</span>
+          <h3 id={`stage-${stage.stage_number}-title`} className="min-w-0 flex-1 break-words text-[14.5px] font-semibold text-ink sm:truncate max-sm:text-[15px]"><span className="figure mr-1.5 font-medium text-ink-4 sm:hidden">{stageLabel(stage.stage_number)}</span>{stage.full_name}</h3>
+          <span className="tabular text-[12px] text-ink-3"><span className="font-semibold text-ink">{done}/{mine.length}</span><span className="max-sm:sr-only"> steps</span></span>
+          <ProgressBar value={mine.length ? 100 * done / mine.length : 0} label={`${stage.full_name} progress`} className="w-20 max-sm:hidden" />
           <StageWindowPill window={data.timeline.stages.find(g => g.stageNumber === stage.stage_number)?.window ?? null} today={data.timeline.today} />
           <StatusBadge size="xs" tone={tone} label={label} className="rounded-full border-0" />
         </header>
-        <ol className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <ol className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 max-sm:gap-0 max-sm:divide-y max-sm:divide-slate-100">
           {mine.map(step => <li key={step.step_item_id} className="min-w-0"><StepCard step={step} items={data.dmsItems}
             deadline={step.step_code ? data.timeline.badges[step.step_code] : undefined} onOpen={() => actions.openStep(step.step_item_id)} /></li>)}
         </ol>
@@ -144,7 +158,7 @@ function StageWindowPill({ window: w, today }: { window: TimelineStepView | null
   if (!w || w.status === "not_started" || w.status === "not_applicable") return null;
   const days = w.triggerDate && w.dueDate ? daysBetween(w.triggerDate, w.dueDate) : null;
   const state = isCompletedStatus(w.status) || w.status === "overdue" || w.status === "due_today" ? w.label : relativeDueLabel(w.dueDate, today) ?? w.label;
-  return <span title={`Stage target ${ddmmyyyy(w.dueDate)}`}><TimelinePill tone={w.tone === "info" ? "neutral" : w.tone} dot={!isCompletedStatus(w.status)}
+  return <span className="max-sm:order-last max-sm:basis-full" title={`Stage target ${ddmmyyyy(w.dueDate)}`}><TimelinePill tone={w.tone === "info" ? "neutral" : w.tone} dot={!isCompletedStatus(w.status)}
     label={`${days ? `${days}-day target` : "Target"} · ${state}`} /></span>;
 }
 
@@ -167,7 +181,7 @@ function StepDrawer({ step, total, onClose }: { step: NumberedStep | null; total
   const grid = Boolean(root?.is_folder) && items.filter(item => item.parent_item_id === root?.id && !item.is_folder && item.status !== "not_applicable").length >= GRID_MIN_SLOTS;
   return <SlideOverDrawer open={Boolean(step && root)} onClose={onClose} width={grid ? "xl" : "lg"}
     title={step ? <span className="flex min-w-0 items-center gap-2"><span className="figure rounded-md bg-blue-50 px-1.5 py-0.5 text-[12px] font-semibold text-blue-700">{stageLabel(step.number)}</span><span className="truncate">{step.title}</span></span> : ""}
-    description={step ? <>Step {stageLabel(step.number)} of {total} · Stage {stageLabel(step.stage_number)} {stage?.full_name ?? ""} · {stepStatusLabel[step.status]}{step.required_items ? ` · ${step.completed_items}/${step.required_items} complete` : ""}</> : undefined}>
+    description={step ? <><span className="max-sm:hidden">Step {stageLabel(step.number)} of {total} · Stage {stageLabel(step.stage_number)} </span>{stage?.full_name ?? ""} · {stepStatusLabel[step.status]}{step.required_items ? ` · ${step.completed_items}/${step.required_items} complete` : ""}</> : undefined}>
     {step && root && <div className="space-y-3">
       {!data.admissionProgress.activated && <p className="rounded-xl bg-amber-50 px-3.5 py-2.5 text-[12.5px] text-amber-800 ring-1 ring-amber-200/70">Pending Activation: uploads open once the Admission Fee is verified.</p>}
       {paymentCategories.map(key => <StepPaymentSummary key={key} categoryKey={key} />)}
@@ -178,7 +192,7 @@ function StepDrawer({ step, total, onClose }: { step: NumberedStep | null; total
         {root.is_folder
           ? <CompactChecklist items={items} parent={root.id} grid={grid} />
           : <CompactChecklist items={[{ ...root, parent_item_id: null }]} />}
-        {withApostilles && data.visaApostilles.map(slot => <li key={slot.grade} className={cn("list-none overflow-hidden rounded-xl border border-slate-200/80 bg-white", grid && "md:col-span-2")}><ul><MarksheetApostille slot={slot} /></ul></li>)}
+        {withApostilles && data.visaApostilles.map(slot => <li key={slot.grade} className={cn("list-none overflow-hidden rounded-xl border border-slate-200/80 bg-white max-sm:-mx-4 max-sm:rounded-none max-sm:border-0 max-sm:border-b max-sm:border-slate-100", grid && "md:col-span-2")}><ul><MarksheetApostille slot={slot} /></ul></li>)}
       </ul>
       <p className="text-[11.5px] text-ink-3">Files are stored once and also listed in Documents. PDF, JPG, PNG or WebP · up to 15 MB each.</p>
     </div>}
@@ -204,19 +218,20 @@ function StepPaymentSummary({ categoryKey }: { categoryKey: PaymentCategoryKey }
   const amount = (p: (typeof records)[number]) => p.amount_usd !== null && p.currency === "USD"
     ? `${formatCurrency(p.amount_usd, "USD")}${p.amount_inr !== null ? ` · ${formatCurrency(p.amount_inr, "INR", { decimals: 2 })}` : ""}`
     : formatCurrency(p.amount_inr ?? p.ledger_amount, "INR", { decimals: 2 });
-  return <section aria-label={`${categoryLabel(category)} payments`} className="rounded-xl bg-slate-50/80 p-3 ring-1 ring-slate-900/[0.05]">
+  return <section aria-label={`${categoryLabel(category)} payments`} className="rounded-xl bg-slate-50/80 p-3 ring-1 ring-slate-900/[0.05] max-sm:rounded-none max-sm:border-b max-sm:border-slate-100 max-sm:bg-transparent max-sm:p-0 max-sm:pb-2 max-sm:ring-0">
     <header className="flex flex-wrap items-center gap-2">
-      <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-white text-blue-600 ring-1 ring-slate-900/[0.05] [&_svg]:size-3.5"><Wallet /></span>
-      <p className="min-w-0 flex-1 break-words text-[13px] font-semibold text-ink sm:truncate">{categoryLabel(category)} · Payments</p>
+      <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-white text-blue-600 ring-1 ring-slate-900/[0.05] max-sm:hidden [&_svg]:size-3.5"><Wallet /></span>
+      <p className="min-w-0 flex-1 break-words text-[13px] font-semibold text-ink sm:truncate max-sm:text-[14.5px]">{categoryLabel(category)} · Payments</p>
       <StatusBadge size="xs" tone={tone} label={label} className="rounded-full border-0" />
-      <button type="button" onClick={() => actions.showPayments(category.fee_code)} className="inline-flex h-9 items-center gap-1 rounded-full px-2.5 text-[12px] font-semibold text-blue-600 hover:bg-blue-50 sm:h-7 [&_svg]:size-3.5">Open Payments <ArrowRight /></button>
+      <button type="button" onClick={() => actions.showPayments(category.fee_code)} className="inline-flex h-9 items-center gap-1 rounded-full px-2.5 text-[12px] font-semibold text-blue-600 hover:bg-blue-50 max-sm:-mr-2.5 max-sm:text-[13px] sm:h-7 [&_svg]:size-3.5"><span className="max-sm:sr-only">Open Payments</span><span aria-hidden className="sm:hidden">Open</span> <ArrowRight /></button>
     </header>
-    {records.length ? <ul className="mt-2 space-y-1">
-      {records.map(p => <li key={p.id} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg bg-white px-2.5 py-1.5 text-[12px] ring-1 ring-slate-900/[0.04]">
-        <span className="figure text-[11.5px] text-ink-3">{p.payment_ref}</span>
-        <span className="figure font-semibold text-ink">{amount(p)}</span>
-        <span className="tabular text-ink-3">{formatDateIN(p.paid_at ?? p.paid_on)}</span>
-        {p.payment_channel ? <span className="text-ink-3">{PAYMENT_CHANNELS[p.payment_channel]}</span> : null}
+    {records.length ? <ul className="mt-2 space-y-1 max-sm:mt-0.5 max-sm:space-y-0 max-sm:divide-y max-sm:divide-slate-100">
+      {records.map(p => <li key={p.id} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg bg-white px-2.5 py-1.5 text-[12px] ring-1 ring-slate-900/[0.04] max-sm:rounded-none max-sm:px-0 max-sm:py-2.5 max-sm:text-[12.5px] max-sm:ring-0">
+        <span className="figure text-[11.5px] text-ink-3 max-sm:order-2 max-sm:text-[12.5px]">{p.payment_ref}</span>
+        <span className="figure font-semibold text-ink max-sm:min-w-0 max-sm:flex-1 max-sm:text-[14.5px]">{amount(p)}</span>
+        <span aria-hidden className="order-1 basis-full sm:hidden" />
+        <span className="tabular text-ink-3 max-sm:order-2">{formatDateIN(p.paid_at ?? p.paid_on)}</span>
+        {p.payment_channel ? <span className="text-ink-3 max-sm:order-2">{PAYMENT_CHANNELS[p.payment_channel]}</span> : null}
         <StatusBadge size="xs" tone={p.status === "confirmed" ? "emerald" : "amber"} label={p.status === "confirmed" ? "Verified" : "Awaiting verification"} className="ml-auto rounded-full border-0" />
       </li>)}
     </ul> : null}

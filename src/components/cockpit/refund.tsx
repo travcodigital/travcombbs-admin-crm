@@ -70,7 +70,7 @@ export function RefundDrawer({ onClose }: { onClose: () => void }) {
     description={data.student.full_name + " · " + data.student.student_code}
     footer={<Button form="refund-form" type="submit" variant="danger" disabled={pending}>{pending ? "Processing…" : "Mark as Refunded"}</Button>}>
     <form id="refund-form" onSubmit={e => { e.preventDefault(); submit(new FormData(e.currentTarget)); }} className="space-y-4">
-      <section className="rounded-xl border border-line bg-subtle p-4">
+      <section className="rounded-xl border border-line bg-subtle p-4 max-sm:rounded-none max-sm:border-x-0 max-sm:border-t-0 max-sm:bg-transparent max-sm:px-0 max-sm:pt-0">
         <h3 className="micro-label mb-2">Verified payments</h3>
         {paidFees.length ? paidFees.map(f => <p key={f.id} className="flex justify-between gap-3 py-0.5 text-sm"><span>{f.name}</span>
           <span className="figure">{formatCurrency(f.amount_paid, f.currency)} paid</span></p>) : <p className="text-sm text-ink-3">No verified payments</p>}
@@ -102,10 +102,10 @@ export function RefundBanner({ refund }: { refund: RefundRow }) {
       <div className="flex flex-wrap gap-2">{refund.receipt_path && <a href={'/refunds/'+refund.id+'/receipt'} target="_blank" rel="noreferrer" className={buttonClasses("secondary","sm")}><ReceiptText/>View Refund Receipt</a>}
         <Button variant="danger-outline" size="sm" onClick={() => setOpen(true)}>Restore to Active</Button></div>
     </div>
-    <dl className="mt-2.5 flex flex-wrap gap-x-8 gap-y-2">
+    <dl className="mt-2.5 flex flex-wrap gap-x-8 gap-y-2 max-sm:block max-sm:divide-y max-sm:divide-rose-100">
       {Object.entries({Amount: formatCurrency(refund.refund_amount,refund.currency), Date:formatDate(refund.refund_date),
         Method:refund.refund_method, Reference:refund.reference_no ?? "—", "Processed by":refund.processed_by,
-        Reason:refund.reason}).map(([key,value]) => <div key={key} className="min-w-0"><dt className="micro-label">{key}</dt><dd className="mt-0.5 break-words text-[13px] font-medium text-ink">{value}</dd></div>)}
+        Reason:refund.reason}).map(([key,value]) => <div key={key} className="min-w-0 max-sm:flex max-sm:items-baseline max-sm:justify-between max-sm:gap-4 max-sm:py-2"><dt className="micro-label max-sm:shrink-0 max-sm:text-[13px] max-sm:font-normal max-sm:normal-case max-sm:tracking-normal">{key}</dt><dd className="mt-0.5 min-w-0 break-words text-[13px] font-medium text-ink max-sm:mt-0 max-sm:text-right max-sm:text-[14px]">{value}</dd></div>)}
     </dl>
     <Modal open={open} onClose={closeModal} title="Restore to Active?" description="The student will return to regular queues. The refund and your correction stay in the activity log."
       footer={<Button disabled={pending || !reason.trim()} onClick={() => start(async () => {

@@ -134,27 +134,27 @@ function AddTrackingForm({ studentId, documents, liveProviders, onClose, onCreat
     <form onSubmit={submit} className="flex min-h-0 flex-col">
       <div className="grid min-h-0 gap-0 md:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
         {/* Documents */}
-        <section className="min-w-0 border-b border-line-soft bg-canvas/50 px-4 py-4 sm:px-5 md:border-b-0 md:border-r">
+        <section className="min-w-0 border-b border-line-soft bg-canvas/50 px-4 py-4 max-sm:bg-white sm:px-5 md:border-b-0 md:border-r">
           <div className="mb-2.5 flex items-center gap-2">
-            <h3 className="text-[12.5px] font-semibold text-ink">Documents in this parcel</h3>
+            <h3 className="text-[12.5px] font-semibold text-ink max-sm:text-[14.5px]">Documents in this parcel</h3>
             <span className={cn("rounded-full px-1.5 text-[11px] font-medium tabular-nums", count ? "bg-accent-tint text-accent-hover" : "bg-subtle text-ink-3")}>{count} selected</span>
           </div>
-          <div className={cn("max-h-[19rem] space-y-3 overflow-y-auto rounded-xl bg-white p-2 ring-1 ring-slate-900/[0.05]", errors.documents && "ring-rose-300")}>
+          <div className={cn("max-h-[19rem] space-y-3 overflow-y-auto rounded-xl bg-white p-2 ring-1 ring-slate-900/[0.05] max-sm:max-h-none max-sm:rounded-none max-sm:p-0 max-sm:ring-0", errors.documents && "ring-rose-300")}>
             {byStage.length === 0 ? (
               <p className="px-2 py-3 text-[12.5px] text-ink-3">No physical documents detected in this student&apos;s checklist. Add a custom document below.</p>
             ) : byStage.map(([stage, docs]) => (
               <div key={stage}>
-                <p className="px-2 pb-1 text-[10.5px] font-semibold uppercase tracking-[0.07em] text-ink-4">{stage}</p>
+                <p className="px-2 pb-1 text-[10.5px] font-semibold uppercase tracking-[0.07em] text-ink-4 max-sm:px-0 max-sm:text-[13px] max-sm:font-normal max-sm:normal-case max-sm:tracking-normal max-sm:text-ink-3">{stage}</p>
                 <ul>
                   {docs.map((d) => {
                     const checked = selected.has(d.dms_item_id);
                     const sent = d.dispatches[0];
                     return (
                       <li key={d.dms_item_id}>
-                        <label className={cn("flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors", checked ? "bg-accent-tint/60" : "hover:bg-hover")}>
-                          <input type="checkbox" className="size-4 shrink-0 cursor-pointer rounded border-line-strong accent-accent" checked={checked} onChange={() => toggle(d.dms_item_id)} />
+                        <label className={cn("flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors max-sm:min-h-12 max-sm:gap-3", checked ? "bg-accent-tint/60" : "hover:bg-hover")}>
+                          <input type="checkbox" className="size-4 max-sm:size-5 shrink-0 cursor-pointer rounded border-line-strong accent-accent" checked={checked} onChange={() => toggle(d.dms_item_id)} />
                           <span className="min-w-0 flex-1">
-                            <span className="block truncate text-[13px] font-medium text-ink" title={d.document_name}>{d.document_name}</span>
+                            <span className="block truncate text-[13px] font-medium text-ink max-sm:text-[14px]" title={d.document_name}>{d.document_name}</span>
                             <span className="block truncate text-[11.5px] text-ink-3">
                               {d.category_label}{d.apostilled ? " · Apostilled" : ""}{d.files.length ? ` · ${d.files.length} file${d.files.length === 1 ? "" : "s"} in CRM` : ""}
                             </span>
@@ -182,7 +182,7 @@ function AddTrackingForm({ studentId, documents, liveProviders, onClose, onCreat
                   <span className="truncate font-medium text-ink" title={c.name}>{c.name}</span>
                   <span className="shrink-0 text-ink-4">· {TRACKABLE_CATEGORIES[c.category]}</span>
                   <button type="button" aria-label={`Remove ${c.name}`} onClick={() => setCustoms((all) => all.filter((x) => x.key !== c.key))}
-                    className="grid size-5 place-items-center rounded text-ink-4 hover:bg-subtle hover:text-ink"><X className="size-3" /></button>
+                    className="grid size-5 max-sm:size-8 place-items-center rounded text-ink-4 hover:bg-subtle hover:text-ink"><X className="size-3" /></button>
                 </li>
               ))}
             </ul>

@@ -36,7 +36,7 @@ export function RulePill({ rule }: { rule: AffidavitTemplate["dmsRule"] }) {
   if (!r) return null;
   return (
     <span title={`${r.hint} Informational only — you can generate it for any student.`}
-      className="rounded-full bg-slate-100 px-1.5 py-px text-[10.5px] font-semibold uppercase tracking-[0.04em] text-ink-3">{r.label}</span>
+      className="rounded-full bg-slate-100 px-1.5 py-px text-[10.5px] font-semibold uppercase tracking-[0.04em] text-ink-3 max-sm:text-[11.5px] max-sm:font-medium max-sm:normal-case max-sm:tracking-normal">{r.label}</span>
   );
 }
 
@@ -93,17 +93,17 @@ function StepFrame({ children, footer }: { children: ReactNode; footer: ReactNod
 function PickStep({ onSelect, onCancel }: { onSelect: (slug: string) => void; onCancel: () => void }) {
   return (
     <StepFrame footer={<><span className="flex-1" /><Button variant="secondary" size="sm" onClick={onCancel}>Cancel</Button></>}>
-      <ul className="grid gap-2 sm:grid-cols-2">
+      <ul className="grid gap-2 sm:grid-cols-2 max-sm:-my-2 max-sm:gap-0 max-sm:divide-y max-sm:divide-slate-100">
         {AFFIDAVIT_TEMPLATES.map((t) => (
-          <li key={t.slug} className="flex items-start gap-3 rounded-xl px-3 py-3 ring-1 sm:px-3.5 ring-slate-200/80 transition-colors hover:bg-slate-50/70">
+          <li key={t.slug} className="flex items-start gap-3 rounded-xl px-3 py-3 ring-1 max-sm:items-center max-sm:rounded-none max-sm:px-0 max-sm:py-3.5 max-sm:ring-0 sm:px-3.5 ring-slate-200/80 transition-colors hover:bg-slate-50/70">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-1.5">
-                <h3 className="text-[13.5px] font-semibold text-ink">{t.label}</h3>
+                <h3 className="text-[13.5px] font-semibold text-ink max-sm:text-[14.5px]">{t.label}</h3>
                 <RulePill rule={t.dmsRule} />
               </div>
-              <p className="mt-0.5 line-clamp-2 text-[12px] leading-[17px] text-ink-3">{t.description}</p>
+              <p className="mt-0.5 line-clamp-2 text-[12px] leading-[17px] text-ink-3 max-sm:text-[12.5px] max-sm:leading-[18px]">{t.description}</p>
             </div>
-            <Button size="xs" variant="secondary" onClick={() => onSelect(t.slug)}>Select</Button>
+            <Button size="xs" variant="secondary" className="max-sm:h-9 max-sm:px-3.5 max-sm:text-[13px]" onClick={() => onSelect(t.slug)}>Select</Button>
           </li>
         ))}
       </ul>
@@ -208,7 +208,7 @@ function ReviewStep({ studentId, template, seed, onBack, backLabel, onCancel, on
           {check.missingRequiredFields.length ? `${check.missingRequiredFields.length} required ${check.missingRequiredFields.length === 1 ? "field" : "fields"} left` : "Fix the highlighted fields"}
         </span>
       ) : null}
-      <Button variant="secondary" size="sm" onClick={onCancel}>Cancel</Button>
+      <Button variant="secondary" size="sm" className="max-sm:hidden" onClick={onCancel}>Cancel</Button>
       <Button size="sm" onClick={generate} disabled={!valid || pending}>
         {pending ? <LoaderCircle className="animate-spin" /> : <Sparkles />} {pending ? "Generating…" : "Generate & Preview"}
       </Button>
@@ -246,14 +246,14 @@ function ReviewStep({ studentId, template, seed, onBack, backLabel, onCancel, on
       <div className="space-y-5">
         <p className="text-[12.5px] leading-5 text-ink-3">{template.description}</p>
         {selector ? (
-          <section aria-label="Person" className="rounded-xl bg-slate-50/70 p-3.5 ring-1 ring-slate-200/80">
+          <section aria-label="Person" className="rounded-xl bg-slate-50/70 p-3.5 ring-1 ring-slate-200/80 max-sm:rounded-none max-sm:bg-transparent max-sm:p-0 max-sm:ring-0">
             <div className="grid gap-x-4 sm:grid-cols-2">{renderField(selector)}</div>
             <p className="mt-2 text-[12px] leading-[17px] text-ink-3">Switching fills in that person’s saved details; anything you typed is kept.</p>
           </section>
         ) : null}
         {focus.length ? (
-          <section aria-labelledby="aff-required" className="rounded-xl bg-amber-50/50 p-4 ring-1 ring-amber-200/70">
-            <h3 id="aff-required" className="flex items-center gap-1.5 text-[13px] font-semibold text-amber-900">
+          <section aria-labelledby="aff-required" className="rounded-xl bg-amber-50/50 p-4 ring-1 ring-amber-200/70 max-sm:rounded-none max-sm:border-t max-sm:border-slate-100 max-sm:bg-transparent max-sm:px-0 max-sm:pb-0 max-sm:ring-0">
+            <h3 id="aff-required" className="flex items-center gap-1.5 text-[13px] font-semibold text-amber-900 max-sm:text-[14.5px]">
               <FilePen className="size-4" /> Required Details to Complete
               <span className="tabular ml-1 rounded-full bg-amber-100 px-1.5 text-[11px] font-semibold text-amber-800">{focus.length}</span>
             </h3>
@@ -268,7 +268,7 @@ function ReviewStep({ studentId, template, seed, onBack, backLabel, onCancel, on
           if (!fields.length) return null;
           return (
             <section key={g.title} aria-label={g.title}>
-              <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-4">{g.title}</h3>
+              <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-4 max-sm:text-[14px] max-sm:normal-case max-sm:tracking-normal max-sm:text-ink max-sm:text-[14.5px]">{g.title}</h3>
               <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">{fields.map(renderField)}</div>
             </section>
           );

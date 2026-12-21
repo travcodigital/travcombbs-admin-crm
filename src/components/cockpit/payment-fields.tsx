@@ -14,7 +14,7 @@ export function MoneyInput({ id, currency, value, onChange, placeholder, readOnl
 }) {
   const symbol = currencySymbol(currency);
   return (
-    <label className={cn("flex h-9 min-w-0 items-center gap-2 rounded-lg px-3 ring-1 transition-shadow focus-within:ring-2 focus-within:ring-blue-500",
+    <label className={cn("flex h-9 max-sm:h-11 min-w-0 items-center gap-2 rounded-lg px-3 ring-1 transition-shadow focus-within:ring-2 focus-within:ring-blue-500",
       readOnly ? "bg-slate-50 ring-slate-900/[0.06]" : "bg-white ring-slate-900/[0.12]")}>
       <span className={cn("figure shrink-0 text-center text-[13px] font-semibold text-ink-3", symbol.length > 1 ? "min-w-6" : "w-3")} aria-hidden>{symbol}</span>
       <input id={id} inputMode="decimal" autoComplete="off" readOnly={readOnly} placeholder={placeholder ?? "0.00"} value={value} autoFocus={autoFocus}

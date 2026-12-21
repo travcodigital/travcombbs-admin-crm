@@ -16,7 +16,9 @@ export function useRevealActiveTab(strip: RefObject<HTMLElement | null>, active:
       if (!tab || nav.scrollWidth <= nav.clientWidth) return;
       const n = nav.getBoundingClientRect();
       const t = tab.getBoundingClientRect();
-      if (t.left < n.left || t.right > n.right) nav.scrollBy({ left: t.left - n.left - (n.width - t.width) / 2 });
+      // A strip with side padding (phone gutters) also counts a tab touching the screen edge as hidden.
+      const inset = parseFloat(getComputedStyle(nav).paddingLeft) || 0;
+      if (t.left < n.left + inset - 1 || t.right > n.right - inset + 1) nav.scrollBy({ left: t.left - n.left - (n.width - t.width) / 2 });
     };
     reveal();
     const observer = new ResizeObserver(reveal);

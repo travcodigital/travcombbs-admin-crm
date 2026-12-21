@@ -57,13 +57,14 @@ function Tag({ children, className }: { children: ReactNode; className?: string 
 function Row({ icon, tone, title, meta, children, details, muted, drop }: { icon: ReactNode; tone: IconTone; title: ReactNode; meta?: ReactNode; children?: ReactNode; details?: ReactNode; muted?: boolean; step?: Item;
   /** Drop files anywhere on the row (useFileDrop); the row looks the same at rest. */ drop?: { handlers: FileDropHandlers; active: boolean } }) {
   return <li className={cn("list-none transition-colors duration-150", drop?.active && DROP_ACTIVE)} {...drop?.handlers}>
-    <div className="flex min-h-[60px] flex-wrap items-center gap-x-3 gap-y-2 px-3 py-3 sm:px-4 transition-colors duration-150 hover:bg-slate-50/60">
+    <div className="flex min-h-[60px] flex-wrap items-center gap-x-3 gap-y-2 px-3 py-3 sm:px-4 max-sm:gap-y-1 max-sm:px-4 transition-colors duration-150 hover:bg-slate-50/60">
       <RowIcon tone={tone}>{icon}</RowIcon>
       <div className="min-w-0 flex-1 basis-40">
-        <p className={cn("text-[13.5px] font-medium leading-5", muted ? "text-ink-3" : "text-ink")}>{title}</p>
+        <p className={cn("text-[13.5px] font-medium leading-5 max-sm:text-[14.5px]", muted ? "text-ink-3" : "text-ink")}>{title}</p>
         {meta ? <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] leading-[18px] text-ink-3">{meta}</div> : null}
       </div>
-      {children ? <div className="flex flex-wrap items-center justify-end gap-2">{children}</div> : null}
+      {/* Phones: status then actions on one line under the title. */}
+      {children ? <div className="flex flex-wrap items-center justify-end gap-2 max-sm:w-full max-sm:gap-1 max-sm:pl-11 max-sm:[&>*:first-child]:mr-auto">{children}</div> : null}
     </div>
     {details}
   </li>;
@@ -85,10 +86,10 @@ export function FileChip({ file, replace }: { file: DmsFile; replace?: (file: Fi
     const url = await openStoredFile("student-documents", file.storage_path, download, name);
     if (url && !download) setPreview(url);
   }
-  return <div {...(replace ? drop.handlers : {})} className={cn("flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-2 text-[12px] ring-1 ring-slate-900/[0.05] transition-colors duration-150", drop.active && DROP_ACTIVE)}>
+  return <div {...(replace ? drop.handlers : {})} className={cn("flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-2 text-[12px] ring-1 ring-slate-900/[0.05] transition-colors duration-150 max-sm:gap-x-1 max-sm:gap-y-0 max-sm:rounded-lg max-sm:bg-slate-50 max-sm:pb-0.5 max-sm:text-[13px] max-sm:ring-0", drop.active && DROP_ACTIVE)}>
     <FileText size={15} className="shrink-0 text-blue-500" />
-    <div className="min-w-0 flex-1 basis-32 break-all">
-      <p className="font-medium text-ink">{file.file_name}</p>
+    <div className="min-w-0 flex-1 basis-32 break-all max-sm:basis-[calc(100%-1.5rem)] max-sm:pl-1">
+      <p className="font-medium text-ink max-sm:line-clamp-1">{file.file_name}</p>
       <p className="text-[11.5px] text-ink-3"><span className="figure">v{file.version_number}</span> · <span className="tabular">{formatDateTime(file.uploaded_at)}</span> · {staffName(file.uploaded_by) ?? "Staff"}{linked && <> · <span className="figure text-blue-600">{linked.payment_ref}</span></>}</p>
     </div>
     <button type="button" className={miniBtn} onClick={() => open(false)}>Preview</button>
@@ -207,7 +208,7 @@ function TestScheduleEditor({ item, view }: { item: Item; view: ViewOpts }) {
 
   return <Row icon={<CalendarClock />} tone="violet" title={item.title}
     meta={<>{tagFor(item, view)}<span>No upload</span>{dot}<span>Syncs to Student Details</span>{item.is_optional && <>{dot}<span>Optional</span></>}</>}
-    details={<div className="flex flex-wrap items-center gap-2 px-4 pb-3.5 sm:pl-[60px]">
+    details={<div className="flex flex-wrap items-center gap-2 px-4 pb-3.5 sm:pl-[60px] max-sm:pl-[60px]">
       <div role="radiogroup" aria-label="Test Schedule status" className="inline-flex max-w-full flex-wrap rounded-full bg-slate-100 p-0.5 max-sm:rounded-2xl">
         {(Object.keys(TEST_SCHEDULE) as TestScheduleStatus[]).map(key => {
           const active = s.test_schedule_status === key;
@@ -393,7 +394,7 @@ export function OperationalRow({ item, view, onRemove }: { item: Item; view: Vie
     details={<>
       <UploadQueue itemId={item.id} className="px-4 pb-2.5 sm:pl-[60px]" />
       <ParentOcrStatusLine item={item} files={files} className="px-4 pb-2.5 sm:pl-[60px]" />
-      {expanded && <fieldset disabled={busy || readOnly} className="mx-4 mb-3 sm:ml-[60px] space-y-3 rounded-xl bg-slate-50/80 p-4 text-[12px]">
+      {expanded && <fieldset disabled={busy || readOnly} className="mx-4 mb-3 sm:ml-[60px] space-y-3 rounded-xl bg-slate-50/80 p-4 text-[12px] max-sm:rounded-none max-sm:bg-transparent max-sm:p-0 max-sm:pb-1">
         <label className="block"><span className="micro-label">Remarks</span><Textarea className="mt-1 min-h-16 bg-white text-[13px]" value={notes} onChange={event => setNotes(event.target.value)} maxLength={10000} /></label>
         {!readOnly && notes !== (item.remarks ?? "") && <button type="button" className={softBtn} onClick={() => save({ remarks: notes || null })}>Save remarks</button>}
         {canUpload && <label className={cn("flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-white p-3.5 font-medium text-ink-2 transition-colors duration-150 hover:border-blue-400 hover:text-blue-600 focus-within:ring-2 focus-within:ring-blue-500/30", boxDrop.active && DROP_ACTIVE)}
@@ -441,7 +442,7 @@ export function NameDiversion({ item, rows, view }: { item: Item; rows: Item[]; 
     meta={<>{tagFor(item, view)}<span>{rows.length ? `${rows.length} ${rows.length === 1 ? "person" : "people"} selected` : "Select each person who needs one"}</span></>}
     details={<>
       <AttachedFiles itemId={item.id} />
-      {rows.length > 0 && <ul className="divide-y divide-slate-100 pb-1 pl-2 sm:pl-6">
+      {rows.length > 0 && <ul className="divide-y divide-slate-100 pb-1 pl-2 sm:pl-6 max-sm:border-t max-sm:border-slate-100 max-sm:pl-0">
         {rows.map(row => <ItemRow key={row.id} item={row} view={{ ...view, showTag: false }} onRemove={busy || !row.person ? undefined : () => select(row.person!, false)} />)}
       </ul>}
     </>}>
@@ -507,7 +508,7 @@ export function MarksheetApostille({ slot }: { slot: VisaApostille }) {
     drop={canAdd ? rowDrop : undefined}
     meta={<><Tag>Apostille</Tag><span>Optional</span>{dot}<span>{hasOriginal ? "Original from Onboarding" : "Upload the original in Stage 01 first"}</span></>}
     details={<>
-      {expanded && <div className="mx-4 mb-3 sm:ml-[60px] space-y-2 rounded-xl bg-slate-50/80 p-4">
+      {expanded && <div className="mx-4 mb-3 sm:ml-[60px] space-y-2 rounded-xl bg-slate-50/80 p-4 max-sm:rounded-none max-sm:bg-transparent max-sm:p-0 max-sm:pb-1">
         <p className="micro-label">Original · Onboarding</p>
         {hasOriginal ? <FileHistory files={originals} /> : <p className="text-[12px] text-ink-3">Upload the original in Stage 01 first.</p>}
         {completed && <><p className="micro-label pt-1">Apostilled · Visa Application</p>
@@ -572,7 +573,7 @@ export function Checklist({ items, view, parent = null, marksheets = [] }: { ite
       const done = tally.count > 0 && tally.done === tally.count;
       return <li key={item.id} className="list-none">
         <details open className="group">
-          <summary className="flex min-h-[60px] cursor-pointer list-none items-center gap-3 px-3 py-3 sm:px-4 transition-colors duration-150 hover:bg-slate-50/60 [&::-webkit-details-marker]:hidden">
+          <summary className="flex min-h-[60px] cursor-pointer list-none items-center gap-3 px-3 py-3 sm:px-4 max-sm:px-4 transition-colors duration-150 hover:bg-slate-50/60 [&::-webkit-details-marker]:hidden">
             <RowIcon tone={done ? "emerald" : "amber"}>{done ? <CircleCheckBig /> : <Folder />}</RowIcon>
             <div className="min-w-0 flex-1">
               <p className="break-words text-[13.5px] font-semibold text-ink sm:truncate">{item.title}</p>
@@ -585,7 +586,7 @@ export function Checklist({ items, view, parent = null, marksheets = [] }: { ite
             <ChevronDown size={16} className="shrink-0 text-ink-4 transition-transform duration-150 group-open:rotate-180" />
           </summary>
           <AttachedFiles itemId={item.id} />
-          <ul className="divide-y divide-slate-100 pb-1 pl-2 sm:pl-6">
+          <ul className="divide-y divide-slate-100 pb-1 pl-2 sm:pl-6 max-sm:border-t max-sm:border-slate-100 max-sm:pl-0">
             <Checklist items={items} view={{ ...view, showTag: false }} parent={item.id} />
             {linked.map(marksheet => <MarksheetApostille key={marksheet.grade} slot={marksheet} />)}
           </ul>
@@ -611,7 +612,7 @@ function FileLink({ file }: { file: DmsFile }) {
   }
   return <>
     <button type="button" onClick={open} title={`Preview ${file.file_name}`}
-      className="inline-flex min-w-0 max-w-full items-center gap-1 truncate text-[12px] font-medium text-blue-600 hover:text-blue-700 hover:underline">
+      className="inline-flex min-w-0 max-w-full items-center gap-1 truncate text-[12px] font-medium text-blue-600 max-sm:min-h-9 max-sm:text-[12.5px] max-sm:text-ink-3 hover:text-blue-700 hover:underline">
       <FileText size={12} className="shrink-0" /><span className="truncate">{file.file_name}</span>
       {file.version_number > 1 ? <span className="figure shrink-0 text-[10.5px] font-normal text-ink-4">v{file.version_number}</span> : null}
     </button>
@@ -621,7 +622,8 @@ function FileLink({ file }: { file: DmsFile }) {
   </>;
 }
 
-const slotCls = "list-none rounded-xl border border-slate-200/80 bg-white px-3 py-2.5";
+/** Phones: slots are flat rows split by a hairline (the drawer is the only surface). */
+const slotCls = "list-none rounded-xl border border-slate-200/80 bg-white px-3 py-2.5 max-sm:rounded-none max-sm:border-0 max-sm:border-b max-sm:border-slate-100 max-sm:px-0 max-sm:py-3";
 const compactUpload = "inline-flex h-9 sm:h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-blue-600 px-2.5 text-[12px] font-semibold text-white shadow-sm transition-colors duration-150 hover:bg-blue-700 focus-within:ring-2 focus-within:ring-blue-500/40 [&_svg]:size-3.5";
 
 /**
@@ -639,22 +641,23 @@ function DocumentSlot({ item, label }: { item: Item; /** Shorter title inside a 
   const drop = useFileDrop(upload, { disabled: !canUpload, multiple: true });
   return <li className={cn(slotCls, "min-w-0 transition-colors duration-150", drop.active && DROP_ACTIVE)} {...drop.handlers}>
     <div className="flex min-w-0 items-center gap-2">
-      <p className={cn("min-w-0 flex-1 truncate text-[13px] font-medium", item.status === "not_applicable" ? "text-ink-3" : "text-ink")} title={item.title}>
+      {uploaded ? <CircleCheckBig aria-hidden className="size-[18px] shrink-0 text-emerald-600 sm:hidden" /> : null}
+      <p className={cn("min-w-0 flex-1 truncate text-[13px] font-medium max-sm:whitespace-normal max-sm:text-[14.5px] max-sm:leading-5", item.status === "not_applicable" ? "text-ink-3" : "text-ink")} title={item.title}>
         {label ?? item.title}
         {item.is_optional && !item.person ? <span className="ml-1.5 text-[11.5px] font-normal text-ink-4">Optional</span> : null}
         {item.condition_rule !== "none" ? <span className="ml-1.5 text-[11.5px] font-normal text-ink-4">{conditions[item.condition_rule]}</span> : null}
       </p>
-      <Pill tone={uploaded ? "emerald" : "amber"} label={uploaded ? "Uploaded" : "Pending"} />
-      {canUpload && <label className={compactUpload}>
+      <span className={cn("inline-flex shrink-0", uploaded && "max-sm:sr-only")}><Pill tone={uploaded ? "emerald" : "amber"} label={uploaded ? "Uploaded" : "Pending"} /></span>
+      {canUpload && <label className={cn(compactUpload, uploaded && "max-sm:-mr-2 max-sm:bg-transparent max-sm:text-blue-600 max-sm:shadow-none max-sm:hover:bg-blue-50")}>
         <Upload /> {uploading ? "Uploading…" : files.length ? "Add" : "Upload"}
         <input aria-label={`Upload to ${item.title}`} className="sr-only" type="file" multiple accept={ACCEPT_ATTR}
           onChange={event => { upload(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
       </label>}
     </div>
-    {files.length > 0 && <ul className="mt-1.5 space-y-1">
+    {files.length > 0 && <ul className="mt-1.5 space-y-1 max-sm:mt-0 max-sm:space-y-0 max-sm:pl-[26px]">
       {files.map(file => <SlotFile key={file.id} file={file} onReplace={canUpload ? next => upload([next], file.id) : undefined} />)}
     </ul>}
-    <ParentOcrStatusLine item={item} files={files} className="mt-1.5" />
+    <ParentOcrStatusLine item={item} files={files} className={cn("mt-1.5 max-sm:mt-0", uploaded && "max-sm:pl-[26px]")} />
     <UploadQueue itemId={item.id} className="mt-2" />
   </li>;
 }
@@ -664,7 +667,7 @@ function SlotFile({ file, onReplace }: { file: DmsFile; onReplace?: (file: File)
   const drop = useFileDrop(files => onReplace?.(files[0]), { disabled: !onReplace });
   return <li {...(onReplace ? drop.handlers : {})} className={cn("flex min-w-0 items-center gap-2 rounded-md transition-colors duration-150", drop.active && DROP_ACTIVE)}>
     <span className="min-w-0 flex-1"><FileLink file={file} /></span>
-    {onReplace && <label className="shrink-0 cursor-pointer rounded-md px-2 py-2 text-[11.5px] sm:px-1.5 sm:py-0.5 font-medium text-ink-3 hover:bg-slate-100 hover:text-ink focus-within:ring-2 focus-within:ring-blue-500/30">
+    {onReplace && <label className="shrink-0 cursor-pointer rounded-md px-2 py-2 text-[11.5px] sm:px-1.5 sm:py-0.5 font-medium text-ink-3 max-sm:-mr-2 max-sm:text-[12.5px] max-sm:text-blue-600 hover:bg-slate-100 hover:text-ink focus-within:ring-2 focus-within:ring-blue-500/30">
       Replace<input aria-label={`Replace ${file.file_name}`} className="sr-only" type="file" accept={ACCEPT_ATTR}
         onChange={event => { const next = event.target.files?.[0]; if (next) onReplace(next); event.target.value = ""; }} />
     </label>}
@@ -672,7 +675,7 @@ function SlotFile({ file, onReplace }: { file: DmsFile; onReplace?: (file: File)
 }
 
 /** Grid for document-heavy steps (e.g. Stage 01 · Document Collection): one column on mobile, two equal columns from md. */
-export const SLOT_GRID = "grid grid-cols-1 gap-3 md:grid-cols-2";
+export const SLOT_GRID = "grid grid-cols-1 gap-3 md:grid-cols-2 max-sm:gap-0";
 /** In the 2-column grid, rows that are not plain document slots span both columns. */
 const FULL_ROW = "md:col-span-2";
 
@@ -712,9 +715,9 @@ export function CompactChecklist({ items, parent = null, grid = false }: { items
   const hidden = rows.filter(item => !item.is_folder && item.status === "not_applicable"
     && (item.condition_rule === "none" || data.dmsFiles.some(file => file.dms_item_id === item.id)));
   const slot = (item: Item) => {
-    if (item.special_kind === "name_diversion") return <li key={item.id} className={cn(slotCls, "p-0", wide)}><ul><NameDiversion item={item} view={view} rows={items.filter(child => child.parent_item_id === item.id)} /></ul></li>;
+    if (item.special_kind === "name_diversion") return <li key={item.id} className={cn(slotCls, "p-0 max-sm:-mx-4 max-sm:py-0", wide)}><ul><NameDiversion item={item} view={view} rows={items.filter(child => child.parent_item_id === item.id)} /></ul></li>;
     if (item.special_kind === "test_schedule" || item.payment_category || item.is_activation_payment || isManualTask(item))
-      return <li key={item.id} className={cn(slotCls, "overflow-hidden p-0", wide)}><ul><ItemRow item={item} view={view} /></ul></li>;
+      return <li key={item.id} className={cn(slotCls, "overflow-hidden p-0 max-sm:-mx-4 max-sm:py-0", wide)}><ul><ItemRow item={item} view={view} /></ul></li>;
     return <DocumentSlot key={item.id} item={item} />;
   };
   return <>
@@ -744,18 +747,18 @@ export function CompactChecklist({ items, parent = null, grid = false }: { items
  * the same DocumentSlot (upload, preview, replace, history in Documents) plus its OCR status line.
  */
 function ParentIdentityGroup({ items, className }: { items: Item[]; className?: string }) {
-  return <li className={cn("list-none space-y-1.5 pt-1", className)}>
-    <p className="flex flex-wrap items-baseline gap-x-2 px-1 text-[12px] font-semibold text-ink-2">
-      Parents’ identity documents<span className="text-[11.5px] font-normal text-ink-4">Details are read automatically for the affidavits</span>
+  return <li className={cn("list-none space-y-1.5 pt-1 max-sm:pt-5", className)}>
+    <p className="flex flex-wrap items-baseline gap-x-2 px-1 text-[12px] font-semibold text-ink-2 max-sm:px-0 max-sm:text-[15px] max-sm:text-ink">
+      Parents’ identity documents<span className="text-[11.5px] font-normal text-ink-4 max-sm:text-[12.5px] max-sm:text-ink-3">Details are read automatically for the affidavits</span>
     </p>
-    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+    <div className="grid grid-cols-1 gap-3 md:grid-cols-2 max-sm:gap-0">
       {PARENT_ROLES.map(role => {
         const mine = items.filter(item => item.parent_identity_role === role)
           .sort((a, b) => IDENTITY_DOC_TYPES.indexOf(a.parent_identity_doc!) - IDENTITY_DOC_TYPES.indexOf(b.parent_identity_doc!));
         if (!mine.length) return null;
-        return <section key={role} aria-label={`${PARENT_ROLE_LABEL[role]}’s identity documents`} className="min-w-0 space-y-1.5">
-          <h4 className="px-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-4">{PARENT_ROLE_LABEL[role]}</h4>
-          <ul className="space-y-1.5">{mine.map(item => <DocumentSlot key={item.id} item={item} label={PARENT_DOC_LABEL[item.parent_identity_doc!]} />)}</ul>
+        return <section key={role} aria-label={`${PARENT_ROLE_LABEL[role]}’s identity documents`} className="min-w-0 space-y-1.5 max-sm:space-y-0">
+          <h4 className="px-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-4 max-sm:px-0 max-sm:pt-2 max-sm:text-[13px] max-sm:normal-case max-sm:tracking-normal max-sm:text-ink-3">{PARENT_ROLE_LABEL[role]}</h4>
+          <ul className="space-y-1.5 max-sm:space-y-0">{mine.map(item => <DocumentSlot key={item.id} item={item} label={PARENT_DOC_LABEL[item.parent_identity_doc!]} />)}</ul>
         </section>;
       })}
     </div>

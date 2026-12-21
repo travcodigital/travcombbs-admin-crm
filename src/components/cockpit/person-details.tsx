@@ -138,14 +138,14 @@ export function PersonDetails() {
 
   const isDirty = dirty(active);
   return (
-    <div className="rounded-xl ring-1 ring-slate-200/80">
-      <div role="tablist" aria-label="Person" className="flex flex-wrap items-center gap-1 border-b border-slate-100 px-2.5 py-2">
+    <div className="rounded-xl ring-1 ring-slate-200/80 max-sm:rounded-none max-sm:ring-0">
+      <div role="tablist" aria-label="Person" className="flex flex-wrap items-center gap-1 border-b border-slate-100 px-2.5 py-2 max-sm:grid max-sm:grid-cols-3 max-sm:gap-0 max-sm:rounded-lg max-sm:border-b-0 max-sm:bg-slate-100 max-sm:p-1">
         {PERSON_ROLES.map((r) => {
           const count = filled(saved(r.key));
           const selected = r.key === active;
           return (
             <button key={r.key} type="button" role="tab" aria-selected={selected} onClick={() => { setActive(r.key); setErrors({}); setJustSaved(null); }}
-              className={cn("flex h-9 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium transition-colors sm:h-7",
+              className={cn("flex h-9 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium transition-colors max-sm:justify-center max-sm:rounded-md max-sm:text-[13.5px] sm:h-7",
                 selected ? "bg-slate-900 text-white" : "text-ink-3 hover:bg-slate-100 hover:text-ink")}>
               {r.label}
               {dirty(r.key) ? <span title="Unsaved changes" className="size-1.5 rounded-full bg-amber-400" />
@@ -154,12 +154,12 @@ export function PersonDetails() {
           );
         })}
       </div>
-      <div role="tabpanel" className="space-y-4 px-3 pb-3.5 pt-3 sm:px-3.5">
+      <div role="tabpanel" className="space-y-4 px-3 pb-3.5 pt-3 max-sm:space-y-5 max-sm:px-0 max-sm:pt-4 sm:px-3.5">
         {SECTIONS.map((section) => {
           const details = detailsFor(active).filter((d) => d.section === section.key);
           return (
             <section key={section.key} aria-label={section.title}>
-              <h4 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-4">{section.title}</h4>
+              <h4 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-4 max-sm:text-[13.5px] max-sm:normal-case max-sm:tracking-normal max-sm:text-ink-2">{section.title}</h4>
               <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
                 {section.key === "passport" && ownPassportName?.value ? (
                   <Field label={`${PERSON_ROLES.find((r) => r.key === active)!.label}’s Name as per own Passport`} htmlFor={`pd-${active}-own-passport-name`}
@@ -211,7 +211,7 @@ export function PersonDetails() {
           );
         })}
       </div>
-      <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 px-3 py-2.5 sm:px-3.5">
+      <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 px-3 py-2.5 max-sm:px-0 max-sm:pt-3 max-sm:[&>button]:h-11 max-sm:[&>button]:w-full sm:px-3.5">
         <p className="min-w-0 flex-1 basis-40 text-[12px] text-ink-3">
           {isDirty ? <span className="text-amber-700">Unsaved changes</span>
             : justSaved === active ? <span className="inline-flex items-center gap-1 text-emerald-700"><Check className="size-3.5" /> Saved</span>
@@ -235,5 +235,5 @@ function ProvenanceCue({ source }: { source: ParentFieldValue["source"] }) {
   return label ? <span className={cn("text-[11px] font-medium", CUE_TONE[source])}>{label}</span> : null;
 }
 function ReviewLink({ onClick }: { onClick: () => void }) {
-  return <button type="button" onClick={onClick} className="-my-1 inline-flex py-1 font-medium text-blue-600 hover:text-blue-700 hover:underline">Review</button>;
+  return <button type="button" onClick={onClick} className="-my-1 inline-flex py-1 max-sm:-my-2 max-sm:py-2 font-medium text-blue-600 hover:text-blue-700 hover:underline">Review</button>;
 }

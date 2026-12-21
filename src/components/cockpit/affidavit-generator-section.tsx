@@ -29,15 +29,15 @@ export function AffidavitGeneratorSection() {
 
       <div className="px-4 py-4 sm:px-5">
         <div className="mb-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-          <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-4">Saved Person Details</h3>
-          <span className="text-[11.5px] text-ink-4">Saved once · pre-fills every affidavit · never changes the CRM profile</span>
+          <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-4 max-sm:text-[14px] max-sm:normal-case max-sm:tracking-normal max-sm:text-ink max-sm:text-[14.5px]">Saved Person Details</h3>
+          <span className="text-[11.5px] text-ink-4 max-sm:text-[12.5px] max-sm:text-ink-3">Saved once · pre-fills every affidavit · never changes the CRM profile</span>
         </div>
         <PersonDetails />
       </div>
 
       <div className="border-t border-slate-100 px-4 pb-4 pt-3.5 sm:px-5">
         <div className="mb-2 flex items-center gap-2">
-          <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-4">Generated Affidavits</h3>
+          <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-4 max-sm:text-[14px] max-sm:normal-case max-sm:tracking-normal max-sm:text-ink max-sm:text-[14.5px]">Generated Affidavits</h3>
           {history.length ? <span className="tabular rounded-full bg-slate-100 px-1.5 text-[11px] font-semibold text-ink-3">{history.length}</span> : null}
         </div>
         {!available ? (
@@ -45,12 +45,12 @@ export function AffidavitGeneratorSection() {
             <CircleAlert className="size-4 shrink-0" /> History is unavailable until database migration 042 is applied.
           </p>
         ) : history.length === 0 ? (
-          <div className="rounded-xl ring-1 ring-slate-200/70">
+          <div className="rounded-xl ring-1 ring-slate-200/70 max-sm:rounded-none max-sm:ring-0">
             <EmptyState compact icon={<FileSignature />} title="No affidavits generated yet"
               description="Generated versions appear here with their DOCX / PDF downloads. Regenerating creates a new version; earlier ones are kept." />
           </div>
         ) : (
-          <ul className="divide-y divide-slate-100 rounded-xl ring-1 ring-slate-200/70">
+          <ul className="divide-y divide-slate-100 rounded-xl ring-1 ring-slate-200/70 max-sm:rounded-none max-sm:ring-0">
             {history.map((entry) => (
               <HistoryRow key={entry.id} entry={entry} by={staffName(entry.generated_by) ?? "—"}
                 onPreview={() => open({ kind: "preview", entry })}
@@ -68,20 +68,20 @@ export function AffidavitGeneratorSection() {
 function HistoryRow({ entry, by, onPreview, onRegenerate }: { entry: AffidavitHistoryEntry; by: string; onPreview: () => void; onRegenerate: () => void }) {
   const ready = entry.pdf_status === "ready";
   return (
-    <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-3 sm:px-3.5 sm:py-2.5 transition-colors hover:bg-slate-50/60">
+    <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-3 max-sm:px-0 sm:px-3.5 sm:py-2.5 transition-colors hover:bg-slate-50/60">
       <div className="min-w-0 flex-1 basis-56">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="min-w-0 break-words text-[13px] font-semibold text-ink sm:truncate">{templateLabel(entry.template_slug, entry.affidavit_name)}</span>
+          <span className="min-w-0 break-words text-[13px] font-semibold text-ink max-sm:text-[14.5px] sm:truncate">{templateLabel(entry.template_slug, entry.affidavit_name)}</span>
           <span className="tabular rounded-full bg-indigo-50 px-1.5 py-px text-[11px] font-semibold text-indigo-700">v{entry.version}</span>
-          <span className="rounded bg-slate-100 px-1 py-px text-[10.5px] font-semibold tracking-[0.04em] text-ink-2">DOCX</span>
+          <span className="max-sm:hidden rounded bg-slate-100 px-1 py-px text-[10.5px] font-semibold tracking-[0.04em] text-ink-2">DOCX</span>
           <span title={ready ? "PDF available" : entry.pdf_status === "failed" ? "PDF conversion failed" : "PDF not produced (converter not configured)"}
-            className={cn("rounded px-1 py-px text-[10.5px] font-semibold tracking-[0.04em]", ready ? "bg-slate-100 text-ink-2" : "bg-slate-50 text-ink-4 line-through")}>PDF</span>
+            className={cn("max-sm:hidden rounded px-1 py-px text-[10.5px] font-semibold tracking-[0.04em]", ready ? "bg-slate-100 text-ink-2" : "bg-slate-50 text-ink-4 line-through")}>PDF</span>
         </div>
-        <p className="mt-0.5 text-[12px] text-ink-3">
+        <p className="mt-0.5 text-[12px] text-ink-3 max-sm:text-[12.5px]">
           <time dateTime={entry.created_at} className="tabular">{formatDateTime(entry.created_at)} IST</time> · {by}
         </p>
       </div>
-      <div className="flex flex-wrap items-center gap-1.5 max-sm:w-full max-sm:[&>*]:h-9">
+      <div className="flex flex-wrap items-center gap-1.5 max-sm:grid max-sm:w-full max-sm:grid-cols-2 max-sm:gap-2 max-sm:[&>*]:h-10 max-sm:[&>*]:w-full max-sm:[&>*]:justify-center max-sm:[&>*]:text-[13.5px] max-sm:[&>*:first-child]:-order-2 max-sm:[&>*:last-child]:-order-1">
         <Button size="xs" variant="ghost" onClick={onPreview}><Eye /> Preview</Button>
         <a href={entry.endpoints.docx.download} className={buttonClasses("secondary", "xs")}><Download /> DOCX</a>
         <PdfDownloadButton entry={entry} size="xs" />

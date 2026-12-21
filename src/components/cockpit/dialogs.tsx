@@ -99,7 +99,7 @@ export function DeleteStudentModal({ open, onClose }: { open: boolean; onClose: 
 }
 
 // ---------------------------------------------------------------- Edit student (021 bento modal)
-const editPill = "inline-flex h-9 items-center justify-center gap-1.5 rounded-full px-4 text-[13px] font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-60 [&_svg]:size-4";
+const editPill = "inline-flex h-9 items-center justify-center gap-1.5 rounded-full px-4 text-[13px] font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-60 max-sm:h-11 max-sm:flex-1 max-sm:rounded-lg max-sm:text-[14px] max-sm:shadow-none [&_svg]:size-4";
 const formatAadhaar = (v: string) => v.replace(/\D/g, "").slice(0, 12).replace(/(\d{4})(?=\d)/g, "$1 ");
 
 export function EditStudentDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -166,7 +166,7 @@ export function EditStudentDrawer({ open, onClose }: { open: boolean; onClose: (
   const courses = [...new Set([form.course, ...COURSES].filter(Boolean))];
 
   return (
-    <Modal open={open} onClose={() => !pending && onClose()} size="lg" className="rounded-2xl border-0" bodyClassName="bg-canvas px-6 py-5"
+    <Modal open={open} onClose={() => !pending && onClose()} size="lg" className="rounded-2xl border-0" bodyClassName="bg-canvas px-6 py-5 max-sm:bg-white max-sm:px-4 max-sm:py-4"
       title="Edit student" description="Changes are written to the activity log."
       footer={
         <>
@@ -176,7 +176,8 @@ export function EditStudentDrawer({ open, onClose }: { open: boolean; onClose: (
           </button>
         </>
       }>
-      <div className="space-y-5">
+      {/* Phones: the sheet is the surface, so each group is a plain section. */}
+      <div className="space-y-5 max-sm:space-y-0 max-sm:divide-y max-sm:divide-slate-100 max-sm:[&>section]:rounded-none max-sm:[&>section]:px-0 max-sm:[&>section]:py-5 max-sm:[&>section]:shadow-none max-sm:[&>section]:ring-0 max-sm:[&>section:first-child]:pt-0">
         <FormCard icon={<GraduationCap />} tone="blue" title="Academic & Qualification">
           <div className="grid gap-4 sm:grid-cols-3">
             <Field label="Course" htmlFor="edit-course" error={errors.course}>
@@ -235,7 +236,7 @@ export function EditStudentDrawer({ open, onClose }: { open: boolean; onClose: (
             {text("email", "Email", { type: "email" })}
           </div>
           <div className="border-t border-slate-100 pt-4">
-            <p className="mb-3 text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-4">Parents&apos; contact &amp; alternative number</p>
+            <p className="mb-3 text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-4 max-sm:text-[13.5px] max-sm:normal-case max-sm:tracking-normal max-sm:text-ink-2">Parents&apos; contact &amp; alternative number</p>
             <ParentContactFields idPrefix="edit" value={form} errors={errors} onChange={(k, v) => set(k, v)} />
           </div>
         </FormCard>

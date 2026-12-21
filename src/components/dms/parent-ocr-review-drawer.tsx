@@ -69,7 +69,7 @@ async function readParentDocument(studentId: string, dmsFileId: string, slot: Pa
   }
 }
 
-const quietBtn = "inline-flex h-9 sm:h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11.5px] font-semibold text-blue-600 transition-colors duration-150 hover:bg-blue-50 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:size-3";
+const quietBtn = "inline-flex h-9 sm:h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11.5px] font-semibold text-blue-600 max-sm:-mr-1.5 max-sm:text-[13px] max-sm:font-medium transition-colors duration-150 hover:bg-blue-50 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:size-3";
 
 /**
  * One line under a parent document slot: OCR chip · masked number · Review / Review changes · Retry OCR. Renders
@@ -100,9 +100,9 @@ export function ParentOcrStatusLine({ item, files, className }: { item: Item; fi
     await readParentDocument(data.student.id, target, slotKey!).finally(() => setBusy(false));
   }
 
-  return <div className={cn("flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1", className)}>
+  return <div className={cn("flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 max-sm:min-h-9 max-sm:gap-x-2", className)}>
     <ParentOcrChipView chip={chip} busy={busy} />
-    {masked && <span className="figure text-[11.5px] text-ink-3" title="Masked — open Review to see the full number">{masked}</span>}
+    {masked && <span className="figure text-[11.5px] text-ink-3 max-sm:text-[12.5px]" title="Masked — open Review to see the full number">{masked}</span>}
     {chip.replaced && !busy && <span className="text-[11.5px] text-ink-4">New upload · verified details stay in use until approved</span>}
     <span className="flex-1" />
     {chip.retry && !busy && target && <button type="button" className={quietBtn} onClick={retry}><RotateCcw /> {chip.retry}</button>}
@@ -209,8 +209,8 @@ function ReviewBody({ slot, latest, verified, onDone }: { slot: ParentSlotKey; l
           ? <>Verified {formatDateTime(latest.verified_at)}{staffName(latest.verified_by) ? ` · ${staffName(latest.verified_by)}` : ""}. Saving changes logs the corrected field names.</>
           : "Saved values pre-fill new affidavits. Affidavits already generated never change."}
       </p>
-      <Button size="sm" variant="secondary" onClick={onDone} disabled={pending} className="max-sm:h-10 max-sm:flex-1">Cancel</Button>
-      <Button size="sm" className="max-sm:h-10 max-sm:flex-[2]" onClick={save} disabled={pending || latest.status === "pending" || (alreadyVerified && unchanged)}>
+      <Button size="sm" variant="secondary" onClick={onDone} disabled={pending} className="max-sm:h-11 max-sm:flex-1">Cancel</Button>
+      <Button size="sm" className="max-sm:h-11 max-sm:flex-[2]" onClick={save} disabled={pending || latest.status === "pending" || (alreadyVerified && unchanged)}>
         {pending ? <LoaderCircle className="animate-spin" /> : <ShieldCheck />} {pending ? "Saving…" : alreadyVerified ? "Save changes" : "Save & Verify"}
       </Button>
     </div>
@@ -232,8 +232,8 @@ function OriginalFile({ file }: { file: DmsFile }) {
     const next = await openStoredFile("student-documents", file.storage_path, false, file.file_name).finally(() => setLoading(false));
     if (next) setUrl(next);
   }
-  return <div className="rounded-xl ring-1 ring-slate-200/80">
-    <div className="flex min-w-0 items-center gap-2 px-3 py-2">
+  return <div className="rounded-xl ring-1 ring-slate-200/80 max-sm:rounded-lg max-sm:bg-slate-50 max-sm:ring-0">
+    <div className="flex min-w-0 items-center gap-2 px-3 py-2 max-sm:py-1 max-sm:pr-1">
       <FileText className="size-4 shrink-0 text-blue-500" />
       <p className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-ink" title={file.file_name}>
         {file.file_name}{file.version_number > 1 ? <span className="figure ml-1.5 text-[11px] font-normal text-ink-4">v{file.version_number}</span> : null}
