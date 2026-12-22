@@ -50,8 +50,8 @@ export type EqeStatus = "not_started" | "in_progress" | "completed" | "not_appli
 // ---------------------------------------------------------------------------
 // Row shapes
 // ---------------------------------------------------------------------------
-/** 052: CRM access model — exactly one permanent Owner; everyone else Standard. */
-export type CrmRole = "owner" | "standard";
+/** 052 + 055: CRM access model — exactly one permanent Owner; everyone else Admin (`standard` before 055). */
+export type CrmRole = "owner" | "admin";
 export type CrmUserStatus = "active" | "removed";
 
 export type ProfileRow = {
@@ -86,6 +86,29 @@ export type DeletedStudentLogRow = {
   deleted_by_name: string;
   deleted_by_email: string;
   deleted_at: string;
+};
+
+/** 055: immutable, Owner-only Activity Logs entry (snapshots; written only by database triggers). */
+export type SystemActivityLogRow = {
+  id: string;
+  action: string;
+  category: import("@/lib/activity-log-model").ActivityCategory;
+  entity_type: string;
+  entity_id: string | null;
+  entity_label: string;
+  summary: string;
+  metadata: Record<string, Json>;
+  actor_user_id: string | null;
+  actor_name: string;
+  actor_email: string;
+  actor_role: CrmRole;
+  created_at: string;
+};
+export type SystemActivityFeed = {
+  total: number;
+  counts: Partial<Record<SystemActivityLogRow["category"], number>>;
+  actors: { id: string; name: string; email: string }[];
+  rows: SystemActivityLogRow[];
 };
 
 /** 052 RPC shapes. */
@@ -624,6 +647,8 @@ export type Database = {
       profiles: Table<ProfileRow, Optional<ProfileRow, "full_name" | "role" | "is_active" | "phone" | "avatar_url" | "created_at" | "updated_at" | "crm_role" | "status" | "created_by" | "removed_at" | "removed_by">, Partial<Pick<ProfileRow, "full_name" | "phone" | "avatar_url">>>;
       // 052: Owner-only SELECT; never written by clients.
       deleted_students_log: Table<DeletedStudentLogRow, never, never>;
+      // 055: Owner-only SELECT; written only by database triggers.
+      system_activity_logs: Table<SystemActivityLogRow, never, never>;
       countries: Table<CountryRow, TemplateInsert<CountryRow, "code" | "name">>;
       workflow_templates: Table<WorkflowTemplateRow, TemplateInsert<WorkflowTemplateRow, "country_id" | "code" | "name">>;
       workflow_stage_templates: Table<WorkflowStageTemplateRow, TemplateInsert<WorkflowStageTemplateRow, "workflow_template_id" | "stage_number" | "code" | "name">>;
@@ -753,6 +778,16 @@ export type Database = {
       crm_list_users: { Args: Record<PropertyKey, never>; Returns: CrmUserSummary[] };
       crm_register_user: { Args: { p_user_id: string; p_full_name: string }; Returns: CrmUserSummary & { reactivated: boolean } };
       crm_remove_user: { Args: { p_user_id: string }; Returns: { id: string; status: CrmUserStatus; removed_at: string; already_removed: boolean } };
+      // 055: Owner user management + Activity Logs.
+      crm_update_user: { Args: { p_user_id: string; p_full_name: string }; Returns: CrmUserSummary };
+      crm_reactivate_user: { Args: { p_user_id: string }; Returns: CrmUserSummary & { already_active: boolean } };
+      crm_check_password_reset: { Args: { p_user_id: string }; Returns: CrmUserSummary };
+      crm_record_password_reset: { Args: { p_user_id: string }; Returns: CrmUserSummary };
+      get_system_activity_feed: {
+        Args: { p_category?: string | null; p_action?: string | null; p_actor?: string | null; p_from?: string | null; p_until?: string | null;
+          p_search?: string | null; p_limit?: number; p_offset?: number };
+        Returns: SystemActivityFeed;
+      };
       fn_check_and_record_login_attempt: { Args: { p_email_hash: string; p_ip_hash: string; p_outcome: "check" | "failure" | "success" }; Returns: LoginAttemptState };
       /** 033: returns the saved record (FlightTicket | VisaRecord) as JSON. 034: flight p_fields may carry `segments` (FlightSegment[]). */
       register_travel_document: { Args: { p_student:string; p_doc_type:import("@/lib/travel-docs").TravelDocType; p_path:string; p_name:string; p_mime:string }; Returns:Json };

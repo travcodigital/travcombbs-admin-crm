@@ -81,8 +81,8 @@ await as('staff', 'select delete_student_permanently($1)', [await enroll('Esha',
 
 // ---------------------------------------------------------------- page loaders
 const lib = (name) => import(new URL(`../../src/lib/${name}.ts`, import.meta.url).href);
-const [dashboard, commandCenter, studentsLib, roster, nav, cockpit, timeline, visaLib, departures, finance, logs, refunds, settings, deleted, affidavits, veco] = await Promise.all(
-  ['dashboard', 'command-center', 'students', 'roster', 'nav-counts', 'cockpit', 'process-timeline', 'visa', 'departures', 'finance-master', 'payment-logs', 'refunds', 'settings-data', 'deleted-students', 'affidavits/generator', 'veco-tools'].map(lib));
+const [dashboard, commandCenter, studentsLib, roster, nav, cockpit, timeline, visaLib, departures, finance, logs, refunds, settings, deleted, affidavits, veco, activity] = await Promise.all(
+  ['dashboard', 'command-center', 'students', 'roster', 'nav-counts', 'cockpit', 'process-timeline', 'visa', 'departures', 'finance-master', 'payment-logs', 'refunds', 'settings-data', 'deleted-students', 'affidavits/generator', 'veco-tools', 'activity-logs'].map(lib));
 
 const ops = await dashboard.loadOperationsDashboard();
 ok('/ Command Center: dashboard RPC', ops.ok && ops.data.students.length >= 3, ops);
@@ -127,7 +127,16 @@ ok('/settings: document templates and catalog', templates.items.length > 0 && te
 signedIn = 'owner';
 const deletions = await deleted.loadDeletedStudentsLog({ q: 'Esha', deletedBy: U.staff, from: day(-2), to: day(2) });
 ok('/deleted-students: with every filter', deletions.total === 1 && deletions.rows[0].student_name.includes('Esha'), deletions);
+const activityAll = await activity.loadActivityLogs();
+ok('/activity-logs: unfiltered', activityAll.total > 10 && activityAll.rows.length > 0 && activityAll.counts.user === 1 && activityAll.actors.length === 2, activityAll.counts);
+const activityOne = await activity.loadActivityLogs({ q: 'Esha', category: 'student', action: 'student.deleted', actor: U.staff, from: day(-2), to: day(2) });
+ok('/activity-logs: with every filter', activityOne.total === 1 && activityOne.rows[0].entity_label.includes('Esha') && activityOne.rows[0].actor_name === 'Test Staff' && activityOne.rows[0].actor_role === 'admin', activityOne);
+ok('/activity-logs: junk filters are ignored, a page past the end keeps the total', (await activity.loadActivityLogs({ category: 'x', actor: 'y', from: 'z' }, 99)).total === activityAll.total);
+const direct = await client.from('system_activity_logs').select('id, action, category, entity_type, entity_id, entity_label, summary, metadata, actor_user_id, actor_name, actor_email, actor_role, created_at').limit(1);
+ok('system_activity_logs: every column the app types exists', direct.error === null && direct.data.length === 1, direct.error);
 signedIn = 'staff';
+ok('an Admin gets 403 from the Activity Logs loader', await activity.loadActivityLogs().then(() => false).catch((e) => e.status === 403 && e.code === 'FORBIDDEN'));
+ok('an Admin gets nothing by calling the API directly', (await client.rpc('get_system_activity_feed')).error?.hint === 'FORBIDDEN' && (await client.from('system_activity_logs').select('id')).data?.length === 0);
 ok('no loader logged an error', logged.length === 0, logged);
 
 // ---------------------------------------------------------------- Veco

@@ -1622,7 +1622,7 @@ export type TimelineSweepResult = {
 // every CRM-side change goes through these user-scoped RPCs so auth.uid() attribution stays intact.
 // ---------------------------------------------------------------------------
 const crmUserSummarySchema = z.object({
-  id: z.uuid(), full_name: z.string().nullable(), email: z.string(), role: z.enum(["owner", "standard"]),
+  id: z.uuid(), full_name: z.string().nullable(), email: z.string(), role: z.enum(["owner", "admin"]),
   status: z.enum(["active", "removed"]), created_at: z.string(), created_by: z.string().nullable().optional(),
   removed_at: z.string().nullable().optional(), removed_by: z.string().nullable().optional(),
 });
@@ -1651,5 +1651,42 @@ export async function removeCrmUser(input: z.input<typeof removeUserInput>) {
     operation: "crm_remove_user", schema: removeUserInput, input, entityType: "user", entity: (i) => ({ entityId: i.userId }),
     execute: (sb, i) => sb.rpc("crm_remove_user", { p_user_id: i.userId }),
     parse: (d) => z.object({ id: z.uuid(), status: z.enum(["active", "removed"]), removed_at: z.string().nullable(), already_removed: z.boolean() }).parse(d),
+  });
+}
+
+// 055: edit, reactivate and password reset. The password itself never reaches these calls or the database.
+const updateUserInput = z.object({ userId: z.uuid(), fullName: z.string().trim().min(2).max(120) });
+export async function updateCrmUser(input: z.input<typeof updateUserInput>) {
+  return run({
+    operation: "crm_update_user", schema: updateUserInput, input, entityType: "user", entity: (i) => ({ entityId: i.userId }),
+    execute: (sb, i) => sb.rpc("crm_update_user", { p_user_id: i.userId, p_full_name: i.fullName }),
+    parse: (d) => crmUserSummarySchema.parse(d),
+  });
+}
+
+const userIdInput = z.object({ userId: z.uuid() });
+export async function reactivateCrmUser(input: z.input<typeof userIdInput>) {
+  return run({
+    operation: "crm_reactivate_user", schema: userIdInput, input, entityType: "user", entity: (i) => ({ entityId: i.userId }),
+    execute: (sb, i) => sb.rpc("crm_reactivate_user", { p_user_id: i.userId }),
+    parse: (d) => crmUserSummarySchema.extend({ already_active: z.boolean() }).parse(d),
+  });
+}
+
+/** Asked BEFORE Supabase Auth is touched. */
+export async function checkCrmPasswordReset(input: z.input<typeof userIdInput>) {
+  return run({
+    operation: "crm_check_password_reset", schema: userIdInput, input, entityType: "user", entity: (i) => ({ entityId: i.userId }),
+    execute: (sb, i) => sb.rpc("crm_check_password_reset", { p_user_id: i.userId }),
+    parse: (d) => crmUserSummarySchema.parse(d),
+  });
+}
+
+/** AFTER Supabase Auth accepted the new password: signs the user out everywhere and writes `user.password_reset`. */
+export async function recordCrmPasswordReset(input: z.input<typeof userIdInput>) {
+  return run({
+    operation: "crm_record_password_reset", schema: userIdInput, input, entityType: "user", entity: (i) => ({ entityId: i.userId }),
+    execute: (sb, i) => sb.rpc("crm_record_password_reset", { p_user_id: i.userId }),
+    parse: (d) => crmUserSummarySchema.parse(d),
   });
 }

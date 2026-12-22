@@ -12,7 +12,7 @@ import { isTransientAuthError, readMyCrmStatus } from "@/lib/session-status";
  *  2. no session → /login for pages, 401 JSON for /api (public: /login, /forgot-password, /reset-password, /auth/*,
  *     /api/webhooks — provider signature — and /api/cron — CRON_SECRET; see auth-model PUBLIC_PATHS);
  *  3. for /api and Owner-only paths, reads the caller's CRM status from the database (052): removed → 403 JSON or
- *     signed out; authenticator code pending (053) → 401 JSON or the /login code step; Standard User on an Owner-only path → 403 JSON or back to the Command Center.
+ *     signed out; authenticator code pending (053) → 401 JSON or the /login code step; Admin on an Owner-only path → 403 JSON or back to the Command Center.
  * A temporary backend failure (Auth or database unreachable) is never treated as "signed out" or "removed": APIs get a
  * 503, pages continue to their own requireActiveUser() check, which retries and shows a recoverable error.
  * Pages are checked again by requireActiveUser()/requireOwner(), and the database refuses removed users and

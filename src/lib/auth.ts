@@ -15,7 +15,7 @@ export type StaffProfile = {
   fullName: string | null;
   /** Legacy department role (audit only). */
   role: AppRole;
-  /** 052: owner | standard — from the database, never from the client. */
+  /** 055: owner | admin — from the database, never from the client. */
   crmRole: CrmUser["role"];
   /** Server-verified (database role). For navigation visibility only — every Owner feature re-checks on the server. */
   isOwner: boolean;
@@ -112,7 +112,7 @@ export async function checkAccess(need: "active" | "owner"): Promise<{ ok: true;
   const current = await loadCurrentUser();
   if (current.kind === "mfa") return { ok: false, status: 401, code: "MFA_REQUIRED", message: "Enter your authenticator code to continue." };
   const user = current.kind === "user" ? current.user : null;
-  const decision = authorize(current.kind === "unknown" ? { role: "standard", status: "removed" } : user, need);
+  const decision = authorize(current.kind === "unknown" ? { role: "admin", status: "removed" } : user, need);
   if (!decision.ok) return decision;
   return { ok: true, user: user! };
 }

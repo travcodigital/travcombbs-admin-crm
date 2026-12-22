@@ -52,19 +52,25 @@ export const newPasswordSchema = z
   .object({ password: passwordSchema, confirm: z.string() })
   .refine((v) => v.password === v.confirm, { message: "Passwords do not match.", path: ["confirm"] });
 
+const fullNameSchema = z.string().trim().min(2, "Enter the user's full name.").max(120, "Keep the name under 120 characters.");
+
 /**
- * Owner → create a Standard User. Unknown keys (e.g. a client-sent `role`) are stripped: the role is always
- * assigned on the server (`standard`), and the Owner's address can never be (re)used.
+ * Owner → create an Admin. Unknown keys (e.g. a client-sent `role`) are stripped: the role is always
+ * assigned on the server (`admin`), and the Owner's address can never be (re)used.
  */
 export const createUserSchema = z
   .object({
-    fullName: z.string().trim().min(2, "Enter the user's full name.").max(120, "Keep the name under 120 characters."),
+    fullName: fullNameSchema,
     email: emailSchema,
     password: passwordSchema,
   })
   .refine((v) => !isOwnerEmail(v.email), { message: "This address belongs to the permanent Owner.", path: ["email"] });
 
 export const removeUserSchema = z.object({ userId: z.uuid() });
+/** 055 Owner actions. The email is the sign-in and never changes; a role is never accepted (unknown keys are stripped). */
+export const updateUserSchema = z.object({ userId: z.uuid(), fullName: fullNameSchema });
+export const reactivateUserSchema = z.object({ userId: z.uuid() });
+export const resetUserPasswordSchema = z.object({ userId: z.uuid(), password: passwordSchema });
 
 /** 6-digit TOTP code (spaces / dashes from copy-paste are ignored). */
 export const totpCodeSchema = z.string().transform((v) => v.replace(/[\s-]/g, "")).pipe(z.string().regex(/^\d{6}$/, "Enter the 6-digit code from your authenticator app."));
@@ -89,6 +95,11 @@ export function generateStrongPassword(length = 16, random: (n: number) => Uint3
 }
 
 // ---------------------------------------------------------------- Role guards (DB values in, decision out)
+/** 055: the only two roles. Both work on every student and department; user management and the logs are Owner-only. */
+export const CRM_ROLES = ["owner", "admin"] as const satisfies readonly CrmRole[];
+export const CRM_ROLE_LABEL: Record<CrmRole, string> = { owner: "Owner", admin: "Admin" };
+export const crmRoleLabel = (role: string | null | undefined) => (role === "owner" || role === "admin" ? CRM_ROLE_LABEL[role] : "—");
+
 export type CrmUser = {
   id: string;
   email: string;
@@ -125,11 +136,21 @@ export function canRemoveUser(target: Pick<CrmUser, "role" | "email"> | null): {
   return { ok: true };
 }
 
+/** 055: password reset / reactivation target. The Owner uses "Forgot password"; a removed user is reactivated first. */
+export function canResetPassword(target: Pick<CrmUser, "role" | "email" | "status"> | null): { ok: true } | { ok: false; code: string; message: string } {
+  if (!target) return { ok: false, code: "NOT_FOUND", message: "User not found." };
+  if (target.role === "owner" || isOwnerEmail(target.email)) {
+    return { ok: false, code: "OWNER_PROTECTED", message: "The Owner changes their own password from the sign-in page (Forgot password)." };
+  }
+  if (target.status !== "active") return { ok: false, code: "INVALID_STATE", message: "Reactivate this user before resetting their password." };
+  return { ok: true };
+}
+
 // ---------------------------------------------------------------- Routes
 /** No session required (each /api/webhooks and /api/cron route authenticates itself: signature / CRON_SECRET). */
 export const PUBLIC_PATHS = ["/login", "/forgot-password", "/reset-password", "/auth", "/api/webhooks", "/api/cron"] as const;
 /** Owner only — enforced in the proxy, again in each page/action (requireOwner) and by RLS / RPC checks. */
-export const OWNER_ONLY_PATHS = ["/settings/users", "/settings/deleted-students", "/deleted-students", "/api/admin"] as const;
+export const OWNER_ONLY_PATHS = ["/settings/users", "/settings/deleted-students", "/deleted-students", "/activity-logs", "/api/admin"] as const;
 
 const matches = (pathname: string, prefixes: readonly string[]) =>
   prefixes.some((p) => pathname === p || pathname.startsWith(`${p}/`));

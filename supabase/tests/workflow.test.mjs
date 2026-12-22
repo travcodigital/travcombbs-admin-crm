@@ -4651,3 +4651,180 @@ ok('054: paging keeps the total and the order', p2.total===roster.total && p2.ro
 await expectErr('054: a session that is not an active user gets an error, not an empty list', 'std', 'select get_student_roster()', [], 'ACCESS_NOT_CONFIRMED');
 await expectErr('054: anon cannot call the roster', 'anon', 'select get_student_roster()', [], 'permission denied');
 }
+
+// ---------------------------------------------------------------- 055 Owner / Admin roles · user management · Activity Logs
+{
+const rows055 = async (sql, params=[]) => (await db.query(sql, params)).rows;
+const superErr055 = async (label, sql, params=[], hint='OWNER_PROTECTED') => {
+  try { await db.query(sql, params); ok(label+' (no error)', false); }
+  catch (e) { const good = e.hint===hint || (e.message||'').includes(hint); console.log(good?'ok  ':'FAIL', label, '->', e.hint??'', e.message); if (!good) process.exitCode = 1; } };
+const before = (await rows055("select (select count(*)::int from students) s, (select count(*)::int from payment_transactions) p, (select count(*)::int from activity_logs) a, (select count(*)::int from deleted_students_log) d"))[0];
+const access = await rows055("select id, status, crm_role from profiles order by id");
+const sql055 = readSql(laterMigrations.find(name => name.startsWith('055')));
+await db.exec(sql055);
+const state055 = async () => JSON.stringify([await rows055("select id,crm_role,status,updated_at from profiles order by id"), await rows055('select id,created_at,summary from system_activity_logs order by id'),
+  await rows055(`select p.proname, md5(pg_get_functiondef(p.oid)) h from pg_proc p where p.pronamespace='public'::regnamespace and p.prokind='f' order by 1,2`), await rows055("select tablename,policyname,qual from pg_policies order by 1,2")]);
+const s055 = await state055(); await db.exec(sql055);
+ok('055 is idempotent on re-run (no duplicate backfill)', s055 === await state055());
+
+// ---- Roles
+const after = await rows055("select id, status, crm_role from profiles order by id");
+ok('055: every standard user became admin; status and the Owner are unchanged', access.some(p => p.crm_role==='standard') && after.length===access.length
+  && after.every((p,i) => p.status===access[i].status && p.crm_role===(access[i].crm_role==='standard' ? 'admin' : access[i].crm_role)));
+ok('055: no student, payment or activity row was touched', JSON.stringify(before)===JSON.stringify((await rows055("select (select count(*)::int from students) s, (select count(*)::int from payment_transactions) p, (select count(*)::int from activity_logs) a, (select count(*)::int from deleted_students_log) d"))[0]));
+await superErr055('055: standard is no longer a role', "update profiles set crm_role='standard' where id=$1",[U.late],'profiles_crm_role_check');
+await superErr055('055: there is no staff role', "update profiles set crm_role='staff' where id=$1",[U.late],'profiles_crm_role_check');
+await superErr055('055: an Admin cannot be promoted to Owner', "update profiles set crm_role='owner' where id=$1",[U.late]);
+await superErr055('055: a second Owner cannot be inserted', "insert into profiles(id,email,crm_role) values(gen_random_uuid(),'second@travco.test','owner')");
+await superErr055('055: the Owner cannot be demoted', "update profiles set crm_role='admin' where id=$1",[U.owner]);
+await superErr055('055: the Owner cannot be removed', "update profiles set status='removed' where id=$1",[U.owner]);
+await superErr055('055: the Owner email cannot change', "update profiles set email='x@travco.test' where id=$1",[U.owner]);
+await superErr055('055: the Owner cannot be deleted', 'delete from profiles where id=$1',[U.owner]);
+await expectErr('055: an Admin cannot promote themselves', 'late', "update profiles set crm_role='owner' where id=$1",[U.late],'permission denied');
+await expectErr('055: an Admin cannot change anyone\'s legacy role', 'late', "select admin_set_profile_role($1,'super_admin')",[U.std2],'FORBIDDEN');
+ok('055: an Admin still reads every student', (await as('late','select count(*)::int n from students'))[0].n===before.s && before.s>1);
+ok('055: no department or service column exists on profiles', (await rows055("select count(*)::int n from information_schema.columns where table_schema='public' and table_name='profiles' and column_name ~ '(service|department)'"))[0].n===0);
+
+// ---- Backfill
+const back = await rows055("select s.*, d.deleted_by_name n, d.deleted_at at, d.trv_id trv from system_activity_logs s join deleted_students_log d on d.student_id_snapshot=s.entity_id");
+ok('055: earlier deletions were copied once, with their own actor and time', back.length===before.d && before.d>0
+  && back.every(r => r.action==='student.deleted' && r.actor_name===r.n && +r.created_at===+r.at && r.metadata.trv_id===(r.trv ?? undefined) && r.metadata.backfilled===true));
+
+// ---- Automatic logging
+const mark = async () => (await rows055("select coalesce(array_agg(id),'{}') a from system_activity_logs"))[0].a;
+const since = (seen) => rows055('select * from system_activity_logs where not (id = any($1)) order by created_at, action',[seen]);
+const doing = async (work) => { const seen = await mark(); const result = await work(); return { result, logs: await since(seen) }; };
+const names = (logs) => logs.map(l => l.action).sort().join();
+const uni = (await rows055("select u.id, u.name, c.name country from universities u join countries c on c.id=u.country_id where u.code='SEU'"))[0];
+const t0 = (await rows055('select now() t'))[0].t;
+const created = await doing(async () => (await as('late',"insert into students(first_name,last_name,university_id,date_of_birth,state) values('Audit','Trail',$1,(current_date - interval '20 years')::date,'Goa') returning id, student_code",[uni.id]))[0]);
+const sid = created.result.id; const c0 = created.logs[0];
+ok('055: adding a student logs exactly student.created', names(created.logs)==='student.created', created.logs);
+ok('055: … with the name, TRV ID, country, university, actor and server time', c0.entity_id===sid && c0.entity_label===`Audit Trail (${created.result.student_code})` && c0.metadata.trv_id===created.result.student_code
+  && c0.metadata.country===uni.country && c0.metadata.university===uni.name && c0.actor_user_id===U.late && c0.actor_name==='Late Joiner' && c0.actor_email==='late@travco.test' && c0.actor_role==='admin'
+  && c0.category==='student' && new Date(c0.created_at)>=new Date(t0));
+const edited = await doing(() => as('late',"update students set phone='9811122233', passport_number='Z9988776', aadhaar_number='123412341234', notes='Private remark' where id=$1",[sid]));
+ok('055: an edit logs field names only', names(edited.logs)==='student.updated' && ['phone','passport_number','aadhaar_number'].every(f => edited.logs[0].metadata.changed_fields.includes(f)), edited.logs);
+ok('055: a save that changes nothing logs nothing', (await doing(() => as('late',"update students set phone='9811122233' where id=$1",[sid]))).logs.length===0);
+const paid = await doing(() => as('late',"select record_admission_payment($1,'full',0,(select amount from student_fees where student_id=$1 and code='ADMISSION_FEE' and retired_at is null),now()-interval '1 hour','upi','REF-778899')",[sid]));
+ok('055: a payment is one entry plus the activation, not ten', names(paid.logs)==='payment.logged,student.activated' && /INR 50,000/.test(paid.logs.find(l => l.action==='payment.logged').summary), paid.logs);
+const combined = await doing(() => as('late',"select log_combined_payment($1,'second_instalment_bundle','[]'::jsonb,'upi',now())",[sid]).catch(() => null));
+ok('055: a refused operation logs nothing', combined.logs.length===0);
+const bundle = await doing(() => as('late',"select log_combined_payment($1,'second_instalment',$2::jsonb,'wire_transfer',now()-interval '1 hour',null,null,'wsfx','TT')",
+  [sid, JSON.stringify([{ category:'trc_fee', amount_usd:10, amount_inr:850 }, { category:'documents_processing_fee', amount_usd:20, amount_inr:1700 }])]));
+ok('055: a combined payment is one entry that lists its parts', names(bundle.logs)==='payment.combined_logged' && bundle.logs[0].metadata.payments.length===2 && bundle.logs[0].metadata.payments.every(x => Number(x.amount)>0), bundle.logs);
+const fee = await doing(() => as('late',"select set_student_fee_amount($1,'first_instalment',600,'Scholarship agreed')",[sid]));
+ok('055: a fee change is logged with the amounts', names(fee.logs)==='fee.updated' && Number(fee.logs[0].metadata.amount)===600, fee.logs);
+const step = (await rows055("select id, stage_number, tab_category from student_dms_items where student_id=$1 and step_code='APPLICATION_SUBMISSION'",[sid]))[0];
+const filePath = `dms/${sid}/stage-${step.stage_number}/${step.tab_category}/${step.id}/${crypto.randomUUID()}-Z9988776.pdf`;
+await as('late',"insert into storage.objects(bucket_id,name) values('student-documents',$1)",[filePath]);
+const uploaded = await doing(() => as('late',"select register_dms_file($1,$2,'passport Z9988776.pdf','application/pdf',10)",[step.id, filePath]));
+ok('055: an upload is logged by document title', uploaded.logs.some(l => l.action==='document.uploaded' && l.summary==='Uploaded Application Submission'), uploaded.logs);
+const done = await doing(() => as('late',"update student_dms_items set status='completed' where id=$1 and status<>'completed'",[step.id]).catch(() => null));
+ok('055: a completed checklist step is logged once', [...uploaded.logs, ...done.logs].filter(l => l.action==='step.completed').length===1, [names(uploaded.logs), names(done.logs)]);
+const refund = await doing(() => as('late',"select mark_student_refunded($1,900,'USD',current_date,'UPI','Family emergency')",[sid]));
+ok('055: a refund is logged', names(refund.logs)==='refund.recorded' && /USD 900/.test(refund.logs[0].summary), refund.logs);
+const gone = await doing(() => as('late','select delete_student_permanently($1)',[sid]));
+ok('055: a deletion logs student.deleted once, beside deleted_students_log', names(gone.logs)==='student.deleted' && gone.logs[0].entity_label===c0.entity_label && gone.logs[0].actor_user_id===U.late
+  && (await rows055('select count(*)::int n from deleted_students_log where student_id_snapshot=$1',[sid]))[0].n===1, gone.logs);
+ok('055: the student\'s whole history survives the deletion', (await rows055("select count(*)::int n from system_activity_logs where metadata->>'student_id'=$1",[sid]))[0].n>=8);
+await expectErr('055: a failed deletion logs nothing', 'late','select delete_student_permanently($1)',[sid],'NOT_FOUND');
+const everything = JSON.stringify(await rows055('select * from system_activity_logs'));
+ok('055: no identity number, file name, reference or free-text note is stored', ['Z9988776','123412341234','9811122233','REF-778899','Private remark','Family emergency','Scholarship agreed'].every(s => !everything.includes(s)));
+ok('055: changes without a signed-in user are not logged', (await doing(async () => { await db.query("select set_config('request.jwt.claim.sub','',false)"); await db.query("select fn_log_activity(null,'user.removed','user',$1)",[U.late]); })).logs.length===0);
+
+// ---- User management
+await db.exec('create table if not exists auth.sessions (id uuid primary key default gen_random_uuid(), user_id uuid not null)');
+const sessions = async (id) => (await rows055('select count(*)::int n from auth.sessions where user_id=$1',[id]))[0].n;
+const fresh = crypto.randomUUID(); U.fresh = fresh;
+await db.query("insert into auth.users(id,email) values($1,'fresh@travco.test')",[fresh]);
+ok('055: a new auth account is an Admin without access', (await rows055('select crm_role,status from profiles where id=$1',[fresh]))[0].crm_role==='admin' && (await as('fresh','select fn_is_active_crm_user() a'))[0].a===false);
+await expectErr('055: an account nobody added cannot be "reactivated"', 'owner','select crm_reactivate_user($1)',[fresh],'INVALID_STATE');
+const add = await doing(async () => (await as('owner',"select crm_register_user($1,'Fresh Admin') r",[fresh]))[0].r);
+ok('055: user.created names the user, the role and the Owner', add.result.role==='admin' && names(add.logs)==='user.created' && add.logs[0].entity_label==='Fresh Admin (fresh@travco.test)'
+  && add.logs[0].metadata.target_email==='fresh@travco.test' && add.logs[0].metadata.target_role==='admin' && add.logs[0].actor_user_id===U.owner && add.logs[0].actor_role==='owner', add.logs);
+const rename = await doing(async () => (await as('owner',"select crm_update_user($1,'  Fresh Name ') r",[fresh]))[0].r);
+ok('055: user.updated', rename.result.full_name==='Fresh Name' && names(rename.logs)==='user.updated' && rename.logs[0].metadata.changed_fields.join()==='full_name', rename.logs);
+const selfEdit = await doing(() => as('fresh',"update profiles set full_name='Jaden Owner' where id=$1",[fresh]));
+ok('055: renaming yourself is logged too, with your own email', names(selfEdit.logs)==='user.updated' && selfEdit.logs[0].actor_email==='fresh@travco.test' && selfEdit.logs[0].actor_role==='admin');
+await as('owner',"select crm_update_user($1,'Fresh Name')",[fresh]);
+ok('055: the Owner can edit their own name and stays Owner', (await as('owner',"select crm_update_user($1,'Jaden Owner') r",[U.owner]))[0].r.role==='owner');
+await db.query('insert into auth.sessions(user_id) values($1),($2)',[fresh,U.owner]);
+await as('owner','select crm_check_password_reset($1)',[fresh]);
+ok('055: checking a reset changes nothing', await sessions(fresh)===1);
+const reset = await doing(() => as('owner','select crm_record_password_reset($1)',[fresh]));
+ok('055: a password reset is logged and signs that user out everywhere', names(reset.logs)==='user.password_reset' && await sessions(fresh)===0 && await sessions(U.owner)===1);
+await db.query('insert into auth.sessions(user_id) values($1)',[fresh]);
+const rem = await doing(() => as('owner','select crm_remove_user($1)',[fresh]));
+ok('055: user.removed; sessions revoked and access gone at once', names(rem.logs)==='user.removed' && await sessions(fresh)===0 && (await as('fresh','select count(*)::int n from students'))[0].n===0);
+await expectErr('055: a removed user is refused by the pre-request hook', 'fresh','select fn_crm_pre_request()',[],'ACCOUNT_REMOVED');
+ok('055: removing twice logs once', (await doing(() => as('owner','select crm_remove_user($1)',[fresh]))).logs.length===0);
+await expectErr('055: a removed user cannot be edited', 'owner',"select crm_update_user($1,'Nope Nope')",[fresh],'INVALID_STATE');
+await expectErr('055: a removed user\'s password cannot be reset', 'owner','select crm_check_password_reset($1)',[fresh],'INVALID_STATE');
+const back2 = await doing(async () => (await as('owner','select crm_reactivate_user($1) r',[fresh]))[0].r);
+ok('055: user.reactivated gives full access back', back2.result.status==='active' && names(back2.logs)==='user.reactivated' && (await as('fresh','select count(*)::int n from students'))[0].n>0);
+for (const [fn, args] of [['crm_list_users()',[]],['crm_register_user($1,\'X Y\')',[fresh]],['crm_update_user($1,\'X Y\')',[fresh]],['crm_reactivate_user($1)',[fresh]],['crm_check_password_reset($1)',[fresh]],['crm_record_password_reset($1)',[fresh]],['crm_remove_user($1)',[fresh]],['get_system_activity_feed()',[]]]) {
+  await expectErr(`055: an Admin cannot call ${fn}`, 'late', `select ${fn}`, args, 'FORBIDDEN');
+  await expectErr(`055: anon cannot call ${fn}`, 'anon', `select ${fn}`, args, 'permission denied');
+}
+for (const fn of ['crm_remove_user','crm_reactivate_user','crm_check_password_reset','crm_record_password_reset']) await expectErr(`055: ${fn} refuses the Owner account`, 'owner',`select ${fn}($1)`,[U.owner],'OWNER_PROTECTED');
+
+// ---- Owner-only, immutable
+const total = (await rows055('select count(*)::int n from system_activity_logs'))[0].n;
+ok('055: the Owner reads every entry', (await as('owner','select count(*)::int n from system_activity_logs'))[0].n===total && total>15);
+ok('055: an Admin reads zero entries', (await as('late','select count(*)::int n from system_activity_logs'))[0].n===0);
+await expectErr('055: anon is refused', 'anon','select * from system_activity_logs',[],'permission denied');
+for (const who of ['late','owner']) {
+  await expectErr(`055: ${who} cannot insert`, who,"insert into system_activity_logs(action,category,entity_type,entity_label,summary,actor_name,actor_email,actor_role) values('a.b','user','x','x','x','x','x','owner')",[],'permission denied');
+  await expectErr(`055: ${who} cannot update`, who,"update system_activity_logs set summary='x'",[],'permission denied');
+  await expectErr(`055: ${who} cannot delete`, who,'delete from system_activity_logs',[],'permission denied');
+  await expectErr(`055: ${who} cannot write through the helper`, who,"select fn_log_crm_activity('a.b','user','x',null,'x','x')",[],'permission denied');
+}
+await superErr055('055: UPDATE is refused for every role', "update system_activity_logs set summary='x'",[],'LOG_IMMUTABLE');
+await superErr055('055: DELETE is refused for every role', 'delete from system_activity_logs',[],'LOG_IMMUTABLE');
+await superErr055('055: TRUNCATE is refused for every role', 'truncate system_activity_logs',[],'LOG_IMMUTABLE');
+ok('055: no foreign keys', (await rows055("select count(*)::int n from pg_constraint where conrelid='public.system_activity_logs'::regclass and contype='f'"))[0].n===0);
+ok('055: the backbone\'s user / deletion rows are Owner-only as well', (await as('late',"select count(*)::int n from activity_logs where entity_type in ('user','profile') or action='student.deleted'"))[0].n===0
+  && (await as('owner',"select count(*)::int n from activity_logs where entity_type='user'"))[0].n>0 && (await as('late','select count(*)::int n from activity_logs'))[0].n>0);
+await db.query("insert into auth.mfa_factors(user_id,status) values($1,'verified')",[U.owner]);
+const aal = async (level, sql) => { await db.query("select set_config('request.jwt.claim.sub',$1,false), set_config('request.jwt.claims',$2,false)",[U.owner, JSON.stringify({ sub:U.owner, aal:level })]); await db.exec('set role authenticated');
+  try { return (await db.query(sql)).rows; } finally { await db.exec('reset role'); await db.query("select set_config('request.jwt.claims','',false)"); } };
+ok('055: 053 MFA applies — an aal1 Owner session reads nothing', (await aal('aal1','select count(*)::int n from system_activity_logs'))[0].n===0
+  && await aal('aal1','select get_system_activity_feed()').then(() => false).catch(e => e.hint==='MFA_REQUIRED') && (await aal('aal2','select count(*)::int n from system_activity_logs'))[0].n===total);
+await db.query('delete from auth.mfa_factors where user_id=$1',[U.owner]);
+
+// ---- Feed
+const feed = async (args='') => (await as('owner',`select get_system_activity_feed(${args}) f`))[0].f;
+const all = await feed('p_limit:=5');
+ok('055: feed pages newest first with the full total', all.total===total && all.rows.length===5 && all.rows.every((r,i) => !i || r.created_at<=all.rows[i-1].created_at) && !('search_text' in all.rows[0]));
+const page2 = await feed('p_limit:=5,p_offset:=5');
+ok('055: pages do not overlap', page2.rows.every(r => !all.rows.some(x => x.id===r.id)));
+ok('055: category counts add up and ignore the chosen category', Object.values(all.counts).reduce((a,b) => a+b,0)===total && JSON.stringify((await feed("p_category:='user'")).counts)===JSON.stringify(all.counts) && (await feed("p_category:='user'")).total===all.counts.user);
+ok('055: search, action, actor and date filters', (await feed(`p_search:='${created.result.student_code.toLowerCase()}',p_action:='student.deleted'`)).total===1
+  && (await feed(`p_actor:='${U.late}'`)).rows.every(r => r.actor_user_id===U.late) && (await feed("p_until:=now()-interval '10 years'")).total===0 && (await feed("p_search:='%'")).total===0);
+ok('055: the actor list names everyone once', new Set(all.actors.map(a => a.id)).size===all.actors.length && all.actors.some(a => a.id===U.late));
+
+// ---- Every backbone action is either shown or left out on purpose; every action 055 writes has a label in the app.
+const LEFT_OUT = new Set(['student.deleted' /* via deleted_students_log */,'fee.created','fee.dues_cleared','fee.paid','fee.unlocked','invoice.issued','stage.unlocked','parent_ocr.extracted','parent_ocr.corrected','courier.status_changed','profile.role_changed']);
+const source055 = (await rows055("select prosrc from pg_proc where proname='fn_activity_log_project'"))[0].prosrc;
+const emitted = (await rows055(`select distinct m[1] a from pg_proc p, regexp_matches(p.prosrc, 'fn_log_activity\\([^,]+,\\s*(?:case when [^'']*then )?''([a-z_0-9]+\\.[a-z_]+)''','g') m where p.pronamespace='public'::regnamespace
+  union select distinct m[1] from pg_proc p, regexp_matches(p.prosrc, 'current_app_role\\(\\),\\s*''([a-z_0-9]+\\.[a-z_]+)''','g') m where p.pronamespace='public'::regnamespace`)).map(r => r.a);
+// 'neet.credentials_' || … is a prefix: any mapped name that starts with it counts.
+const unhandled = emitted.filter(a => !source055.includes(a.endsWith('_') ? `'${a}` : `'${a}'`) && !LEFT_OUT.has(a));
+ok(`055: all ${emitted.length} backbone actions are mapped or deliberately left out`, emitted.length>30 && unhandled.length===0); if (unhandled.length) console.log(unhandled);
+// A logging error would roll back the user's change, so no action may ever raise, whatever its details hold.
+const anyStudent = (await rows055('select id from students order by created_at limit 1'))[0].id;
+const mapped055 = [...new Set([...source055.matchAll(/'([a-z_0-9]+\.[a-z_]+)'/g)].map(m => m[1]))].filter(a => !['settings.exchange_rate_updated'].includes(a));
+const crashed = [];
+await db.query("select set_config('request.jwt.claim.sub',$1,false)",[U.late]);
+for (const action of [...mapped055, ...emitted, 'something.new']) for (const student of [anyStudent, null]) for (const details of [{}, { fields: null, name: null, amount: null }, { fields: 'x', categories: ['trc_fee'], amount: 12.5, currency: 'USD', from: null, to: 'completed' }]) {
+  await db.exec('begin');
+  try { await db.query('insert into activity_logs(student_id,actor_id,action,entity_type,entity_id,details) values($1,$2,$3,$4,gen_random_uuid(),$5)',[student, U.late, action, action.split('.')[0], JSON.stringify(details)]); }
+  catch (e) { crashed.push(`${action} ${JSON.stringify(details)}: ${e.message}`); }
+  await db.exec('rollback');
+}
+ok(`055: no action can make logging fail (${mapped055.length} mapped names, missing or odd details)`, mapped055.length>50 && crashed.length===0); if (crashed.length) console.log(crashed.slice(0,10));
+const model = fs.readFileSync(new URL('../../src/lib/activity-log-model.ts', import.meta.url),'utf8');
+const written = (await rows055('select distinct action, category from system_activity_logs'));
+ok('055: every written action has a label and the same category in the app', written.every(w => new RegExp(`"${w.action.replace('.','\\.')}": \\{ label: "[^"]+", category: "${w.category}"`).test(model)));
+}
