@@ -121,6 +121,9 @@ from admission-fee collection → interviews → financial onboarding → regula
 ```
 supabase/migrations/NNN_name.sql   # forward-only, numbered; never edit an applied migration
 supabase/tests/workflow.test.mjs   # PGlite lifecycle test (npm run test:db) — applies ALL migrations
+supabase/tests/loaders.test.mjs    # the real page loaders + Veco tools against the migrated schema (npm run test:db)
+supabase/tests/query-audit.test.mjs # static audit of every query in src + src/types/database.ts (npm run test:db)
+scripts/check-live-schema.mjs      # live Supabase vs migrations (npm run check:live-schema, before every deploy)
 src/proxy.ts                       # session refresh + auth redirects
 src/app/login/                     # public staff login (only public route)
 src/app/(portal)/                  # authenticated: / (Operations Dashboard, ?tab=overview|interviews|documents|eqe),
@@ -512,6 +515,12 @@ Backend + exact-template engine (UI lands in Student Profile → Settings in the
 - **Reader:** `extractParentDocument('marksheet', …, 'student')` — candidate's name only, exactly as printed; never the father's / mother's / guardian's name, school or board; null on doubt.
 - **UI:** the marksheet row stays in its Student position in Document Collection (not in "Parents’ identity documents") with the same `ParentOcrStatusLine` (no masked number); drawer "Student · Marksheet" with one "Name as per Marksheet" field + View original + replacement comparison; Settings Student tab "Student’s Name as per Marksheet" read-only with provenance + Review when sourced from the scan, else editable Manual.
 - **Tests:** `npm run test:db` (051 block), `tests/parent-ocr.test.mjs` (051 tests), `tests/affidavits.test.mjs` (051 Name Divergence).
+
+### Veco data access and schema safety net (no migration)
+- **Incident (December 2026).** The code read `student_visa_records.start_date` (036) but 036 had never been applied to the live project, while 037–054 had. `/visa` failed with `column student_visa_records.start_date does not exist`; Veco's `get_student_travel_and_visa` read ticket and visa together, so the failed visa read also discarded the ticket, unlogged, and the model called it "no record". 036 is safe to apply late (nothing after it redefines `fn_travel_doc_fields`).
+- **Veco reads.** `current_itinerary` = current `student_flight_itineraries` row (046; the only home of flights entered or corrected by staff), `flight_ticket` = `student_flight_tickets`, `departure_group` = `groupDepartures` over every current itinerary (same numbers as /visa/departure), `visa` = `student_visa_records`, `visa_document_readiness` = `resolveVisaReadiness` (047), `get_student_timeline` = 048 snapshot, `uploaded_documents` = current checklist files + ticket + visa + identity OCR statuses (extracted values are never selected). `upcoming_flights` uses itineraries and lists tickets whose date was not read. Passport numbers go through `maskSensitiveId`.
+- **Failed reads.** `lookupFailed(source, error)` logs source + code (the message only for schema errors, which carry no row data) and throws `VecoLookupError`; `section()` turns it into `{ lookup_failed, source, error_code, message }` for that part only. The chat route collects `lookupFailures(output)` and appends "Data lookup failed: …" to the reply itself, whatever the model wrote.
+- **Tests.** `loaders.test.mjs` runs the real loaders through supabase-js → `harness/postgrest.mjs` (HTTP → SQL on PGlite as `authenticated`, RLS + pre-request; unsupported syntax throws), then drops `start_date` and proves the failure is reported. `query-audit.test.mjs` checks every `.from/.rpc/.select/.eq/.or/.insert…` and `database.ts`; computed arguments must be listed in `RUNTIME_ONLY` and run by the loader test. Neither can see the live project: `check:live-schema` does (columns, functions, arguments; not function bodies, RLS or triggers).
 
 ### Global Real-Time Synchronisation (on 047's publication; no migration)
 Every page that shows documents or payments refreshes itself when they change — in this tab, another tab, or for another user — without a manual reload. Pages never patch or recompute state: a change triggers ONE debounced `router.refresh()`, and the Server Components re-read the same RPCs / views as on first load (`get_student_dms`, `v_student_document_links`, `v_student_visa_requirements`, `v_payment_records`, …).

@@ -1,5 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "node scripts/check-live-schema.mjs --vercel-production && npm run build",
   "regions": ["bom1"],
   "crons": [
     { "path": "/api/cron/timeline-sweep", "schedule": "30 2 * * *" }

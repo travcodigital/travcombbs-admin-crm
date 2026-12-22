@@ -662,7 +662,7 @@ export type Database = {
       // create_courier_shipment, record_courier_sync, add_manual_courier_update and apply_courier_webhook only).
       student_courier_shipments: Table<import("@/lib/courier/model").CourierShipment & { raw_provider_payload: Json | null }, never, never>;
       student_courier_shipment_documents: Table<import("@/lib/courier/model").CourierShipmentDocument, never, never>;
-      student_courier_events: Table<import("@/lib/courier/model").CourierEvent & { raw_event: Json | null }, never, never>;
+      student_courier_events: Table<Omit<import("@/lib/courier/model").CourierEvent, "note"> & { raw_event: Json | null }, never, never>;
       // 042: generated affidavits (append-only, versioned; written by record_student_affidavit only).
       student_generated_affidavits: Table<StudentGeneratedAffidavitRow, never, never>;
       // 043/044: Saved Person Details (read-only for clients; written by save_affidavit_person_profile only).

@@ -1,11 +1,10 @@
 import { DocumentTemplates } from "@/components/settings/document-templates";
 import type { Metadata } from "next";
 import { CatalogEditor } from "@/components/settings/catalog-editor";
-import { catalogSections, type CatalogTable } from "@/lib/settings";
+import { loadDocumentTemplates, loadSettingsCatalog } from "@/lib/settings-data";
 import { Settings } from "lucide-react";
 import { redirect } from "next/navigation";
 import { requireStaff } from "@/lib/auth";
-import { createClient } from "@/lib/supabase/server";
 import { Card, CardHeader } from "@/components/ui/card";
 import { CurrencyDisplay } from "@/components/ui/currency-display";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -24,7 +23,6 @@ export default async function SettingsPage({searchParams}:{searchParams:Promise<
   const sp = await searchParams;
   // Old-style link to the Owner tab → its own (proxy- and server-guarded) route.
   if (sp.tab === "users") redirect("/settings/users");
-  const supabase = await createClient();
   const tab = settingsTab(sp.tab);
   const tabs = <SettingsTabs active={tab} isOwner={staff.isOwner} />;
   // Forex Calculator and Refunds Register reuse their own components and loaders (moved here from the sidebar).
@@ -34,17 +32,10 @@ export default async function SettingsPage({searchParams}:{searchParams:Promise<
     return <div className="space-y-4 sm:space-y-5"><h1 className="text-[22px] font-semibold max-sm:sr-only">Settings</h1>{tabs}<RefundRegister rows={rows} month={month} embedded /></div>;
   }
   if (tab === "documents") {
-    const [stages,items] = await Promise.all([
-      supabase.from("dms_stage_templates").select("*").order("sort_order").order("stage_number").throwOnError(),
-      supabase.from("dms_item_templates").select("*").order("sort_order").order("id").throwOnError(),
-    ]);
-    return <div className="space-y-4 sm:space-y-5"><h1 className="text-[22px] font-semibold max-sm:sr-only">Settings</h1>{tabs}<DocumentTemplates stages={stages.data} items={items.data}/></div>;
+    const { stages, items } = await loadDocumentTemplates();
+    return <div className="space-y-4 sm:space-y-5"><h1 className="text-[22px] font-semibold max-sm:sr-only">Settings</h1>{tabs}<DocumentTemplates stages={stages} items={items}/></div>;
   }
-  const [{ data: universities }, sections] = await Promise.all([supabase.from("v_university_catalog").select("*").order("name").throwOnError(), Promise.all((Object.keys(catalogSections) as CatalogTable[]).map(async table => {
-    const {data} = await supabase.from(table).select("*").order("name").throwOnError();
-    return [table,data];
-  }))]);
-  const catalog = Object.fromEntries(sections);
+  const { universities, catalog } = await loadSettingsCatalog();
 
   return (
     <div className="space-y-4 sm:space-y-5">

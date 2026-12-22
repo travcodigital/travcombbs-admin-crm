@@ -1,14 +1,14 @@
 import { GoogleGenAI, type Content, type Part } from "@google/genai";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
-import { createReadOnlyCrm, describeActiveStudent, NOT_RECORDED, runVecoTool, VECO_TOOLS } from "@/lib/veco-tools";
+import { createReadOnlyCrm, describeActiveStudent, lookupFailures, NOT_RECORDED, runVecoTool, VECO_TOOLS } from "@/lib/veco-tools";
 import { dayKey } from "@/lib/utils";
 import { formatPlainDate } from "@/lib/travel-docs";
 
 /**
  * POST /api/veco/chat — { messages: [{ role: 'user' | 'model', text }], activeStudentId? } → { reply, toolsUsed }
  *
- * Veco is read-only by construction: Gemini only sees the six declarations in VECO_TOOLS; each call is dispatched by
+ * Veco is read-only by construction: Gemini only sees the declarations in VECO_TOOLS; each call is dispatched by
  * name to a Zod-validated reader in src/lib/veco-tools.ts that can only SELECT through the signed-in user's client
  * (RLS applies). No SQL, table name or mutation RPC is ever reachable from the model.
  */
@@ -31,7 +31,8 @@ function systemInstruction(today: string, active: Awaited<ReturnType<typeof desc
     "",
     "READ-ONLY: You can only look things up with your tools. You cannot create, edit, delete, verify, upload or record anything. If asked to change data, say politely that Veco is read-only and point the user to the right place: Overview tab (profile), Stages tab (steps and documents), Payments tab (fees and payments), Finance page (verifying payments), Travel tab (flight ticket), Visa tab (visa).",
     "",
-    "ACCURACY: Answer only from tool results in this conversation. Never guess, estimate or invent names, dates, amounts, counts or statuses. When a tool returns \"" + NOT_RECORDED + "\", null, or says nothing is uploaded, say plainly that it is not recorded yet in the CRM (and which tab it would be entered in). If a tool returns an error, say what could not be read. If several students match a name, list them and ask which one.",
+    "ACCURACY: Answer only from tool results in this conversation. Never guess, estimate or invent names, dates, amounts, counts or statuses. When a tool returns \"" + NOT_RECORDED + "\", null, or says nothing is uploaded, say plainly that it is not recorded yet in the CRM (and which tab it would be entered in). If a result has lookup_failed: true or an error, that data could NOT be read: say the lookup failed, which part, and its error code. NEVER say or imply that no record exists for a failed part; still answer from the parts that were read. If several students match a name, list them and ask which one.",
+    "FLIGHTS: current_itinerary is the authoritative date, time, route and legs (staff corrections included); flight_ticket adds airline, PNR, baggage and arrival details. If its review_status is Needs review, or it is not verified by staff, say so. If the itinerary could not be read, answer from flight_ticket.",
     "Always call a tool for fresh data before answering a data question, even if it was answered earlier. To answer about a named student: search_students first, then the specific tool with the returned id.",
     "",
     "FORMAT: Be concise. Lead with the direct answer. Use short bullet points with **bold** key values; use a compact Markdown table when listing several students or items. Use ₹ for INR and $ for USD exactly as the tools format them; never convert or add INR and USD together. Write every date in Indian DD/MM/YYYY format (e.g. 04/12/2026), exactly as the tools give them; never use month names or YYYY-MM-DD. Flight times are local airport times exactly as printed on the ticket: give them as local time with the airport code (e.g. **04:15** local, DEL) and never convert time zones. Refer to students by name and TRV ID. Do not show internal UUIDs. Use 'Enrollment Activation' / 'Pending Activation' wording.",
@@ -72,6 +73,11 @@ export async function POST(request: Request) {
   const deadline = Date.now() + TIMEOUT_MS;
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   const toolsUsed: string[] = [];
+  const failed = new Map<string, string>();
+  // Stated by the server, not left to the model: a failed read must never look like a missing record.
+  const withFailures = (reply: string) => (failed.size
+    ? `${reply}\n\n**Data lookup failed:** ${[...failed].map(([source, code]) => `${source} (code ${code})`).join(", ")}. This does not mean there is no record. Try again, or open the student's profile.`
+    : reply);
   try {
     for (let round = 0; round <= MAX_ROUNDS; round++) {
       const response = await ai.models.generateContent({
@@ -88,7 +94,7 @@ export async function POST(request: Request) {
       const calls = response.functionCalls ?? [];
       if (!calls.length || round === MAX_ROUNDS) {
         const reply = response.text?.trim();
-        return json({ reply: reply || "I couldn't produce an answer from the CRM data. Please rephrase the question.", toolsUsed });
+        return json({ reply: withFailures(reply || "I couldn't produce an answer from the CRM data. Please rephrase the question."), toolsUsed });
       }
       // Keep the model turn verbatim (it carries thought signatures), then answer each call.
       const modelTurn = response.candidates?.[0]?.content;
@@ -97,6 +103,7 @@ export async function POST(request: Request) {
         const name = call.name ?? "";
         toolsUsed.push(name);
         const output = await runVecoTool(crm, name, call.args);
+        for (const f of lookupFailures(output)) failed.set(f.source, f.code);
         return { functionResponse: { id: call.id, name, response: { output } } } satisfies Part;
       }));
       contents.push({ role: "user", parts: results });
