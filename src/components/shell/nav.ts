@@ -7,7 +7,7 @@ import {
   GraduationCap,
   LayoutDashboard,
   Settings2,
-  ArchiveX,
+  History,
   Stamp,
   UserCog,
   Undo2,
@@ -59,19 +59,19 @@ export const NAV_GROUPS: NavGroup[] = [
  * 052 Owner-only pages. Visibility only — the proxy, requireOwner() and the database enforce access; the shell gets
  * `isOwner` from the server (database role), never from client state.
  */
-export const DELETED_STUDENTS_ITEM: NavItem = {
-  href: "/deleted-students", label: "Deleted Students Log", icon: ArchiveX,
-  keywords: ["deleted", "removed", "audit", "deletion history", "trash", "log"],
+export const ACTIVITY_LOGS_ITEM: NavItem = {
+  href: "/activity-logs", label: "Activity Logs", icon: History,
+  keywords: ["activity", "audit", "history", "deleted students", "deletion history", "who did what", "log"],
 };
 export const USER_MANAGEMENT_ITEM: NavItem = {
   href: "/settings/users", label: "User Management", icon: UserCog,
   keywords: ["users", "team", "accounts", "add user", "remove user", "access", "staff", "mfa", "two-factor"],
 };
 
-/** Sidebar groups for this user: the Owner also sees the Deleted Students Log under Admin. */
+/** Sidebar groups for this user: the Owner also sees Activity Logs under Admin. */
 export function navGroupsFor(isOwner: boolean): NavGroup[] {
   if (!isOwner) return NAV_GROUPS;
-  return NAV_GROUPS.map((g) => (g.label === "Admin" ? { ...g, items: [...g.items, DELETED_STUDENTS_ITEM] } : g));
+  return NAV_GROUPS.map((g) => (g.label === "Admin" ? { ...g, items: [...g.items, ACTIVITY_LOGS_ITEM] } : g));
 }
 
 /** Settings sections (`/settings?tab=…`); Forex Calculator and Refunds live here instead of the sidebar. */
@@ -142,7 +142,7 @@ export function mobileNavGroupsFor(isOwner: boolean): NavGroup[] {
 }
 export const MOBILE_NAV_GROUPS: NavGroup[] = mobileNavGroupsFor(false);
 
-/** ⌘K "Go to" list for this user (Owner adds User Management + Deleted Students Log). */
+/** ⌘K "Go to" list for this user (Owner adds User Management + Activity Logs). */
 export function paletteNavItems(isOwner: boolean): NavItem[] {
   return [
     EXTRA_PAGES[0],
@@ -163,7 +163,7 @@ export function crumbsFor(pathname: string): { label: string; href?: string }[] 
   if (pathname === "/finance/logs") return [{ label: "Finance", href: "/finance" }, { label: "Payment Logs" }];
   if (pathname === "/settings/users") return [{ label: "Settings & Fees", href: "/settings" }, { label: "User Management" }];
   if (pathname.startsWith("/settings")) return [{ label: "Settings & Fees" }];
-  if (pathname === "/deleted-students") return [{ label: "Deleted Students Log" }];
+  if (pathname === "/activity-logs") return [{ label: "Activity Logs" }];
   if (pathname.startsWith("/students")) {
     const parts = pathname.split("/").filter(Boolean);
     if (parts[1]) return [{ label: "Students", href: "/students" }, { label: "Student Profile" }];

@@ -7,8 +7,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import {
   GENERIC_LOGIN_ERROR, GENERIC_RESET_MESSAGE, OWNER_EMAIL, OWNER_ONLY_PATHS, PASSWORD_MAX, authorize, canRemoveUser, createUserSchema,
-  deletedLogFiltersSchema, isApiPath, isOwnerEmail, isOwnerOnlyPath, isPublicPath, istDayBounds, lockoutMessage, matchesDeletedLogFilters,
-  newPasswordSchema, normalizeEmail, passwordSchema, safeNext, sanitizeLogSearch, signInSchema,
+  isApiPath, isOwnerEmail, isOwnerOnlyPath, isPublicPath, istDayBounds, lockoutMessage,
+  newPasswordSchema, normalizeEmail, passwordSchema, safeNext, signInSchema,
 } from "../src/lib/auth-model.ts";
 import { clientIpFrom, hashIdentifier, loginAttemptKeys } from "../src/lib/login-rate-limit.ts";
 
@@ -99,28 +99,11 @@ test("safeNext blocks open redirects", () => {
   for (const bad of ["https://evil.test", "//evil.test", "/\\evil.test", "evil", "", null, undefined, "/a\r\nSet-Cookie: x"]) assert.equal(safeNext(bad), "/");
 });
 
-test("deleted-log filters: IST day bounds, search sanitising, matching", () => {
+test("log date filters: inclusive IST day bounds", () => {
   assert.deepEqual(istDayBounds("2026-12-01", "2026-12-01"), { gte: "2026-11-30T18:30:00.000Z", lt: "2026-12-01T18:30:00.000Z" });
   assert.deepEqual(istDayBounds("2026-12-05", "2026-12-01"), istDayBounds("2026-12-01", "2026-12-05"), "swapped bounds are ordered");
   assert.deepEqual(istDayBounds(undefined, undefined), {});
   assert.deepEqual(istDayBounds("2026-12-01"), { gte: "2026-11-30T18:30:00.000Z" });
-  assert.equal(sanitizeLogSearch(" TRV-2026-0001 "), "TRV-2026-0001");
-  assert.equal(sanitizeLogSearch("a,b)or(id.eq.1*%"), "a b or id.eq.1");
-  assert.equal(sanitizeLogSearch(" ,() "), null);
-  assert.ok(!deletedLogFiltersSchema.safeParse({ from: "01/12/2026" }).success);
-  assert.ok(!deletedLogFiltersSchema.safeParse({ deletedBy: "someone" }).success);
-
-  const row = { student_name: "Aarav Sharma", trv_id: "TRV-2026-0042", deleted_by_user_id: "11111111-1111-4111-8111-111111111111",
-    deleted_at: "2026-12-01T18:29:59.000Z" }; // 01/12/2026 23:59:59 IST
-  assert.ok(matchesDeletedLogFilters(row, {}));
-  assert.ok(matchesDeletedLogFilters(row, { q: "aarav" }));
-  assert.ok(matchesDeletedLogFilters(row, { q: "0042" }));
-  assert.ok(!matchesDeletedLogFilters(row, { q: "priya" }));
-  assert.ok(matchesDeletedLogFilters(row, { deletedBy: row.deleted_by_user_id }));
-  assert.ok(!matchesDeletedLogFilters(row, { deletedBy: "22222222-2222-4222-8222-222222222222" }));
-  assert.ok(matchesDeletedLogFilters(row, { from: "2026-12-01", to: "2026-12-01" }), "last second of the IST day is inside");
-  assert.ok(!matchesDeletedLogFilters(row, { from: "2026-12-02" }));
-  assert.ok(!matchesDeletedLogFilters({ ...row, deleted_at: "2026-12-01T18:30:00.000Z" }, { to: "2026-12-01" }), "IST midnight starts the next day");
 });
 
 test("login rate limiting: only SHA-256 hashes, normalised email, trusted IP header", () => {
@@ -137,7 +120,7 @@ test("login rate limiting: only SHA-256 hashes, normalised email, trusted IP hea
 });
 
 test("wiring: server-only modules, Owner checks before the service-role client, no client-trusted identity", () => {
-  for (const f of ["src/lib/auth.ts", "src/lib/login-rate-limit.ts", "src/lib/deleted-students.ts", "src/lib/activity-logs.ts", "src/lib/supabase/admin.ts"]) {
+  for (const f of ["src/lib/auth.ts", "src/lib/login-rate-limit.ts", "src/lib/activity-logs.ts", "src/lib/supabase/admin.ts"]) {
     assert.match(read(f), /^import "server-only";/m, f);
   }
   const users = read("src/app/actions/users.ts");
@@ -152,7 +135,6 @@ test("wiring: server-only modules, Owner checks before the service-role client, 
   assert.match(users, /ban_duration: BAN_FOREVER/);
   assert.match(users, /BAN_FOREVER = "876000h"/);
   assert.doesNotMatch(users, /auth\.admin\.signOut\(/, "admin.signOut needs the user's JWT, not an id");
-  assert.match(read("src/lib/deleted-students.ts"), /await requireOwner\(\);/);
   const auth = read("src/lib/auth.ts");
   assert.match(auth, /auth\.getUser\(\)/);
   assert.doesNotMatch(auth, /\.auth\.getSession\(/);
@@ -196,7 +178,7 @@ function navSnapshot() {
     '  const hrefs = (groups) => groups.flatMap((g) => g.items.flatMap((i) => [i.href, ...(i.children ?? []).map((c) => c.href)]));',
     '  const out = {};',
     '  for (const owner of [true, false]) out[owner] = { rail: hrefs(n.navGroupsFor(owner)), drawer: hrefs(n.mobileNavGroupsFor(owner)), palette: n.paletteNavItems(owner).map((i) => i.href) };',
-    '  out.crumbs = { log: n.crumbsFor("/deleted-students"), users: n.crumbsFor("/settings/users") };',
+    '  out.crumbs = { log: n.crumbsFor("/activity-logs"), users: n.crumbsFor("/settings/users") };',
     '  process.stdout.write(JSON.stringify(out));',
     '});',
   ].join("\n");
@@ -237,14 +219,14 @@ test("navigation: Owner-only links appear only for the Owner (visibility; the se
   const nav = navSnapshot();
   for (const forOwner of [true, false]) {
     const { rail, drawer, palette } = nav[forOwner];
-    for (const list of [rail, drawer, palette]) assert.equal(list.includes("/deleted-students"), forOwner);
+    for (const list of [rail, drawer, palette]) { assert.equal(list.includes("/activity-logs"), forOwner); assert.ok(!list.includes("/deleted-students")); }
     assert.equal(drawer.includes("/settings/users"), forOwner);
     assert.equal(palette.includes("/settings/users"), forOwner);
     assert.ok(!rail.includes("/settings/users"), "the rail shows Settings; User Management is a Settings tab");
     for (const list of [rail, drawer, palette]) assert.ok(list.includes("/students") && list.some((h) => h.startsWith("/settings")));
   }
-  assert.ok(OWNER_ONLY_PATHS.includes("/settings/users") && OWNER_ONLY_PATHS.includes("/deleted-students"), "nav targets match the proxy-guarded routes");
-  assert.deepEqual(nav.crumbs.log, [{ label: "Deleted Students Log" }]);
+  assert.ok(OWNER_ONLY_PATHS.includes("/settings/users") && OWNER_ONLY_PATHS.includes("/activity-logs"), "nav targets match the proxy-guarded routes");
+  assert.deepEqual(nav.crumbs.log, [{ label: "Activity Logs" }]);
   assert.deepEqual(nav.crumbs.users.map((c) => c.label), ["Settings & Fees", "User Management"]);
 });
 
@@ -258,7 +240,7 @@ test("deletion date / time display: DD/MM/YYYY and hh:mm AM/PM IST", () => {
 });
 
 test("Owner screens are server-guarded and never trust client role state", () => {
-  for (const f of ["src/app/(portal)/settings/users/page.tsx", "src/app/(portal)/deleted-students/page.tsx"]) {
+  for (const f of ["src/app/(portal)/settings/users/page.tsx", "src/app/(portal)/activity-logs/page.tsx", "src/app/(portal)/deleted-students/page.tsx"]) {
     assert.match(read(f), /await requireOwnerPage\(\);/, f);
   }
   const mfa = read("src/app/actions/mfa.ts");
@@ -271,7 +253,7 @@ test("Owner screens are server-guarded and never trust client role state", () =>
   assert.match(login, /mfaPending\(me as CrmMyStatus \| null\)\) return \{ mfa: true/);
   assert.match(login, /challengeAndVerify/);
   // Client components only use isOwner for visibility; the mutations they call re-check on the server.
-  for (const f of ["src/components/settings/user-management.tsx", "src/components/settings/owner-mfa-card.tsx", "src/components/deleted-students/deleted-log-filters.tsx"]) {
+  for (const f of ["src/components/settings/user-management.tsx", "src/components/settings/owner-mfa-card.tsx", "src/components/activity-logs/activity-log-filters.tsx", "src/components/activity-logs/activity-log-list.tsx"]) {
     assert.doesNotMatch(read(f), /isOwner|OWNER_EMAIL|jadengomindes/, f);
   }
   assert.doesNotMatch(read("src/app/login/login-form.tsx"), /sign ?up|create account|register/i, "no public sign-up UI");
@@ -280,7 +262,7 @@ test("Owner screens are server-guarded and never trust client role state", () =>
 // ---------------------------------------------------------------- 055 Owner / Admin + Activity Logs
 import { CRM_ROLES, canResetPassword, crmRoleLabel, resetUserPasswordSchema, updateUserSchema } from "../src/lib/auth-model.ts";
 import {
-  ACTIVITY_ACTIONS, ACTIVITY_CATEGORIES, activityActionLabel, activityActionOptions, activityActionTone, activityChangedFields, activityFeedArgs, formatActivityTime, parseActivityFilters,
+  ACTIVITY_ACTIONS, ACTIVITY_CATEGORIES, activityActionLabel, activityActionOptions, activityActionTone, activityChangedFields, activityDetails, activityStudentId, activeActivityPill, ACTIVITY_PILLS, activityFeedArgs, formatActivityTime, parseActivityFilters,
 } from "../src/lib/activity-log-model.ts";
 
 const ID = "11111111-1111-4111-8111-111111111111";
@@ -328,12 +310,46 @@ test("055 Activity Logs: filters are validated one by one and become feed argume
   assert.deepEqual(parseActivityFilters({ q: "", category: "staff", action: "drop table", actor: "me", from: "01/12/2026", to: "2026-02-31" }), {});
   assert.deepEqual(parseActivityFilters({ q: ["a", "b"] }), {}, "repeated URL values are ignored");
   assert.deepEqual(activityFeedArgs({ q: "TRV", from: "2026-12-01", to: "2026-12-01" }, 3), { p_category: null, p_action: null, p_actor: null,
-    p_from: "2026-11-30T18:30:00.000Z", p_until: "2026-12-01T18:30:00.000Z", p_search: "TRV", p_limit: 50, p_offset: 100 });
+    p_from: "2026-11-30T18:30:00.000Z", p_until: "2026-12-01T18:30:00.000Z", p_search: "TRV", p_limit: 25, p_offset: 50 });
+});
+
+test("055 Activity Logs: the detail pop-up shows readable values and never an id", () => {
+  const show = (metadata) => Object.fromEntries(activityDetails({ metadata }).map((d) => [d.label, d.value]));
+  assert.deepEqual(show({ student_id: ID, trv_id: "TRV-2026-0001", fee: "Admission Fee", amount: "50000", currency: "INR", amount_usd: 512.5, method: "bank_transfer", payment_ids: [ID] }),
+    { "TRV ID": "TRV-2026-0001", Fee: "Admission Fee", Amount: "₹50,000", "Amount (USD)": "$512.5", Method: "Bank transfer" });
+  assert.deepEqual(show({ categories: ["hostel_fee", "trc"], payments: [{ category: "hostel_fee", amount: 900, currency: "USD" }, { category: "trc", amount: 100, currency: "USD" }] }),
+    { Fees: "Hostel fee, Trc", Payments: "Hostel fee $900, Trc $100" });
+  assert.deepEqual(show({ scheduled_at: "2026-12-01T18:30:00Z", refund_date: "2026-12-01", from: "in_progress", to: "completed", changed_fields: ["full_name"] }),
+    { "Refund date": "01/12/2026", From: "In progress", To: "Completed", "Scheduled for": "02/12/2026, 12:00 AM IST", "Fields changed": "Full name" });
+  assert.deepEqual(show({ something_new: ID, other_id: "x", new_note: "Kept as typed", backfilled: true, step_code: "X" }), { "New note": "Kept as typed", Source: "Copied from the earlier Deleted Students Log" });
+  assert.deepEqual(show({}), {});
+  assert.equal(activityStudentId({ action: "payment.logged", metadata: { student_id: ID } }), ID);
+  assert.equal(activityStudentId({ action: "student.deleted", metadata: { student_id: ID } }), null, "a deleted student is never linked");
+  assert.equal(activityStudentId({ action: "user.created", metadata: {} }), null);
+});
+
+test("055 Activity Logs: one pill matches the filters", () => {
+  assert.equal(activeActivityPill({}), "all");
+  assert.equal(activeActivityPill({ action: "student.deleted" }), "student.deleted");
+  assert.equal(activeActivityPill({ category: "payment" }), "payment");
+  assert.equal(activeActivityPill({ action: "payment.edited" }), null);
+  for (const c of ACTIVITY_CATEGORIES) if (c !== "auth") assert.ok(ACTIVITY_PILLS.some((p) => p.category === c), c);
+});
+
+test("roles in the UI: Owner and Admin only, no service or department assignment", () => {
+  const walk = (d) => fs.readdirSync(new URL(`../${d}`, import.meta.url), { withFileTypes: true })
+    .flatMap((e) => e.isDirectory() ? walk(`${d}/${e.name}`) : /\.(ts|tsx)$/.test(e.name) ? [`${d}/${e.name}`] : []);
+  for (const f of walk("src")) assert.doesNotMatch(read(f), /standard user|assigned_services?|department assignment/i, f);
+  const ui = read("src/components/settings/user-management.tsx");
+  assert.match(ui, /New accounts receive Admin access across all students, departments, and CRM operations\./);
+  assert.match(ui, /RESET_NOT_RECORDED/);
+  const old = read("src/app/(portal)/deleted-students/page.tsx");
+  assert.ok(old.indexOf("await requireOwnerPage();") > 0 && old.indexOf("await requireOwnerPage();") < old.indexOf("redirect(`/activity-logs"), "Owner check before the redirect");
 });
 
 test("055 wiring: the loader checks the Owner first; the log has no client write path", () => {
   const loader = read("src/lib/activity-logs.ts");
-  assert.ok(loader.indexOf("await requireOwner();") > 0 && loader.indexOf("await requireOwner();") < loader.indexOf("createClient();"));
+  assert.ok(loader.indexOf("await requireOwner()") > 0 && loader.indexOf("await requireOwner()") < loader.indexOf("createClient();"));
   assert.match(read("src/app/api/admin/activity-logs/route.ts"), /CrmAuthError\) return fail\(e\.status/);
   const sql = read("supabase/migrations/055_user_management_and_activity_logs.sql");
   assert.match(sql, /create policy system_activity_logs_select_owner on public\.system_activity_logs for select to authenticated\s+using \(\(select public\.fn_is_crm_owner\(\)\)\)/);

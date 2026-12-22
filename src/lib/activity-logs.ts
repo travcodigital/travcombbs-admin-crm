@@ -1,12 +1,25 @@
 import "server-only";
 
 import { requireOwner } from "@/lib/auth";
-import { ACTIVITY_PAGE_SIZE, activityFeedArgs, parseActivityFilters, type ActivityFilters } from "@/lib/activity-log-model";
+import {
+  ACTIVITY_COUNTED_ACTIONS, ACTIVITY_PAGE_SIZE, activityFeedArgs, activityStudentId, parseActivityFilters, type ActivityCountedAction, type ActivityFilters,
+} from "@/lib/activity-log-model";
 import { createClient } from "@/lib/supabase/server";
-import type { SystemActivityFeed } from "@/types/database";
+import type { CrmRole, SystemActivityFeed } from "@/types/database";
 
-/** `counts` = entries per category under the other filters; `actors` = everyone in the log (the "Performed by" filter). */
-export type ActivityLogPage = SystemActivityFeed & { page: number; pageSize: number; filters: ActivityFilters };
+/**
+ * `counts` = entries per category and `actionCounts` = entries of the two student actions, both under the other filters
+ * only (never narrowed by the chosen category / action), so every pill keeps its live number. `actors` = everyone in the
+ * log. `liveStudentIds` = the students on this page that still exist (the only ones a row may link to).
+ */
+export type ActivityLogPage = Omit<SystemActivityFeed, "actors"> & {
+  actors: (SystemActivityFeed["actors"][number] & { role: CrmRole })[];
+  actionCounts: Record<ActivityCountedAction, number>;
+  liveStudentIds: string[];
+  page: number;
+  pageSize: number;
+  filters: ActivityFilters;
+};
 
 /**
  * 055 Owner-only Activity Logs loader. requireOwner() throws CrmAuthError (401 / 403) for anyone else before anything is
@@ -14,11 +27,39 @@ export type ActivityLogPage = SystemActivityFeed & { page: number; pageSize: num
  * empty log. Filters: q (student / TRV ID / user / summary), category, action, actor, from / to (inclusive IST days).
  */
 export async function loadActivityLogs(raw: Record<string, unknown> = {}, page = 1): Promise<ActivityLogPage> {
-  await requireOwner();
+  const owner = await requireOwner();
   const filters = parseActivityFilters(raw);
   const safePage = Number.isInteger(page) && page > 0 && page <= 100_000 ? page : 1;
   const sb = await createClient();
-  const { data, error } = await sb.rpc("get_system_activity_feed", activityFeedArgs(filters, safePage));
-  if (error || !data) throw new Error(`Could not load the Activity Logs (${error?.code ?? "no data"}).`);
-  return { ...data, page: safePage, pageSize: ACTIVITY_PAGE_SIZE, filters };
+  const read = async (f: ActivityFilters, at = 1, size = 1) => {
+    const { data, error } = await sb.rpc("get_system_activity_feed", activityFeedArgs(f, at, size));
+    if (error || !data) throw new Error(`Could not load the Activity Logs (${error?.code ?? "no data"}).`);
+    return data;
+  };
+
+  // The feed counts per category but after the action filter, so the pills' numbers need their own (one-row) reads.
+  const others: ActivityFilters = { ...filters, category: undefined, action: undefined };
+  const [feed, unnarrowed, ...actionFeeds] = await Promise.all([
+    read(filters, safePage, ACTIVITY_PAGE_SIZE),
+    filters.action ? read(others) : null,
+    ...ACTIVITY_COUNTED_ACTIONS.map((action) => read({ ...others, action })),
+  ]);
+
+  const studentIds = [...new Set(feed.rows.map(activityStudentId).filter((id) => id !== null))];
+  let liveStudentIds: string[] = [];
+  if (studentIds.length) {
+    const { data, error } = await sb.from("students").select("id").in("id", studentIds);
+    // Links are an extra: without this answer the rows still show, just not clickable through to the profile.
+    if (error) console.error("[activity-logs] student link check failed", error.code);
+    liveStudentIds = (data ?? []).map((s) => s.id);
+  }
+
+  return {
+    ...feed,
+    counts: (unnarrowed ?? feed).counts,
+    actionCounts: Object.fromEntries(ACTIVITY_COUNTED_ACTIONS.map((a, i) => [a, actionFeeds[i].total])) as Record<ActivityCountedAction, number>,
+    // There is exactly one Owner, and only the Owner gets this far.
+    actors: feed.actors.map((a) => ({ ...a, role: a.id === owner.id ? "owner" : "admin" })),
+    liveStudentIds, page: safePage, pageSize: ACTIVITY_PAGE_SIZE, filters,
+  };
 }

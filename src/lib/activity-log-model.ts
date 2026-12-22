@@ -6,11 +6,12 @@
  */
 import { z } from "zod";
 import { istDayBounds } from "@/lib/auth-model";
-import { formatDateIN, formatTimeIST } from "@/lib/utils";
+import { formatDateIN, formatDateTimeIN, formatTimeIST } from "@/lib/utils";
+import type { SystemActivityLogRow } from "@/types/database";
 
 export const ACTIVITY_CATEGORIES = ["student", "user", "payment", "document", "workflow", "auth", "settings"] as const;
 export type ActivityCategory = (typeof ACTIVITY_CATEGORIES)[number];
-/** `auth` is reserved: nothing writes it yet, so screens can hide a category whose count is zero. */
+/** `auth` is reserved: nothing writes it yet, so it has no quick filter. */
 export const ACTIVITY_CATEGORY_LABEL: Record<ActivityCategory, string> = {
   student: "Students", user: "Users", payment: "Payments", document: "Documents", workflow: "Workflow", auth: "Sign-in", settings: "Settings",
 };
@@ -90,7 +91,87 @@ export const formatActivityTime = (iso: string) => `${formatDateIN(iso)}, ${form
 export const activityChangedFields = (metadata: Record<string, unknown>) =>
   Array.isArray(metadata.changed_fields) ? metadata.changed_fields.filter((f): f is string => typeof f === "string").map(sentence).join(", ") : "";
 
+// ---------------------------------------------------------------- One entry in full (detail pop-up)
+type Meta = Record<string, unknown>;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Metadata keys in display order. Internal ids and codes are never listed. */
+const DETAIL_LABEL: Record<string, string> = {
+  trv_id: "TRV ID", country: "Country", university: "University", target_email: "User email", target_role: "User role",
+  fee: "Fee", categories: "Fees", payments: "Payments", previous_amount: "Previous amount", amount: "Amount", amount_usd: "Amount (USD)", amount_inr: "Amount (INR)",
+  discount_inr: "Discount", payment_type: "Payment type", method: "Method", refund_date: "Refund date",
+  document: "Document", affidavit: "Affidavit", version: "Version", person: "Person", courier: "Courier", documents: "Documents",
+  stage: "Stage", stage_number: "Stage number", step: "Step", kind: "Interview", from: "From", to: "To", assigned_to: "Assigned to",
+  previous_at: "Previously", scheduled_at: "Scheduled for", changed_fields: "Fields changed",
+};
+const HIDDEN = new Set(["currency", "step_code", "template", "backfilled"]);
+/** Free text (names, titles) keeps its spelling; these hold codes such as "bank_transfer". */
+const CODED = new Set(["target_role", "categories", "payment_type", "method", "kind", "person"]);
+
+const moneyText = (amount: unknown, currency: unknown) => {
+  const n = typeof amount === "number" || (typeof amount === "string" && amount.trim() !== "") ? Number(amount) : NaN;
+  if (!Number.isFinite(n)) return "";
+  const text = n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
+  return currency === "INR" ? `₹${text}` : currency === "USD" ? `$${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}` : [currency, text].filter((p) => typeof p === "string" && p).join(" ");
+};
+const plainText = (key: string, value: unknown): string => {
+  if (typeof value === "number") return String(value);
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (typeof value !== "string" || UUID.test(value)) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return formatDateIN(value);
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) return `${formatDateTimeIN(value)} IST`;
+  return CODED.has(key) || /^[a-z]+(_[a-z0-9]+)*$/.test(value) ? sentence(value) : value;
+};
+const detailText = (key: string, value: unknown, meta: Meta): string => {
+  if (key === "amount" || key === "previous_amount") return moneyText(value, meta.currency);
+  if (key === "amount_inr" || key === "discount_inr") return moneyText(value, "INR");
+  if (key === "amount_usd") return moneyText(value, "USD");
+  if (key === "changed_fields") return activityChangedFields(meta);
+  if (key === "payments") return Array.isArray(value)
+    ? value.map((p: Meta) => [plainText("categories", p?.category), moneyText(p?.amount, p?.currency)].filter(Boolean).join(" ")).filter(Boolean).join(", ") : "";
+  if (Array.isArray(value)) return value.map((v) => plainText(key, v)).filter(Boolean).join(", ");
+  return plainText(key, value);
+};
+
+/**
+ * The entry's metadata as label / value rows for the detail pop-up. Ids are never shown: known id keys are not listed,
+ * and an unlisted key is shown only when it is not an id and its value is not a UUID.
+ */
+export function activityDetails(row: Pick<SystemActivityLogRow, "metadata">): { key: string; label: string; value: string }[] {
+  const meta: Meta = row.metadata ?? {};
+  const extra = Object.keys(meta).filter((k) => !Object.hasOwn(DETAIL_LABEL, k) && !HIDDEN.has(k) && !/(^|_)ids?$/.test(k));
+  const rows = [...Object.keys(DETAIL_LABEL).filter((k) => Object.hasOwn(meta, k)), ...extra]
+    .map((key) => ({ key, label: DETAIL_LABEL[key] ?? sentence(key), value: detailText(key, meta[key], meta) }))
+    .filter((r) => r.value !== "");
+  if (meta.backfilled === true) rows.push({ key: "backfilled", label: "Source", value: "Copied from the earlier Deleted Students Log" });
+  return rows;
+}
+
+/** The student an entry is about, or null (user / settings entries, deletions). */
+export function activityStudentId(row: Pick<SystemActivityLogRow, "action" | "metadata">): string | null {
+  const id = row.metadata?.student_id;
+  return row.action !== "student.deleted" && typeof id === "string" && UUID.test(id) ? id : null;
+}
+
 // ---------------------------------------------------------------- Filters
+/** Quick-filter pills, in order. Each one is a whole category or a single action; `counts` come from loadActivityLogs. */
+export const ACTIVITY_COUNTED_ACTIONS = ["student.created", "student.deleted"] as const satisfies readonly ActivityAction[];
+export type ActivityCountedAction = (typeof ACTIVITY_COUNTED_ACTIONS)[number];
+export type ActivityPill = { key: string; label: string; tone?: ActivityTone; category?: ActivityCategory; action?: ActivityCountedAction };
+export const ACTIVITY_PILLS: readonly ActivityPill[] = [
+  { key: "all", label: "All" },
+  { key: "student.created", label: "Student Added", tone: "green", action: "student.created" },
+  { key: "student.deleted", label: "Student Deleted", tone: "red", action: "student.deleted" },
+  { key: "student", label: "All Student Changes", tone: "blue", category: "student" },
+  { key: "user", label: "User Management", tone: "amber", category: "user" },
+  { key: "payment", label: "Payments", tone: "green", category: "payment" },
+  { key: "document", label: "Documents", tone: "blue", category: "document" },
+  { key: "workflow", label: "Workflow", tone: "slate", category: "workflow" },
+  { key: "settings", label: "Settings", tone: "slate", category: "settings" },
+];
+/** The pill that matches the filters; null when they hold an action without a pill of its own (only from a typed URL). */
+export const activeActivityPill = (f: Pick<ActivityFilters, "category" | "action">): string | null =>
+  f.action ? (ACTIVITY_PILLS.find((p) => p.action === f.action)?.key ?? null) : (f.category ?? "all");
+
 const isoDay = z.iso.date("Use YYYY-MM-DD.");
 const actionNames = Object.keys(ACTIVITY_ACTIONS) as [ActivityAction, ...ActivityAction[]];
 export const activityFiltersSchema = z.object({
@@ -114,7 +195,7 @@ export function parseActivityFilters(raw: Record<string, unknown>): ActivityFilt
   return out as ActivityFilters;
 }
 
-export const ACTIVITY_PAGE_SIZE = 50;
+export const ACTIVITY_PAGE_SIZE = 25;
 /** get_system_activity_feed arguments. From / To are IST calendar days, both inclusive. */
 export function activityFeedArgs(filters: ActivityFilters, page = 1, pageSize = ACTIVITY_PAGE_SIZE) {
   const { gte, lt } = istDayBounds(filters.from, filters.to);

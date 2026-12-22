@@ -164,19 +164,9 @@ export function safeNext(next: string | null | undefined) {
   return next;
 }
 
-// ---------------------------------------------------------------- Deleted Students Log filters
-const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD.");
-
-export const deletedLogFiltersSchema = z.object({
-  q: z.string().trim().max(100).optional(),
-  deletedBy: z.uuid().optional(),
-  from: isoDay.optional(),
-  to: isoDay.optional(),
-});
-export type DeletedLogFilters = z.infer<typeof deletedLogFiltersSchema>;
-
+// ---------------------------------------------------------------- Activity Logs dates
 /**
- * Inclusive IST calendar-day range → half-open UTC instants (`deleted_at >= gte` and `< lt`).
+ * Inclusive IST calendar-day range → half-open UTC instants (`created_at >= gte` and `< lt`).
  * Asia/Kolkata has no DST, so a day starts at 00:00+05:30. Swapped bounds are put in order.
  */
 export function istDayBounds(from?: string, to?: string): { gte?: string; lt?: string } {
@@ -187,25 +177,4 @@ export function istDayBounds(from?: string, to?: string): { gte?: string; lt?: s
   if (a) out.gte = start(a).toISOString();
   if (b) out.lt = new Date(start(b).getTime() + 86_400_000).toISOString();
   return out;
-}
-
-/** Search text safe for a PostgREST `or=(…ilike…)` filter: drops the characters that carry filter syntax. */
-export function sanitizeLogSearch(q: string | undefined) {
-  const cleaned = (q ?? "").replace(/[,()*%\\:"'_]/g, " ").replace(/\s+/g, " ").trim();
-  return cleaned.length ? cleaned : null;
-}
-
-/** Pure mirror of the loader's filters (used by the unit tests to pin the semantics). */
-export function matchesDeletedLogFilters(
-  row: { student_name: string; trv_id: string | null; deleted_by_user_id: string | null; deleted_at: string },
-  filters: DeletedLogFilters,
-) {
-  const q = sanitizeLogSearch(filters.q)?.toLowerCase();
-  if (q && !row.student_name.toLowerCase().includes(q) && !(row.trv_id ?? "").toLowerCase().includes(q)) return false;
-  if (filters.deletedBy && row.deleted_by_user_id !== filters.deletedBy) return false;
-  const { gte, lt } = istDayBounds(filters.from, filters.to);
-  const at = new Date(row.deleted_at).getTime();
-  if (gte && at < new Date(gte).getTime()) return false;
-  if (lt && at >= new Date(lt).getTime()) return false;
-  return true;
 }
