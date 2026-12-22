@@ -12,7 +12,7 @@ import { useRevealActiveTab } from "@/hooks/use-reveal-active-tab";
 import {
   ACTIVITY_PILLS, activeActivityPill, activityActionLabel, parseActivityFilters, type ActivityCategory, type ActivityCountedAction, type ActivityPill, type ActivityTone,
 } from "@/lib/activity-log-model";
-import { CRM_ROLES, crmRoleLabel } from "@/lib/auth-model";
+import { CRM_ROLES, CRM_ROLE_GROUP_LABEL } from "@/lib/auth-model";
 import { cn, formatDateIN } from "@/lib/utils";
 import type { CrmRole } from "@/types/database";
 
@@ -125,7 +125,7 @@ export function ActivityLogFilters({ counts, actionCounts, actors, total }: {
           {CRM_ROLES.map((role) => {
             const people = actors.filter((a) => a.role === role);
             return people.length ? (
-              <SheetField key={role} label={`Performed by · ${crmRoleLabel(role)}`}>
+              <SheetField key={role} label={`Performed by · ${CRM_ROLE_GROUP_LABEL[role]}`}>
                 <SheetChoices options={people.map((a) => ({ value: a.id, label: a.name }))} selected={new Set([actor])} onToggle={(v) => apply({ actor: v === actor ? "" : v })} />
               </SheetField>
             ) : null;
@@ -145,7 +145,7 @@ export function ActivityLogFilters({ counts, actionCounts, actors, total }: {
           {CRM_ROLES.map((role) => {
             const people = actors.filter((a) => a.role === role);
             return people.length ? (
-              <optgroup key={role} label={crmRoleLabel(role)}>
+              <optgroup key={role} label={CRM_ROLE_GROUP_LABEL[role]}>
                 {people.map((a) => <option key={a.id} value={a.id}>{label(a)}</option>)}
               </optgroup>
             ) : null;

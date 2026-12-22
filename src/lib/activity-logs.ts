@@ -27,7 +27,7 @@ export type ActivityLogPage = Omit<SystemActivityFeed, "actors"> & {
  * empty log. Filters: q (student / TRV ID / user / summary), category, action, actor, from / to (inclusive IST days).
  */
 export async function loadActivityLogs(raw: Record<string, unknown> = {}, page = 1): Promise<ActivityLogPage> {
-  const owner = await requireOwner();
+  await requireOwner();
   const filters = parseActivityFilters(raw);
   const safePage = Number.isInteger(page) && page > 0 && page <= 100_000 ? page : 1;
   const sb = await createClient();
@@ -39,11 +39,15 @@ export async function loadActivityLogs(raw: Record<string, unknown> = {}, page =
 
   // The feed counts per category but after the action filter, so the pills' numbers need their own (one-row) reads.
   const others: ActivityFilters = { ...filters, category: undefined, action: undefined };
-  const [feed, unnarrowed, ...actionFeeds] = await Promise.all([
+  const [owners, feed, unnarrowed, ...actionFeeds] = await Promise.all([
+    sb.from("profiles").select("id").eq("crm_role", "owner"),
     read(filters, safePage, ACTIVITY_PAGE_SIZE),
     filters.action ? read(others) : null,
     ...ACTIVITY_COUNTED_ACTIONS.map((action) => read({ ...others, action })),
   ]);
+
+  if (owners.error) throw new Error(`Could not load the Activity Logs (${owners.error.code}).`);
+  const ownerIds = new Set(owners.data.map((o) => o.id));
 
   const studentIds = [...new Set(feed.rows.map(activityStudentId).filter((id) => id !== null))];
   let liveStudentIds: string[] = [];
@@ -58,8 +62,8 @@ export async function loadActivityLogs(raw: Record<string, unknown> = {}, page =
     ...feed,
     counts: (unnarrowed ?? feed).counts,
     actionCounts: Object.fromEntries(ACTIVITY_COUNTED_ACTIONS.map((a, i) => [a, actionFeeds[i].total])) as Record<ActivityCountedAction, number>,
-    // There is exactly one Owner, and only the Owner gets this far.
-    actors: feed.actors.map((a) => ({ ...a, role: a.id === owner.id ? "owner" : "admin" })),
+    // The person's role today; each row keeps the role they had at the time (actor_role).
+    actors: feed.actors.map((a) => ({ ...a, role: ownerIds.has(a.id) ? "owner" : "admin" })),
     liveStudentIds, page: safePage, pageSize: ACTIVITY_PAGE_SIZE, filters,
   };
 }

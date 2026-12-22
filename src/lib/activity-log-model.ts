@@ -1,7 +1,7 @@
 /**
  * 055 Activity Logs (pure; safe in Server Components, Client Components, Route Handlers and unit tests).
  * Rows are written only by database triggers (fn_activity_log_project and friends in 055) and read only through
- * get_system_activity_feed, which refuses everyone but the Owner. ACTIVITY_ACTIONS must list every action 055 can
+ * get_system_activity_feed, which refuses everyone but the Owners. ACTIVITY_ACTIONS must list every action 055 can
  * write; supabase/tests/workflow.test.mjs checks that it does.
  */
 import { z } from "zod";

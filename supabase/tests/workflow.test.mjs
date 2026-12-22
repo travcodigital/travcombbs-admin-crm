@@ -4434,7 +4434,7 @@ const prof = async id => (await db.query('select * from profiles where id=$1',[i
 ok('052: backfill gives a missing auth user a profile', (await db.query('select count(*)::int n from profiles')).rows[0].n === profilesBefore + 1
   && (await prof(U.orphan))?.crm_role === 'standard');
 const owners = (await db.query("select id, email from profiles where crm_role='owner'")).rows;
-ok('052: exactly one Owner — the pinned address (case-insensitive)', owners.length===1 && owners[0].id===U.owner && owners[0].email.toLowerCase()===OWNER_EMAIL);
+ok('052: exactly one Owner until 056 — the pinned address (case-insensitive)', owners.length===1 && owners[0].id===U.owner && owners[0].email.toLowerCase()===OWNER_EMAIL);
 ok('052: every other existing user is standard / active', (await db.query("select count(*)::int n from profiles where id<>$1 and (crm_role<>'standard' or status<>'active' or not is_active)",[U.owner])).rows[0].n===0);
 
 // ---- Owner guarantees hold even for the database superuser running normal statements.
@@ -4444,7 +4444,7 @@ const superErr = async (label, sql, params=[], hint='OWNER_PROTECTED') => {
 await superErr('052: a Standard User cannot be promoted to Owner', "update profiles set crm_role='owner' where id=$1",[U.std]);
 await db.query("insert into auth.users(id,email) values($1,'std2@travco.test')",[U.std2]);
 ok('052: an account created after 052 starts without access', (await prof(U.std2)).status==='removed' && (await prof(U.std2)).removed_by===null);
-await superErr('052: a second Owner cannot be inserted', "insert into profiles(id,email,crm_role) values(gen_random_uuid(),'second@travco.test','owner')");
+await superErr('052: an Owner with another address cannot be inserted', "insert into profiles(id,email,crm_role) values(gen_random_uuid(),'second@travco.test','owner')");
 await superErr('052: the Owner cannot be demoted', "update profiles set crm_role='standard' where id=$1",[U.owner]);
 await superErr('052: the Owner cannot be removed', "update profiles set status='removed' where id=$1",[U.owner]);
 await superErr('052: the Owner email cannot change', "update profiles set email='someone@travco.test' where id=$1",[U.owner]);
@@ -4457,7 +4457,7 @@ try {
   await superErr('052: CHECK refuses an owner with any other email (trigger bypassed)', "update profiles set crm_role='owner' where id=$1",[U.std], 'profiles_owner_email_check');
   await superErr('052: CHECK refuses a removed owner (trigger bypassed)', "update profiles set status='removed', removed_at=now(), is_active=false where id=$1",[U.owner], 'profiles_owner_active_check');
 } finally { await db.exec('set session_replication_role = origin'); }
-ok('052: the single-owner partial unique index exists', (await db.query("select indexdef from pg_indexes where indexname='profiles_single_owner_key'")).rows[0]?.indexdef.includes("WHERE (crm_role = 'owner'"));
+ok('052: the single-owner partial unique index exists (replaced by 056)', (await db.query("select indexdef from pg_indexes where indexname='profiles_single_owner_key'")).rows[0]?.indexdef.includes("WHERE (crm_role = 'owner'"));
 await expectErr('052: a client cannot write its own role', 'std', "update profiles set crm_role='owner' where id=$1",[U.std],'permission denied');
 await expectErr('052: a client cannot write its own status', 'std', "update profiles set status='active' where id=$1",[U.std],'permission denied');
 ok('052: owner / active helpers', (await as('owner','select fn_is_crm_owner() o, fn_is_active_crm_user() a'))[0].o===true
@@ -4675,7 +4675,7 @@ ok('055: no student, payment or activity row was touched', JSON.stringify(before
 await superErr055('055: standard is no longer a role', "update profiles set crm_role='standard' where id=$1",[U.late],'profiles_crm_role_check');
 await superErr055('055: there is no staff role', "update profiles set crm_role='staff' where id=$1",[U.late],'profiles_crm_role_check');
 await superErr055('055: an Admin cannot be promoted to Owner', "update profiles set crm_role='owner' where id=$1",[U.late]);
-await superErr055('055: a second Owner cannot be inserted', "insert into profiles(id,email,crm_role) values(gen_random_uuid(),'second@travco.test','owner')");
+await superErr055('055: an Owner with another address cannot be inserted', "insert into profiles(id,email,crm_role) values(gen_random_uuid(),'second@travco.test','owner')");
 await superErr055('055: the Owner cannot be demoted', "update profiles set crm_role='admin' where id=$1",[U.owner]);
 await superErr055('055: the Owner cannot be removed', "update profiles set status='removed' where id=$1",[U.owner]);
 await superErr055('055: the Owner email cannot change', "update profiles set email='x@travco.test' where id=$1",[U.owner]);
@@ -4827,4 +4827,107 @@ ok(`055: no action can make logging fail (${mapped055.length} mapped names, miss
 const model = fs.readFileSync(new URL('../../src/lib/activity-log-model.ts', import.meta.url),'utf8');
 const written = (await rows055('select distinct action, category from system_activity_logs'));
 ok('055: every written action has a label and the same category in the app', written.every(w => new RegExp(`"${w.action.replace('.','\\.')}": \\{ label: "[^"]+", category: "${w.category}"`).test(model)));
+}
+
+// ---------------------------------------------------------------- 056 two permanent Owners
+{
+const JADEN = 'jadengomindes@gmail.com', DHRUV = 'heisdhruv7@gmail.com';
+const rows056 = async (sql, params=[]) => (await db.query(sql, params)).rows;
+const prof = async id => (await rows056('select * from profiles where id=$1',[id]))[0];
+const superErr = async (label, sql, params=[], hint='OWNER_PROTECTED') => {
+  try { await db.query(sql, params); ok(label+' (no error)', false); }
+  catch (e) { const good = e.hint===hint || (e.message||'').includes(hint); console.log(good?'ok  ':'FAIL', label, '->', e.hint??'', e.message); if (!good) process.exitCode = 1; } };
+const asAal = async (user, aal, sql, params=[]) => {
+  await db.query("select set_config('request.jwt.claim.sub',$1,false), set_config('request.jwt.claims',$2,false)", [U[user], JSON.stringify({ sub: U[user], aal })]);
+  await db.exec('set role authenticated');
+  try { return (await db.query(sql, params)).rows; } finally { await db.exec('reset role'); await db.query("select set_config('request.jwt.claims','',false)"); } };
+const hintOf = work => work.then(() => 'no error').catch(e => e.hint ?? e.message);
+
+// ---- The second Owner is an ordinary Admin with history before 056.
+Object.assign(U, { dhruv:'00000000-0000-0000-0000-000000000561', third:'00000000-0000-0000-0000-000000000562', newbie:'00000000-0000-0000-0000-000000000563' });
+await db.query("insert into auth.users(id,email,raw_user_meta_data) values($1,'HeisDhruv7@Gmail.com',$2),($3,'third@travco.test',$4)",[U.dhruv,{ full_name:'Dhruv K' },U.third,{ full_name:'Third Admin' }]);
+for (const id of ['dhruv','third']) await as('owner',"select crm_register_user($1,$2)",[U[id], id==='dhruv' ? 'Dhruv K' : 'Third Admin']);
+const seu = (await rows056("select id from universities where code='SEU'"))[0].id;
+const own = (await as('dhruv',"insert into students(first_name,last_name,university_id,date_of_birth,state) values('Kept','History',$1,(current_date - interval '20 years')::date,'Goa') returning id",[seu]))[0].id;
+const beforeRow = await prof(U.dhruv);
+ok('056: before the migration the second address is an Admin', beforeRow.crm_role==='admin' && beforeRow.status==='active');
+await expectErr('056: … who cannot manage users yet', 'dhruv','select crm_list_users()',[],'FORBIDDEN');
+const others = () => rows056('select id,email,full_name,crm_role,status,is_active,created_by,removed_at,removed_by,updated_at from profiles where id<>$1 order by id',[U.dhruv]);
+const othersBefore = JSON.stringify(await others());
+const logsBefore = JSON.stringify(await rows056('select * from system_activity_logs order by id'));
+
+const sql056 = readSql(laterMigrations.find(name => name.startsWith('056')));
+await db.exec(sql056);
+const state056 = async () => JSON.stringify([await rows056('select * from profiles order by id'), await rows056("select p.proname, md5(pg_get_functiondef(p.oid)) h, p.proacl::text acl from pg_proc p where p.pronamespace='public'::regnamespace and p.prokind='f' order by 1,2"),
+  await rows056("select conname, pg_get_constraintdef(oid) d from pg_constraint where conrelid='public.profiles'::regclass order by 1"), await rows056("select indexname, indexdef from pg_indexes where tablename='profiles' order by 1"), await rows056('select count(*) from system_activity_logs')]);
+const s056 = await state056(); await db.exec(sql056);
+ok('056 is idempotent on re-run', s056 === await state056());
+
+// ---- Promotion in place
+const promoted = await prof(U.dhruv);
+ok('056: the existing account became owner / active in place, history kept', promoted.crm_role==='owner' && promoted.status==='active' && promoted.is_active && promoted.removed_at===null && promoted.removed_by===null
+  && promoted.full_name===beforeRow.full_name && promoted.created_by===U.owner && +promoted.created_at===+beforeRow.created_at && (await rows056('select created_by from students where id=$1',[own]))[0].created_by===U.dhruv);
+ok('056: every other user and every log entry is untouched', othersBefore===JSON.stringify(await others()) && logsBefore===JSON.stringify(await rows056('select * from system_activity_logs order by id')));
+ok('056: exactly the two permanent Owners', (await rows056("select lower(email) e from profiles where crm_role='owner' order by 1")).map(r => r.e).join()===[DHRUV,JADEN].join());
+ok('056: the single-owner index and the one-address helper are gone', (await rows056("select (select count(*) from pg_indexes where indexname='profiles_single_owner_key')::int i, to_regprocedure('public.fn_crm_owner_email()') f"))[0].i===0
+  && (await rows056("select to_regprocedure('public.fn_crm_owner_email()') f"))[0].f===null && (await rows056("select count(*)::int n from pg_proc where pronamespace='public'::regnamespace and prosrc like '%fn_crm_owner_email%'"))[0].n===0);
+ok('056: the allow-list trims, ignores case and matches nothing else', (await rows056("select array_agg(public.fn_is_permanent_owner_email(e) order by o) a from unnest(array[' JadenGoMindes@GMAIL.com ','HEISDHRUV7@gmail.com','heisdhruv@gmail.com','heisdhruv7@gmail.com.in','',null]) with ordinality t(e,o)"))[0].a.join()==='true,true,false,false,false,false');
+
+// ---- Equal access
+for (const who of ['owner','dhruv']) {
+  const r = (await as(who,'select fn_is_crm_owner() o, fn_is_active_crm_user() a, get_my_crm_status() s, crm_list_users() u, (get_system_activity_feed()->>\'total\')::int feed, (select count(*)::int from system_activity_logs) logs, (select count(*)::int from deleted_students_log) del'))[0];
+  ok(`056: ${who} is an Owner with User Management and the Activity Logs`, r.o && r.a && r.s.role==='owner' && r.feed>0 && r.feed===r.logs && r.del>0
+    && r.u.slice(0,2).every(u => u.role==='owner' && u.status==='active') && r.u.filter(u => u.role==='owner').length===2);
+}
+await as('dhruv','select crm_check_password_reset($1)',[U.third]); await as('dhruv','select crm_record_password_reset($1)',[U.third]);
+await as('dhruv','select crm_remove_user($1)',[U.third]);
+ok('056: the second Owner can reset, remove and reactivate an Admin', (await prof(U.third)).status==='removed' && (await prof(U.third)).removed_by===U.dhruv && (await as('owner','select crm_reactivate_user($1) r',[U.third]))[0].r.status==='active');
+ok('056: their entries are logged with the Owner role from now on', (await rows056("select distinct actor_role r from system_activity_logs where actor_user_id=$1 and action like 'user.%'",[U.dhruv])).map(r => r.r).join()==='owner');
+
+// ---- Neither Owner can touch the other, or themselves; only the display name is editable.
+for (const [who, target] of [['owner','dhruv'],['dhruv','owner'],['owner','owner'],['dhruv','dhruv']]) {
+  for (const fn of ['crm_remove_user($1)','crm_check_password_reset($1)','crm_record_password_reset($1)','crm_reactivate_user($1)',"crm_register_user($1,'X Y')"])
+    await expectErr(`056: ${who} → ${target}: ${fn} is refused`, who, `select ${fn}`, [U[target]], 'OWNER_PROTECTED');
+  const name = (await prof(U[target])).full_name;
+  ok(`056: ${who} can edit the display name of ${target}, who stays Owner`, (await as(who,"select crm_update_user($1,'New Name') r",[U[target]]))[0].r.role==='owner' && (await prof(U[target])).full_name==='New Name' && (await as(who,'select crm_update_user($1,$2) r',[U[target],name]))[0].r.full_name===name);
+}
+await expectErr('056: a client cannot write an Owner row directly', 'dhruv',"update profiles set crm_role='admin' where id=$1",[U.owner],'permission denied');
+ok('056: … nor edit the other Owner\'s row through the table', (await as('dhruv',"update profiles set full_name='X' where id=$1 returning id",[U.owner])).length===0);
+ok('056: people still edit their own name (CHECK + guard run as the signed-in user)', (await as('third',"update profiles set full_name='Third Self' where id=$1 returning full_name",[U.third]))[0].full_name==='Third Self'
+  && (await as('dhruv',"update profiles set full_name='Dhruv K' where id=$1 returning full_name",[U.dhruv]))[0].full_name==='Dhruv K');
+
+// ---- Locks hold for the database superuser too.
+for (const who of ['owner','dhruv']) {
+  await superErr(`056: ${who} cannot be demoted`, "update profiles set crm_role='admin' where id=$1",[U[who]]);
+  await superErr(`056: ${who} cannot be removed`, "update profiles set status='removed' where id=$1",[U[who]]);
+  await superErr(`056: ${who}: the email cannot change`, "update profiles set email='x@travco.test' where id=$1",[U[who]]);
+  await superErr(`056: ${who} cannot be deleted`, 'delete from profiles where id=$1',[U[who]]);
+  await superErr(`056: ${who} cannot be deleted through auth.users`, 'delete from auth.users where id=$1',[U[who]]);
+}
+await superErr('056: the Owners cannot swap addresses', 'update profiles set email=$2 where id=$1',[U.owner, DHRUV]);
+await superErr('056: a third account cannot be promoted', "update profiles set crm_role='owner' where id=$1",[U.third]);
+await superErr('056: a third account cannot be inserted as Owner', "insert into profiles(id,email,crm_role) values(gen_random_uuid(),'x3@travco.test','owner')");
+for (const email of [JADEN.toUpperCase(), ` ${DHRUV} `]) await superErr(`056: a third account cannot take "${email}"`, "update profiles set crm_role='owner', email=$2 where id=$1",[U.third, email]);
+await expectErr('056: an Admin cannot promote themselves', 'third',"update profiles set crm_role='owner' where id=$1",[U.third],'permission denied');
+await db.exec('set session_replication_role = replica');
+try {
+  await superErr('056: CHECK refuses a third Owner (trigger bypassed)', "update profiles set crm_role='owner' where id=$1",[U.third],'profiles_owner_email_check');
+  await superErr('056: the index refuses a padded copy of an Owner address (trigger bypassed)', "update profiles set crm_role='owner', email=$2 where id=$1",[U.third, ` ${DHRUV}`],'profiles_owner_email_key');
+  await superErr('056: CHECK refuses a removed Owner (trigger bypassed)', "update profiles set status='removed', removed_at=now(), is_active=false where id=$1",[U.dhruv],'profiles_owner_active_check');
+} finally { await db.exec('set session_replication_role = origin'); }
+await db.query("insert into auth.users(id,email) values($1,'newbie@travco.test')",[U.newbie]);
+ok('056: any other new auth account is an Admin without access', (await prof(U.newbie)).crm_role==='admin' && (await prof(U.newbie)).status==='removed');
+await expectErr('056: an Admin still cannot manage users', 'third','select crm_list_users()',[],'FORBIDDEN');
+await expectErr('056: anon cannot call the allow-list', 'anon',"select fn_is_permanent_owner_email('x')",[],'permission denied');
+
+// ---- 2FA is per Owner
+for (const [on, off] of [['owner','dhruv'],['dhruv','owner']]) {
+  await db.query("insert into auth.mfa_factors(user_id,status) values($1,'verified')",[U[on]]);
+  ok(`056: 2FA on ${on}: a password-only session gets MFA_REQUIRED and reads nothing`, await hintOf(asAal(on,'aal1','select crm_list_users()'))==='MFA_REQUIRED' && await hintOf(asAal(on,'aal1','select get_system_activity_feed()'))==='MFA_REQUIRED'
+    && await hintOf(asAal(on,'aal1','select fn_crm_pre_request()'))==='MFA_REQUIRED' && (await asAal(on,'aal1','select count(*)::int n from students'))[0].n===0);
+  ok(`056: 2FA on ${on}: full access with the code`, (await asAal(on,'aal2','select fn_is_crm_owner() o, jsonb_array_length(crm_list_users()) n'))[0].o===true);
+  const free = (await asAal(off,'aal1','select fn_is_crm_owner() o, jsonb_array_length(crm_list_users()) n, get_my_crm_status() s, (select count(*)::int from students) st'))[0];
+  ok(`056: 2FA on ${on} leaves ${off} unaffected`, free.o===true && free.n>2 && free.st>0 && free.s.mfa_enrolled===false && free.s.mfa_satisfied===true && await hintOf(asAal(off,'aal1','select fn_crm_pre_request()'))==='no error');
+  await db.query('delete from auth.mfa_factors where user_id=$1',[U[on]]);
+}
 }

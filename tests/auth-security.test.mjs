@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import {
-  GENERIC_LOGIN_ERROR, GENERIC_RESET_MESSAGE, OWNER_EMAIL, OWNER_ONLY_PATHS, PASSWORD_MAX, authorize, canRemoveUser, createUserSchema,
+  GENERIC_LOGIN_ERROR, GENERIC_RESET_MESSAGE, OWNER_EMAILS, OWNER_ONLY_PATHS, PASSWORD_MAX, authorize, canRemoveUser, createUserSchema,
   isApiPath, isOwnerEmail, isOwnerOnlyPath, isPublicPath, istDayBounds, lockoutMessage,
   newPasswordSchema, normalizeEmail, passwordSchema, safeNext, signInSchema,
 } from "../src/lib/auth-model.ts";
@@ -30,14 +30,20 @@ test("role guards: active vs owner requirements", () => {
   assert.equal(a.status, 401); assert.equal(a.code, "UNAUTHENTICATED");
 });
 
-test("Owner protection: the Owner can never be removed; email checks are case-insensitive", () => {
-  assert.equal(OWNER_EMAIL, "jadengomindes@gmail.com");
-  assert.ok(isOwnerEmail("  JadenGoMindes@Gmail.COM "));
+test("Owner protection: neither permanent Owner can be removed; email checks are case-insensitive", () => {
+  assert.deepEqual([...OWNER_EMAILS], ["jadengomindes@gmail.com", "heisdhruv7@gmail.com"]);
+  assert.ok(isOwnerEmail("  JadenGoMindes@Gmail.COM ") && isOwnerEmail(" HeisDhruv7@Gmail.com"));
+  for (const near of ["heisdhruv@gmail.com", "heisdhruv77@gmail.com", "heisdhruv7@gmail.com.in", "heis.dhruv7@gmail.com", ""]) assert.ok(!isOwnerEmail(near), near);
   assert.ok(!isOwnerEmail("jadengomindes@gmail.co"));
   assert.ok(!isOwnerEmail(null));
-  assert.equal(canRemoveUser({ role: "owner", email: OWNER_EMAIL }).code, "OWNER_PROTECTED");
   // Defence in depth: a row carrying the Owner address is protected even if its role were wrong.
-  assert.equal(canRemoveUser({ role: "admin", email: OWNER_EMAIL.toUpperCase() }).code, "OWNER_PROTECTED");
+  for (const email of OWNER_EMAILS) {
+    for (const target of [{ role: "owner", email }, { role: "admin", email: email.toUpperCase() }]) {
+      assert.equal(canRemoveUser(target).code, "OWNER_PROTECTED");
+      assert.equal(canResetPassword({ ...target, status: "active" }).code, "OWNER_PROTECTED");
+    }
+    assert.ok(!createUserSchema.safeParse({ fullName: "Third Owner", email: ` ${email.toUpperCase()} `, password: "Secure123" }).success, email);
+  }
   assert.equal(canRemoveUser(null).code, "NOT_FOUND");
   assert.deepEqual(canRemoveUser({ role: "admin", email: "a@travco.in" }), { ok: true });
 });
@@ -165,6 +171,20 @@ test("migration 052 pins the Owner and keeps the deletion log server-side", () =
   assert.match(sql, /grant execute on function public\.fn_check_and_record_login_attempt\(text, text, text\) to service_role;/);
 });
 
+test("migration 056: one allow-list of two Owners, the same in SQL and TS; nothing else names an Owner", () => {
+  const sql = read("supabase/migrations/056_two_permanent_owners.sql");
+  const list = /select lower\(btrim\(coalesce\(p_email, ''\)\)\) in \(([^)]+)\)/.exec(sql)[1];
+  assert.deepEqual([...list.matchAll(/'([^']+)'/g)].map((m) => m[1]), [...OWNER_EMAILS]);
+  assert.match(sql, /drop index if exists public\.profiles_single_owner_key/);
+  assert.match(sql, /check \(crm_role <> 'owner' or public\.fn_is_permanent_owner_email\(email\)\)/);
+  assert.match(sql, /drop function if exists public\.fn_crm_owner_email\(\)/);
+  const walk = (d) => fs.readdirSync(new URL(`../${d}`, import.meta.url), { withFileTypes: true })
+    .flatMap((e) => e.isDirectory() ? walk(`${d}/${e.name}`) : /\.(ts|tsx)$/.test(e.name) ? [`${d}/${e.name}`] : []);
+  for (const f of walk("src")) if (f !== "src/lib/auth-model.ts") assert.doesNotMatch(read(f), /jadengomindes|heisdhruv7|OWNER_EMAILS|fn_crm_owner_email/i, f);
+  assert.doesNotMatch(read("src/lib/auth.ts"), /isOwnerEmail/, "access comes from the database role, never the address");
+  assert.match(read("src/lib/activity-logs.ts"), /\.eq\("crm_role", "owner"\)/, "both Owners are grouped as Owners, not only the viewer");
+});
+
 // ---------------------------------------------------------------- 053 MFA + Owner navigation + UI helpers
 import { execFileSync } from "node:child_process";
 import { generateStrongPassword, mfaPending, totpCodeSchema } from "../src/lib/auth-model.ts";
@@ -254,7 +274,7 @@ test("Owner screens are server-guarded and never trust client role state", () =>
   assert.match(login, /challengeAndVerify/);
   // Client components only use isOwner for visibility; the mutations they call re-check on the server.
   for (const f of ["src/components/settings/user-management.tsx", "src/components/settings/owner-mfa-card.tsx", "src/components/activity-logs/activity-log-filters.tsx", "src/components/activity-logs/activity-log-list.tsx"]) {
-    assert.doesNotMatch(read(f), /isOwner|OWNER_EMAIL|jadengomindes/, f);
+    assert.doesNotMatch(read(f), /isOwner|OWNER_EMAIL|jadengomindes|heisdhruv7/, f);
   }
   assert.doesNotMatch(read("src/app/login/login-form.tsx"), /sign ?up|create account|register/i, "no public sign-up UI");
 });
@@ -282,7 +302,7 @@ test("055 user actions: roles and emails are stripped; passwords validated; Owne
   assert.ok(!resetUserPasswordSchema.safeParse({ userId: ID, password: "short1" }).success);
   assert.ok(resetUserPasswordSchema.safeParse({ userId: ID, password: "Secure123" }).success);
   assert.deepEqual(canResetPassword({ role: "admin", status: "active", email: "a@travco.in" }), { ok: true });
-  assert.equal(canResetPassword({ role: "owner", status: "active", email: OWNER_EMAIL }).code, "OWNER_PROTECTED");
+  assert.equal(canResetPassword({ role: "owner", status: "active", email: OWNER_EMAILS[0] }).code, "OWNER_PROTECTED");
   assert.equal(canResetPassword({ role: "admin", status: "removed", email: "a@travco.in" }).code, "INVALID_STATE");
   assert.equal(canResetPassword(null).code, "NOT_FOUND");
   const users = read("src/app/actions/users.ts");

@@ -96,7 +96,7 @@ export function AuthFrame({ title, description, notice, children }: { title: str
 
             <p className="mt-5 flex items-start gap-2 text-[12.5px] leading-5 text-ink-3">
               <Lock className="mt-0.5 size-3.5 shrink-0" />
-              No public sign-up. Ask the Owner to create your account — every action is audited.
+              No public sign-up. Ask an Owner to create your account — every action is audited.
             </p>
           </div>
         </div>

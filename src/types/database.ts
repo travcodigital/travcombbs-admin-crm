@@ -50,7 +50,7 @@ export type EqeStatus = "not_started" | "in_progress" | "completed" | "not_appli
 // ---------------------------------------------------------------------------
 // Row shapes
 // ---------------------------------------------------------------------------
-/** 052 + 055: CRM access model — exactly one permanent Owner; everyone else Admin (`standard` before 055). */
+/** 052 + 055: CRM access model — two permanent Owners (056); everyone else Admin (`standard` before 055). */
 export type CrmRole = "owner" | "admin";
 export type CrmUserStatus = "active" | "removed";
 

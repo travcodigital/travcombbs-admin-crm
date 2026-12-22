@@ -39,7 +39,7 @@ export function OwnerMfaCard({ status }: { status: MfaStatus }) {
         icon={<ShieldCheck />}
         title="Two-Factor Authentication"
         meta={status.enrolled ? <StatusBadge tone="emerald" label="On" size="xs" /> : <StatusBadge tone="slate" label="Off" size="xs" />}
-        description="Owner account · authenticator app (TOTP)"
+        description="Your account only · authenticator app (TOTP)"
       />
       <div className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-[12.5px] leading-5 text-ink-3">

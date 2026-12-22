@@ -16,9 +16,9 @@ process.on('uncaughtException', (e) => { realError('FAIL', e.message, e.hint ?? 
 
 // ---------------------------------------------------------------- database + signed-in users
 const db = await createMigratedDb();
-const ownerEmail = (await db.query('select public.fn_crm_owner_email() e')).rows[0].e;
-const U = { owner: '00000000-0000-0000-0000-0000000000a1', staff: '00000000-0000-0000-0000-0000000000a2' };
-await db.query('insert into auth.users(id,email,raw_user_meta_data) values ($1,$2,$3)', [U.owner, ownerEmail, { full_name: 'Test Owner' }]);
+const U = { owner: '00000000-0000-0000-0000-0000000000a1', owner2: '00000000-0000-0000-0000-0000000000a3', staff: '00000000-0000-0000-0000-0000000000a2' };
+await db.query('insert into auth.users(id,email,raw_user_meta_data) values ($1,$2,$3)', [U.owner, 'jadengomindes@gmail.com', { full_name: 'Test Owner' }]);
+await db.query('insert into auth.users(id,email,raw_user_meta_data) values ($1,$2,$3)', [U.owner2, 'heisdhruv7@gmail.com', { full_name: 'Second Owner' }]);
 await db.query('insert into auth.users(id,email,raw_user_meta_data) values ($1,$2,$3)', [U.staff, 'staff@travco.test', { full_name: 'Test Staff' }]);
 async function as(user, sql, params = []) {
   await db.query("select set_config('request.jwt.claim.sub',$1,false)", [U[user]]); await db.exec('set role authenticated');
@@ -81,8 +81,8 @@ await as('staff', 'select delete_student_permanently($1)', [await enroll('Esha',
 
 // ---------------------------------------------------------------- page loaders
 const lib = (name) => import(new URL(`../../src/lib/${name}.ts`, import.meta.url).href);
-const [dashboard, commandCenter, studentsLib, roster, nav, cockpit, timeline, visaLib, departures, finance, logs, refunds, settings, deleted, affidavits, veco, activity] = await Promise.all(
-  ['dashboard', 'command-center', 'students', 'roster', 'nav-counts', 'cockpit', 'process-timeline', 'visa', 'departures', 'finance-master', 'payment-logs', 'refunds', 'settings-data', 'deleted-students', 'affidavits/generator', 'veco-tools', 'activity-logs'].map(lib));
+const [dashboard, commandCenter, studentsLib, roster, nav, cockpit, timeline, visaLib, departures, finance, logs, refunds, settings, affidavits, veco, activity] = await Promise.all(
+  ['dashboard', 'command-center', 'students', 'roster', 'nav-counts', 'cockpit', 'process-timeline', 'visa', 'departures', 'finance-master', 'payment-logs', 'refunds', 'settings-data', 'affidavits/generator', 'veco-tools', 'activity-logs'].map(lib));
 
 const ops = await dashboard.loadOperationsDashboard();
 ok('/ Command Center: dashboard RPC', ops.ok && ops.data.students.length >= 3, ops);
@@ -125,15 +125,29 @@ ok('/settings: refunds register', (await refunds.loadRefundRegister()).rows.leng
 const templates = await settings.loadDocumentTemplates(); const catalog = await settings.loadSettingsCatalog();
 ok('/settings: document templates and catalog', templates.items.length > 0 && templates.stages.length > 0 && catalog.universities.length > 0 && Object.values(catalog.catalog).every(Array.isArray));
 signedIn = 'owner';
-const deletions = await deleted.loadDeletedStudentsLog({ q: 'Esha', deletedBy: U.staff, from: day(-2), to: day(2) });
-ok('/deleted-students: with every filter', deletions.total === 1 && deletions.rows[0].student_name.includes('Esha'), deletions);
 const activityAll = await activity.loadActivityLogs();
 ok('/activity-logs: unfiltered', activityAll.total > 10 && activityAll.rows.length > 0 && activityAll.counts.user === 1 && activityAll.actors.length === 2, activityAll.counts);
+ok('/activity-logs: 25 per page; page 2 continues', activityAll.pageSize === 25 && activityAll.rows.length === Math.min(25, activityAll.total) && (await activity.loadActivityLogs({}, 2)).rows.every((r) => !activityAll.rows.some((a) => a.id === r.id)));
+ok('/activity-logs: actors carry Owner / Admin', activityAll.actors.find((a) => a.id === U.owner)?.role === 'owner' && activityAll.actors.find((a) => a.id === U.staff)?.role === 'admin', activityAll.actors);
+const activityDeleted = await activity.loadActivityLogs({ action: 'student.deleted' });
+ok('/activity-logs: a pill narrows the rows but not the pill counts', activityDeleted.total === 1 && JSON.stringify(activityDeleted.counts) === JSON.stringify(activityAll.counts)
+  && activityDeleted.actionCounts['student.deleted'] === 1 && activityDeleted.actionCounts['student.created'] === activityAll.actionCounts['student.created'] && activityAll.actionCounts['student.created'] >= 5, activityDeleted);
+const activityAdded = await activity.loadActivityLogs({ action: 'student.created' });
+ok('/activity-logs: only existing students are linked', activityAdded.liveStudentIds.includes(georgia) && activityAdded.rows.some((r) => r.entity_label.includes('Esha') && !activityAdded.liveStudentIds.includes(r.entity_id)) && activityDeleted.liveStudentIds.length === 0, activityAdded.liveStudentIds);
 const activityOne = await activity.loadActivityLogs({ q: 'Esha', category: 'student', action: 'student.deleted', actor: U.staff, from: day(-2), to: day(2) });
 ok('/activity-logs: with every filter', activityOne.total === 1 && activityOne.rows[0].entity_label.includes('Esha') && activityOne.rows[0].actor_name === 'Test Staff' && activityOne.rows[0].actor_role === 'admin', activityOne);
 ok('/activity-logs: junk filters are ignored, a page past the end keeps the total', (await activity.loadActivityLogs({ category: 'x', actor: 'y', from: 'z' }, 99)).total === activityAll.total);
 const direct = await client.from('system_activity_logs').select('id, action, category, entity_type, entity_id, entity_label, summary, metadata, actor_user_id, actor_name, actor_email, actor_role, created_at').limit(1);
 ok('system_activity_logs: every column the app types exists', direct.error === null && direct.data.length === 1, direct.error);
+// 056: the second Owner (created after the migration, so by the auth trigger) sees the same log, and each Owner sees both as Owners.
+signedIn = 'owner2';
+await as('owner2', "select crm_update_user($1,'Second Owner Dhruv')", [U.owner2]);
+const activityOwner2 = await activity.loadActivityLogs();
+const { requireOwner } = await lib('auth');
+ok('/activity-logs: the second Owner has full read access', (await requireOwner()).role === 'owner' && activityOwner2.total === activityAll.total + 1, activityOwner2.total);
+signedIn = 'owner';
+const rolesFor = (log) => log.actors.map((a) => `${a.email}:${a.role}`).sort().join();
+ok('/activity-logs: both Owners are grouped as Owners for either viewer', rolesFor(activityOwner2) === 'heisdhruv7@gmail.com:owner,jadengomindes@gmail.com:owner,staff@travco.test:admin' && rolesFor(await activity.loadActivityLogs()) === rolesFor(activityOwner2), activityOwner2.actors);
 signedIn = 'staff';
 ok('an Admin gets 403 from the Activity Logs loader', await activity.loadActivityLogs().then(() => false).catch((e) => e.status === 403 && e.code === 'FORBIDDEN'));
 ok('an Admin gets nothing by calling the API directly', (await client.rpc('get_system_activity_feed')).error?.hint === 'FORBIDDEN' && (await client.from('system_activity_logs').select('id')).data?.length === 0);

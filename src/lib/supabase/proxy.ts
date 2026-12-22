@@ -87,7 +87,7 @@ export async function updateSession(request: NextRequest) {
       return redirectWithCookies(new URL("/login?mfa=1", request.url));
     }
     if (ownerOnly && me?.role !== "owner") {
-      if (isApi) return withCookies(json(403, "FORBIDDEN", "Only the Owner can do this."));
+      if (isApi) return withCookies(json(403, "FORBIDDEN", "Only an Owner can do this."));
       return redirectWithCookies(new URL("/", request.url));
     }
   }

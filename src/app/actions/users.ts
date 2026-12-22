@@ -48,7 +48,7 @@ export async function createUserAction(input: { fullName: string; email: string;
   const users = await listCrmUsers();
   if (!users.ok) return users;
   const existing = users.data.find((u) => u.email.trim().toLowerCase() === email);
-  if (existing?.role === "owner") return fail("OWNER_PROTECTED", "This address belongs to the permanent Owner.", { email: ["This address belongs to the permanent Owner."] });
+  if (existing?.role === "owner") return fail("OWNER_PROTECTED", "This address belongs to a permanent Owner.", { email: ["This address belongs to a permanent Owner."] });
   if (existing?.status === "active") return fail("DUPLICATE", "A user with this email already exists.", { email: ["A user with this email already exists."] });
 
   const admin = createAdminClient();
@@ -104,7 +104,7 @@ export async function removeUserAction(input: { userId: string }): Promise<Engin
   return { ok: true, data: { id: parsed.data.userId, banned: !error, alreadyRemoved: removed.data.already_removed } };
 }
 
-/** Edits a user's display name (the Owner's own included). Email and role cannot be changed. */
+/** Edits a user's display name (either Owner's included). Email and role cannot be changed. */
 export async function updateUserAction(input: { userId: string; fullName: string }): Promise<EngineResult<CrmUserListItem>> {
   const denied = await ownerGuard();
   if (denied) return denied;

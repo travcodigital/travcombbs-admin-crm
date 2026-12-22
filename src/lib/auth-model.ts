@@ -2,22 +2,23 @@
  * 052 auth model (pure; safe in Server Components, Server Actions, the proxy and unit tests).
  *
  * Authorization ALWAYS comes from the database (`profiles.crm_role` / `profiles.status` via get_my_crm_status,
- * fn_is_active_crm_user, fn_is_crm_owner and RLS). OWNER_EMAIL here is only used to refuse creating another
- * account with the Owner's address and to explain things in the UI — never to grant access.
+ * fn_is_active_crm_user, fn_is_crm_owner and RLS). OWNER_EMAILS here is only used to refuse creating another
+ * account with an Owner's address and to explain things in the UI — never to grant access.
  */
 import { z } from "zod";
 import type { CrmRole, CrmUserStatus } from "@/types/database";
 
-export const OWNER_EMAIL = "jadengomindes@gmail.com";
+/** 056: the two permanent Owners. Mirror of fn_is_permanent_owner_email() in the database, which is what decides. */
+export const OWNER_EMAILS = ["jadengomindes@gmail.com", "heisdhruv7@gmail.com"] as const;
 
 export const normalizeEmail = (email: string) => email.trim().toLowerCase();
-export const isOwnerEmail = (email: string | null | undefined) => !!email && normalizeEmail(email) === OWNER_EMAIL;
+export const isOwnerEmail = (email: string | null | undefined) => !!email && (OWNER_EMAILS as readonly string[]).includes(normalizeEmail(email));
 
 // ---------------------------------------------------------------- Anti-enumeration copy (identical for every outcome)
 export const GENERIC_LOGIN_ERROR = "Invalid email or password.";
 export const GENERIC_RESET_MESSAGE =
   "If an account exists for that email, a password reset link is on its way. Check your inbox (and spam folder).";
-export const REMOVED_ACCOUNT_MESSAGE = "Your access to Travco Ops has been removed. Contact the Owner if this is unexpected.";
+export const REMOVED_ACCOUNT_MESSAGE = "Your access to Travco Ops has been removed. Contact an Owner if this is unexpected.";
 
 /** Lockout copy. Same for existing and unknown emails (failures are counted for both). */
 export function lockoutMessage(retryAfterSeconds: number) {
@@ -56,7 +57,7 @@ const fullNameSchema = z.string().trim().min(2, "Enter the user's full name.").m
 
 /**
  * Owner → create an Admin. Unknown keys (e.g. a client-sent `role`) are stripped: the role is always
- * assigned on the server (`admin`), and the Owner's address can never be (re)used.
+ * assigned on the server (`admin`), and an Owner's address can never be (re)used.
  */
 export const createUserSchema = z
   .object({
@@ -64,7 +65,7 @@ export const createUserSchema = z
     email: emailSchema,
     password: passwordSchema,
   })
-  .refine((v) => !isOwnerEmail(v.email), { message: "This address belongs to the permanent Owner.", path: ["email"] });
+  .refine((v) => !isOwnerEmail(v.email), { message: "This address belongs to a permanent Owner.", path: ["email"] });
 
 export const removeUserSchema = z.object({ userId: z.uuid() });
 /** 055 Owner actions. The email is the sign-in and never changes; a role is never accepted (unknown keys are stripped). */
@@ -98,6 +99,8 @@ export function generateStrongPassword(length = 16, random: (n: number) => Uint3
 /** 055: the only two roles. Both work on every student and department; user management and the logs are Owner-only. */
 export const CRM_ROLES = ["owner", "admin"] as const satisfies readonly CrmRole[];
 export const CRM_ROLE_LABEL: Record<CrmRole, string> = { owner: "Owner", admin: "Admin" };
+/** Section headings (User Management, "Performed by" filter). */
+export const CRM_ROLE_GROUP_LABEL: Record<CrmRole, string> = { owner: "Owners", admin: "Admins" };
 export const crmRoleLabel = (role: string | null | undefined) => (role === "owner" || role === "admin" ? CRM_ROLE_LABEL[role] : "—");
 
 export type CrmUser = {
@@ -122,25 +125,25 @@ export function authorize(user: (Pick<CrmUser, "role" | "status"> & { mfaPending
   if (user.status !== "active") return { ok: false, status: 403, code: "ACCOUNT_REMOVED", message: REMOVED_ACCOUNT_MESSAGE };
   if (user.mfaPending) return { ok: false, status: 401, code: "MFA_REQUIRED", message: "Enter your authenticator code to continue." };
   if (need === "owner" && user.role !== "owner") {
-    return { ok: false, status: 403, code: "FORBIDDEN", message: "Only the Owner can do this." };
+    return { ok: false, status: 403, code: "FORBIDDEN", message: "Only an Owner can do this." };
   }
   return { ok: true };
 }
 
-/** The Owner row can never be removed (also refused by the database). */
+/** A permanent Owner can never be removed, by the other Owner either (also refused by the database). */
 export function canRemoveUser(target: Pick<CrmUser, "role" | "email"> | null): { ok: true } | { ok: false; code: string; message: string } {
   if (!target) return { ok: false, code: "NOT_FOUND", message: "User not found." };
   if (target.role === "owner" || isOwnerEmail(target.email)) {
-    return { ok: false, code: "OWNER_PROTECTED", message: "The permanent Owner can never be removed." };
+    return { ok: false, code: "OWNER_PROTECTED", message: "A permanent Owner can never be removed." };
   }
   return { ok: true };
 }
 
-/** 055: password reset / reactivation target. The Owner uses "Forgot password"; a removed user is reactivated first. */
+/** 055: password reset / reactivation target. An Owner uses "Forgot password", never the other Owner's reset; a removed user is reactivated first. */
 export function canResetPassword(target: Pick<CrmUser, "role" | "email" | "status"> | null): { ok: true } | { ok: false; code: string; message: string } {
   if (!target) return { ok: false, code: "NOT_FOUND", message: "User not found." };
   if (target.role === "owner" || isOwnerEmail(target.email)) {
-    return { ok: false, code: "OWNER_PROTECTED", message: "The Owner changes their own password from the sign-in page (Forgot password)." };
+    return { ok: false, code: "OWNER_PROTECTED", message: "Owners change their own password from the sign-in page (Forgot password)." };
   }
   if (target.status !== "active") return { ok: false, code: "INVALID_STATE", message: "Reactivate this user before resetting their password." };
   return { ok: true };

@@ -13,7 +13,7 @@ const { relations, rpcs } = await readSchema(await createMigratedDb());
 /** Calls whose argument is computed, counted per file and method. A new one fails until loaders.test.mjs runs it and it is added here. */
 const RUNTIME_ONLY = {
   'src/lib/courier/loader.ts .select': 1, 'src/lib/cockpit.ts .select': 1, 'src/lib/affidavits/generator.ts .select': 2,
-  'src/lib/visa.ts .or': 1, 'src/lib/veco-tools.ts .or': 2, 'src/lib/deleted-students.ts .or': 1,
+  'src/lib/visa.ts .or': 1, 'src/lib/veco-tools.ts .or': 2,
 };
 const computed = new Map();
 

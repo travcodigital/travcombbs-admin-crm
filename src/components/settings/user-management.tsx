@@ -16,7 +16,7 @@ import { RoleBadge } from "@/components/ui/role-badge";
 import { SearchInput } from "@/components/ui/search-input";
 import { CountPill, StatusBadge } from "@/components/ui/status-badge";
 import { Table, TableWrap, TBody, Td, Th, THead, Tr } from "@/components/ui/table";
-import { PASSWORD_MIN, generateStrongPassword } from "@/lib/auth-model";
+import { CRM_ROLE_GROUP_LABEL, PASSWORD_MIN, generateStrongPassword } from "@/lib/auth-model";
 import { cn, formatDateIN, includesQuery, initials } from "@/lib/utils";
 import type { CrmUserListItem } from "@/lib/workflow-engine";
 
@@ -27,7 +27,7 @@ const nameOf = (u: CrmUserListItem) => u.full_name?.trim() || u.email;
 const FOOTER_BUTTON = "max-sm:h-10 max-sm:flex-1";
 
 /**
- * 052 + 055 Owner-only User Management: the Owner, the Admins and removed accounts. The page is server-guarded (proxy +
+ * 052 + 055 Owner-only User Management: the two permanent Owners, the Admins and removed accounts. The page is server-guarded (proxy +
  * requireOwnerPage) and every action re-checks the Owner on the server and in the database; nothing here is trusted
  * for authorization.
  */
@@ -82,8 +82,8 @@ export function UserManagement({ users }: { users: CrmUserListItem[] }) {
         <EmptyState compact icon={<Users />} title={query ? "No users match this search" : "No users yet"} description={query ? "Try another name or email." : "Add your team so they can sign in."} />
       ) : (
         <div className="divide-y divide-line">
-          {owners.length ? <UserGroup title="Owner" note="Full access, User Management and Activity Logs" rows={owners} actions={actions} /> : null}
-          {admins.length || !query ? <UserGroup title="Admins" note="All students, departments and CRM operations" rows={admins} actions={actions} /> : null}
+          {owners.length ? <UserGroup title={CRM_ROLE_GROUP_LABEL.owner} note="Full access, User Management and Activity Logs" rows={owners} actions={actions} /> : null}
+          {admins.length || !query ? <UserGroup title={CRM_ROLE_GROUP_LABEL.admin} note="All students, departments and CRM operations" rows={admins} actions={actions} /> : null}
           {removed.length ? (
             <UserGroup title="Removed accounts" note="Cannot sign in. Their history is kept" rows={removed} actions={actions}
               open={removedOpen} onToggle={() => setShowRemoved(!removedOpen)} />
@@ -99,7 +99,7 @@ export function UserManagement({ users }: { users: CrmUserListItem[] }) {
   );
 }
 
-/** One section (Owner / Admins / Removed accounts); foldable when `onToggle` is given. */
+/** One section (Owners / Admins / Removed accounts); foldable when `onToggle` is given. */
 function UserGroup({ title, note, rows, actions, open = true, onToggle }: {
   title: string; note: string; rows: CrmUserListItem[]; actions: RowActions; open?: boolean; onToggle?: () => void;
 }) {
@@ -208,7 +208,7 @@ function RowButtons({ user, actions, className }: { user: CrmUserListItem; actio
     const busy = actions.reactivating === user.id;
     return (
       <div className={cn("flex items-center gap-1.5", className)}>
-        {/* 055 reactivates only accounts the Owner removed; a sign-up that was never added has to be added. */}
+        {/* 055 reactivates only accounts an Owner removed; a sign-up that was never added has to be added. */}
         {user.removed_by ? (
           <Button variant="secondary" size="xs" onClick={() => actions.reactivate(user)} disabled={actions.reactivating !== null} aria-busy={busy} aria-label={`Reactivate ${name}`} className={phone}>
             {busy ? <LoaderCircle className="animate-spin" /> : <RotateCcw />} {busy ? "Reactivating…" : "Reactivate"}
@@ -453,7 +453,7 @@ function EditUserModal({ user, onClose }: { user: CrmUserListItem; onClose: () =
         </dl>
         <p className="flex items-start gap-2 text-[12px] leading-5 text-ink-3">
           <Lock className="mt-0.5 size-3.5 shrink-0" />
-          {user.role === "owner" ? "The permanent Owner's email and role can never be changed, and the account can never be removed." : "The email is their sign-in and cannot be changed."}
+          {user.role === "owner" ? "A permanent Owner's email and role can never be changed, and the account can never be removed." : "The email is their sign-in and cannot be changed."}
         </p>
       </form>
     </Modal>
